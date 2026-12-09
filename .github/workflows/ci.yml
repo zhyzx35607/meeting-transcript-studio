@@ -8,12 +8,20 @@ jobs:
   test:
     runs-on: ubuntu-latest
     env:
-      UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
-      MTS_MODEL_CACHE: ${{ runner.temp }}/meeting-transcript-studio/models
-      MTS_LANGUAGE: en
-      MTS_MODEL: tiny.en
+      UV_HTTP_TIMEOUT: "180"
+      UV_HTTP_RETRIES: "10"
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+          cache-dependency-glob: uv.lock
       - run: uv sync --locked
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
       - run: uv run ruff check . && uv run pytest -q
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+          MTS_MODEL_CACHE: ${{ runner.temp }}/meeting-transcript-studio/models
+          MTS_LANGUAGE: en
+          MTS_MODEL: tiny.en

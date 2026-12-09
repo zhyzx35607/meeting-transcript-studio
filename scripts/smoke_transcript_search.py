@@ -152,9 +152,6 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
     )
     assert sum(str(segment["text"]).casefold().count("orion") for segment in original) == 2
 
-    page.evaluate(
-        "HTMLMediaElement.prototype.play = function () { return Promise.resolve(); }"
-    )
     choose_search_result(page, SEARCH_PHRASE)
     page.wait_for_function("document.querySelector('#audio-player').currentTime > 0.1")
     seek_time = page.locator("#audio-player").evaluate("player => player.currentTime")
@@ -213,7 +210,89 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
     return original
 
 
-def verify_exports(page: Page, base_url: str, download_dir: Path) -> None:
+def verify_speaker_labels_filter_replay_rename(page: Page, base_url: str) -> None:
+    original = transcript_segments(base_url)
+    assert len(original) >= 2, "真实转写至少需要两段，才能验证两位发言人"
+
+    page.locator("#search-input").fill("")
+    page.wait_for_function("document.querySelector('#search-count').textContent.trim() === ''")
+
+    for name in ("甲方", "乙方"):
+        page.locator("#new-speaker-name").fill(name)
+        page.locator("#add-speaker").click()
+
+    page.locator('.segment[data-index="0"] [data-field="speaker"]').select_option(label="甲方")
+    page.locator('.segment[data-index="1"] [data-field="speaker"]').select_option(label="乙方")
+    page.wait_for_function(
+        """async () => {
+          const response = await fetch('/api/transcript');
+          const record = await response.json();
+          return record.segments[0]?.speaker === '甲方'
+            && record.segments[1]?.speaker === '乙方';
+        }""",
+        timeout=30_000,
+    )
+
+    page.locator("#speaker-filter").select_option(label="甲方")
+    rows = page.locator("#segment-list .segment")
+    assert rows.count() == len(original)
+    assert rows.nth(0).is_visible(), "甲方筛选应保留已标注的片段"
+    assert all(not rows.nth(index).is_visible() for index in range(1, rows.count())), (
+        "甲方筛选仍显示其他发言人的片段"
+    )
+    assert page.locator("#segment-count").inner_text().strip() == f"1 / {len(original)} 段"
+
+    expected_start = float(original[0]["start"])
+    page.locator("#audio-player").evaluate(
+        """player => {
+          player.pause();
+          window.__speakerReplayPlayEvents = 0;
+          player.addEventListener('play', () => {
+            window.__speakerReplayPlayEvents += 1;
+          }, { once: true });
+        }"""
+    )
+    assert page.locator("#audio-player").evaluate("player => player.paused")
+    page.locator('.segment[data-index="0"] .segment-time').click()
+    page.wait_for_function(
+        """() => {
+          const player = document.querySelector('#audio-player');
+          return window.__speakerReplayPlayEvents === 1 && !player.paused;
+        }""",
+        timeout=15_000,
+    )
+    actual_time = page.locator("#audio-player").evaluate("player => player.currentTime")
+    assert abs(actual_time - expected_start) < 1.0, (
+        f"筛选后的片段未从录音位置回听：{actual_time} != {expected_start}"
+    )
+
+    rename_row = page.locator(".speaker-name-row").filter(
+        has=page.locator('input[aria-label="修改发言人姓名：甲方"]')
+    )
+    rename_row.locator("input").fill("李明")
+    rename_row.get_by_role("button", name="改名").click()
+    page.wait_for_function(
+        """async () => {
+          const response = await fetch('/api/transcript');
+          const record = await response.json();
+          return record.segments[0]?.speaker === '李明'
+            && !record.segments.some(segment => segment.speaker === '甲方');
+        }""",
+        timeout=30_000,
+    )
+    assert page.locator("#speaker-filter").input_value() == "speaker:李明"
+    assert rows.nth(0).is_visible(), "改名后原发言人筛选应更新为新姓名"
+    assert all(not rows.nth(index).is_visible() for index in range(1, rows.count()))
+
+
+def verify_exports(
+    page: Page,
+    base_url: str,
+    download_dir: Path,
+    *,
+    expected_speakers: tuple[str, ...] = (),
+    renamed_from: str | None = None,
+) -> None:
     segments = transcript_segments(base_url)
     expected_times = [
         (timestamp(float(segment["start"])), timestamp(float(segment["end"])))
@@ -231,6 +310,12 @@ def verify_exports(page: Page, base_url: str, download_dir: Path) -> None:
         assert "Aurora" in content and "Orion" in content
         assert content.casefold().count("aurora") == 1
         assert content.casefold().count("orion") == 1
+        for speaker in expected_speakers:
+            assert content.count(f"{speaker}：") == 1, (
+                f"{format_name.upper()} 未正确导出发言人 {speaker}"
+            )
+        if renamed_from:
+            assert f"{renamed_from}：" not in content
 
         if format_name == "txt":
             assert all(f"[{start.replace(',', ':')}]" in content for start, _ in expected_times)
@@ -279,6 +364,7 @@ def run() -> None:
                 wait_for_server(app, base_url)
                 page.goto(base_url, wait_until="networkidle")
                 original_segments = verify_search_and_replacement(page, base_url)
+                verify_speaker_labels_filter_replay_rename(page, base_url)
 
                 stop_app(app)
                 app = start_app(port, environment, log_path)
@@ -291,16 +377,28 @@ def run() -> None:
                     "重启恢复后应保留上次批量修正的撤销状态"
                 )
                 persisted = transcript_segments(base_url)
-                assert_timestamp_metadata_unchanged(
-                    original_segments, persisted
-                )
+                original_times = [
+                    (segment["start"], segment["end"]) for segment in original_segments
+                ]
+                persisted_times = [
+                    (segment["start"], segment["end"]) for segment in persisted
+                ]
+                assert persisted_times == original_times, "重启恢复后片段时间戳发生变化"
+                assert persisted[0].get("speaker") == "李明"
+                assert persisted[1].get("speaker") == "乙方"
                 persisted_text = " ".join(str(segment["text"]) for segment in persisted)
                 assert persisted_text.casefold().count("aurora") == 1
                 assert persisted_text.casefold().count("orion") == 1
 
                 page.locator("#search-input").fill("Aurora will launch in April")
                 page.wait_for_function("document.querySelector('#search-count').textContent.includes('1')")
-                verify_exports(page, base_url, downloads)
+                verify_exports(
+                    page,
+                    base_url,
+                    downloads,
+                    expected_speakers=("李明", "乙方"),
+                    renamed_from="甲方",
+                )
             finally:
                 if app.poll() is None:
                     stop_app(app)
@@ -311,7 +409,10 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：真实录音转写、搜索定位、选择性修订、撤销、重启恢复和 TXT/SRT 导出。")
+    print(
+        "通过：真实录音转写、搜索定位、选择性修订、撤销、发言人标注与筛选回听、"
+        "改名后 TXT/SRT 导出和重启恢复。"
+    )
 
 
 if __name__ == "__main__":
