@@ -97,4 +97,3 @@ def test_speaker_labels_survive_restart_and_export_corrected_text(tmp_path: Path
             assert "00:00:01:000–00:00:03:000" in content
             assert "甲方：校对后的甲方发言" in content
             assert "未标注：开场" in content
-
