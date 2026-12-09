@@ -3,7 +3,6 @@ from pathlib import Path
 
 from meeting_transcript_studio.cli import main
 
-
 FIXTURE = Path(__file__).parent / "fixtures" / "short.wav"
 
 

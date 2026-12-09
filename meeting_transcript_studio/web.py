@@ -20,7 +20,6 @@ from .transcription import transcribe_audio
 from .transcript_search import search_transcript
 from .term_corrections import apply_selected_replacements, preview_replacements
 
-
 PACKAGE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = PACKAGE_DIR / "static"
 MAX_UPLOAD_SIZE = 2 * 1024 * 1024 * 1024
@@ -100,7 +99,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_json(HTTPStatus.OK, {"segments": segments})
         except ValueError as error:
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
-        except Exception as error:  # The browser needs a readable failure for model/media errors.
+        # Model and decoder exceptions vary across native dependencies.
+        except Exception as error:  # noqa: BLE001
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"转写失败：{error}")
 
     def _save_transcript(self) -> None:
@@ -216,9 +216,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
             self.wfile.write(content.encode("utf-8"))
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError, TypeError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"导出请求无效：{error}")
-        except Exception as error:
+        # Keep unexpected exporter failures in a readable HTTP response.
+        except Exception as error:  # noqa: BLE001
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出失败：{error}")
 
     def _read_json_request(self) -> dict[str, object]:
