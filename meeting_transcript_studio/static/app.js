@@ -26,7 +26,17 @@ const applyButton = document.querySelector('#apply-corrections');
 const undoButton = document.querySelector('#undo-correction');
 const statusBox = document.querySelector('#status');
 const exportFormat = document.querySelector('#export-format');
+const speakerFilter = document.querySelector('#speaker-filter');
+const speakerSummary = document.querySelector('#speaker-summary');
+const speakerNameInput = document.querySelector('#new-speaker-name');
+const addSpeakerButton = document.querySelector('#add-speaker');
+const speakerList = document.querySelector('#speaker-list');
+const bulkSpeaker = document.querySelector('#bulk-speaker');
+const applySpeakerButton = document.querySelector('#apply-speaker');
+const speakerSelectionCount = document.querySelector('#speaker-selection-count');
 const segments = [];
+const selectedSpeakerSegments = new Set();
+const speakers = [];
 let mediaUrl = null;
 let activePlayer = audioPlayer;
 let searchMatches = [];
@@ -103,6 +113,9 @@ async function loadFile(file) {
   fileSize.textContent = formatFileSize(file.size);
   transcriptCard.hidden = false;
   segments.splice(0, segments.length);
+  speakers.splice(0, speakers.length);
+  selectedSpeakerSegments.clear();
+  speakerFilter.value = 'all';
   invalidateReplacementPreview();
   renderSegments();
 
@@ -127,6 +140,7 @@ async function loadFile(file) {
       speaker: String(segment.speaker ?? ''),
       editing: false,
     }));
+    mergeSpeakerNames([]);
     undoButton.disabled = true;
     renderSegments();
     setStatus(`转写完成，共 ${segments.length} 段。`);
@@ -175,13 +189,21 @@ function renderSegments() {
 
     const meta = document.createElement('div');
     meta.className = 'segment-meta';
+    const selectLabel = document.createElement('label');
+    selectLabel.className = 'segment-select-label';
+    const selectCheckbox = document.createElement('input');
+    selectCheckbox.type = 'checkbox';
+    selectCheckbox.checked = selectedSpeakerSegments.has(index);
+    selectCheckbox.dataset.segmentSelect = String(index);
+    selectCheckbox.setAttribute('aria-label', `选择第 ${index + 1} 段用于连续批量标注`);
+    selectLabel.append(selectCheckbox, document.createTextNode('批量'));
+    meta.append(selectLabel);
     meta.append(timeField('起', segment.start, 'start'), timeField('止', segment.end, 'end'));
 
-    const speaker = document.createElement('input');
+    const speaker = document.createElement('select');
     speaker.className = 'speaker-input';
-    speaker.type = 'text';
-    speaker.maxLength = 40;
-    speaker.placeholder = '说话人';
+    speaker.append(speakerOption('', '未标注'));
+    speakers.forEach((name) => speaker.append(speakerOption(name, name)));
     speaker.value = segment.speaker;
     speaker.dataset.field = 'speaker';
     speaker.setAttribute('aria-label', `第 ${index + 1} 段说话人`);
@@ -199,9 +221,180 @@ function renderSegments() {
     segmentList.append(row);
   });
 
-  segmentCount.textContent = `${segments.length} 段`;
+  renderSpeakerControls();
+  updateSpeakerSelectionUI();
   updateSearchVisibility();
 }
+
+function speakerOption(value, label) {
+  const option = document.createElement('option');
+  option.value = value;
+  option.textContent = label;
+  return option;
+}
+
+function mergeSpeakerNames(names) {
+  const merged = [];
+  [...(Array.isArray(names) ? names : []), ...segments.map((segment) => segment.speaker)]
+    .forEach((name) => {
+      const value = String(name ?? '').trim();
+      if (value && !merged.includes(value)) merged.push(value);
+    });
+  speakers.splice(0, speakers.length, ...merged);
+}
+
+function renderSpeakerControls() {
+  const previousFilter = speakerFilter.value || 'all';
+  const previousBulkSpeaker = bulkSpeaker.value;
+  speakerFilter.replaceChildren(
+    speakerOption('all', '全部发言人'),
+    speakerOption('unlabeled', '未标注'),
+  );
+  speakers.forEach((name) => speakerFilter.append(speakerOption(`speaker:${name}`, name)));
+  speakerFilter.value = [...speakerFilter.options].some((option) => option.value === previousFilter)
+    ? previousFilter
+    : 'all';
+
+  speakerList.replaceChildren();
+  speakers.forEach((name) => {
+    const row = document.createElement('div');
+    row.className = 'speaker-name-row';
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 40;
+    input.value = name;
+    input.dataset.originalSpeaker = name;
+    input.setAttribute('aria-label', `修改发言人姓名：${name}`);
+    const rename = document.createElement('button');
+    rename.type = 'button';
+    rename.className = 'quiet-button';
+    rename.dataset.action = 'rename-speaker';
+    rename.textContent = '改名';
+    row.append(input, rename);
+    speakerList.append(row);
+  });
+
+  bulkSpeaker.replaceChildren();
+  if (speakers.length) {
+    bulkSpeaker.append(speakerOption('', '选择发言人'));
+    speakers.forEach((name) => bulkSpeaker.append(speakerOption(name, name)));
+  } else {
+    bulkSpeaker.append(speakerOption('', '先添加发言人'));
+  }
+  if (speakers.includes(previousBulkSpeaker)) bulkSpeaker.value = previousBulkSpeaker;
+  applySpeakerButton.disabled = !speakers.length || !bulkSpeaker.value || !selectedSpeakerSegments.size;
+  renderSpeakerSummary();
+}
+
+function renderSpeakerSummary() {
+  const totals = new Map(speakers.map((name) => [name, { count: 0, duration: 0 }]));
+  const unlabeled = { count: 0, duration: 0 };
+  for (const segment of segments) {
+    const duration = Math.max(0, Number(segment.end) - Number(segment.start));
+    const total = segment.speaker ? totals.get(segment.speaker) : unlabeled;
+    if (!total) continue;
+    total.count += 1;
+    total.duration += Number.isFinite(duration) ? duration : 0;
+  }
+  const entries = [...totals.entries()].map(([name, total]) => ({ name, ...total }));
+  entries.push({ name: '未标注', ...unlabeled });
+  speakerSummary.replaceChildren();
+  for (const entry of entries) {
+    const item = document.createElement('span');
+    item.className = 'speaker-summary-item';
+    item.textContent = `${entry.name} · ${entry.count} 段 · ${formatDuration(entry.duration)}`;
+    speakerSummary.append(item);
+  }
+}
+
+function updateSpeakerSelectionUI() {
+  speakerSelectionCount.textContent = `已选择 ${selectedSpeakerSegments.size} 段`;
+  applySpeakerButton.disabled = !speakers.length || !bulkSpeaker.value || !selectedSpeakerSegments.size;
+}
+
+function formatDuration(seconds) {
+  const safeSeconds = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
+  const minutes = Math.floor(safeSeconds / 60);
+  const remainder = safeSeconds - minutes * 60;
+  return minutes ? `${minutes}分 ${remainder.toFixed(2)}秒` : `${remainder.toFixed(2)}秒`;
+}
+
+addSpeakerButton.addEventListener('click', addSpeaker);
+speakerNameInput.addEventListener('keydown', (event) => {
+  if (event.key === 'Enter') addSpeaker();
+});
+
+function addSpeaker() {
+  const name = speakerNameInput.value.trim();
+  if (!name) {
+    setStatus('请输入发言人姓名。', true);
+    speakerNameInput.focus();
+    return;
+  }
+  if (speakers.includes(name)) {
+    setStatus('这个发言人姓名已存在。', true);
+    speakerNameInput.focus();
+    return;
+  }
+  speakers.push(name);
+  speakerNameInput.value = '';
+  renderSegments();
+  scheduleSave();
+  setStatus(`已添加发言人“${name}”。`);
+}
+
+speakerList.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-action="rename-speaker"]');
+  if (!button) return;
+  const row = button.closest('.speaker-name-row');
+  const input = row.querySelector('input');
+  const previous = input.dataset.originalSpeaker;
+  const next = input.value.trim();
+  if (!next) {
+    setStatus('发言人姓名不能为空。', true);
+    input.focus();
+    return;
+  }
+  if (next !== previous && speakers.includes(next)) {
+    setStatus('这个发言人姓名已存在。', true);
+    input.focus();
+    return;
+  }
+  if (next === previous) return;
+
+  const speakerIndex = speakers.indexOf(previous);
+  if (speakerIndex >= 0) speakers[speakerIndex] = next;
+  segments.forEach((segment) => {
+    if (segment.speaker === previous) segment.speaker = next;
+  });
+  if (speakerFilter.value === `speaker:${previous}`) speakerFilter.value = `speaker:${next}`;
+  if (bulkSpeaker.value === previous) bulkSpeaker.value = next;
+  renderSegments();
+  scheduleSave();
+  setStatus(`已将“${previous}”改名为“${next}”，相关片段也已更新。`);
+});
+
+bulkSpeaker.addEventListener('change', updateSpeakerSelectionUI);
+applySpeakerButton.addEventListener('click', () => {
+  const selected = [...selectedSpeakerSegments].sort((left, right) => left - right);
+  if (!selected.length) return;
+  if (selected.some((index, position) => position > 0 && index !== selected[position - 1] + 1)) {
+    setStatus('请只选择连续的片段后再批量标注。', true);
+    return;
+  }
+  const name = bulkSpeaker.value;
+  if (!speakers.includes(name)) {
+    setStatus('请选择要标注的发言人。', true);
+    return;
+  }
+  selected.forEach((index) => {
+    if (segments[index]) segments[index].speaker = name;
+  });
+  selectedSpeakerSegments.clear();
+  renderSegments();
+  scheduleSave();
+  setStatus(`已将连续 ${selected.length} 段标注为“${name}”。`);
+});
 
 function timeField(label, value, field) {
   const wrapper = document.createElement('label');
@@ -231,7 +424,7 @@ segmentList.addEventListener('input', (event) => {
   if (!field) return;
   const row = event.target.closest('.segment');
   const segment = segments[Number(row.dataset.index)];
-  if (field === 'text' || field === 'speaker') segment[field] = event.target.value;
+  if (field === 'text') segment.text = event.target.value;
   if (field === 'start' || field === 'end') {
     const parsed = parseTimestamp(event.target.value);
     if (parsed !== null) segment[field] = parsed;
@@ -241,10 +434,27 @@ segmentList.addEventListener('input', (event) => {
     scheduleSearch();
   }
   invalidateReplacementPreview();
-  if (field === 'text' || field === 'speaker' || segment[field] !== undefined) scheduleSave();
+  if (field === 'text' || segment[field] !== undefined) scheduleSave();
 });
 
 segmentList.addEventListener('change', (event) => {
+  if (event.target.matches('[data-segment-select]')) {
+    const index = Number(event.target.dataset.segmentSelect);
+    if (event.target.checked) selectedSpeakerSegments.add(index);
+    else selectedSpeakerSegments.delete(index);
+    updateSpeakerSelectionUI();
+    return;
+  }
+  if (event.target.dataset.field === 'speaker') {
+    const row = event.target.closest('.segment');
+    const segment = segments[Number(row.dataset.index)];
+    segment.speaker = event.target.value;
+    invalidateReplacementPreview();
+    renderSpeakerSummary();
+    updateSearchVisibility();
+    scheduleSave();
+    return;
+  }
   const field = event.target.dataset.field;
   if (field !== 'start' && field !== 'end') return;
   const row = event.target.closest('.segment');
@@ -308,6 +518,7 @@ function splitSegment(index, editor) {
     { ...current, text: firstText, end: splitTime, editing: false },
     { ...current, text: secondText, start: splitTime, editing: false },
   );
+  selectedSpeakerSegments.clear();
   renderSegments();
   scheduleSave();
   scheduleSearch();
@@ -318,14 +529,28 @@ searchInput.addEventListener('input', () => {
   updateSearchVisibility();
   scheduleSearch();
 });
+speakerFilter.addEventListener('change', updateSearchVisibility);
 function updateSearchVisibility() {
   const query = searchInput.value.trim().toLocaleLowerCase();
+  let visibleCount = 0;
+  const filterValue = speakerFilter.value;
   for (const row of segmentList.querySelectorAll('.segment')) {
     const segment = segments[Number(row.dataset.index)];
-    const isMatch = !query || segment.text.toLocaleLowerCase().includes(query);
+    const matchesText = !query || segment.text.toLocaleLowerCase().includes(query);
+    const matchesSpeaker = filterValue === 'all'
+      || (filterValue === 'unlabeled' && !segment.speaker)
+      || (filterValue.startsWith('speaker:') && segment.speaker === filterValue.slice(8));
+    const isMatch = matchesText && matchesSpeaker;
     row.hidden = !isMatch;
+    if (isMatch) visibleCount += 1;
   }
-  emptySearch.hidden = !query || searchPending || searchMatches.length > 0;
+  segmentCount.textContent = filterValue === 'all' && !query
+    ? `${segments.length} 段`
+    : `${visibleCount} / ${segments.length} 段`;
+  emptySearch.textContent = query || filterValue !== 'all'
+    ? '没有找到符合条件的片段'
+    : '当前还没有转写片段';
+  emptySearch.hidden = visibleCount > 0;
 }
 
 function scheduleSearch() {
@@ -578,6 +803,8 @@ function replaceCurrentSegments(receivedSegments) {
     speaker: String(segment.speaker ?? ''),
     editing: false,
   })));
+  mergeSpeakerNames(speakers);
+  selectedSpeakerSegments.clear();
 }
 
 async function getJson(path) {
@@ -602,6 +829,7 @@ async function restoreTranscript() {
   try {
     const result = await getJson('/api/transcript');
     if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
+    speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : []));
     replaceCurrentSegments(result.segments);
     undoButton.disabled = result.can_undo !== true;
     transcriptCard.hidden = !segments.length;
@@ -625,7 +853,10 @@ function saveTranscript() {
   saveTimer = null;
   const revision = transcriptRevision;
   const snapshot = segments.map(({ start, end, text, speaker }) => ({ start, end, text, speaker }));
-  const request = saveQueue.catch(() => {}).then(() => postJson('/api/transcript/save', { segments: snapshot }));
+  const request = saveQueue.catch(() => {}).then(() => postJson('/api/transcript/save', {
+    segments: snapshot,
+    speakers: [...speakers],
+  }));
   saveQueue = request;
   return request.then(() => revision);
 }

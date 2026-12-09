@@ -1,0 +1,100 @@
+"""发言人标注的 HTTP 保存、恢复与导出冒烟验证。"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
+
+from meeting_transcript_studio.web import TranscriptRequestHandler
+
+
+@contextmanager
+def _serve_record(path: Path) -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TranscriptRequestHandler)
+    server.transcript_path = path
+    server.transcript_lock = threading.RLock()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _json_request(url: str, payload: dict[str, object] | None = None) -> dict[str, object]:
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload else None,
+        headers={"Content-Type": "application/json"},
+        method="POST" if payload is not None else "GET",
+    )
+    with urlopen(request) as response:
+        return json.loads(response.read())
+
+
+def test_speaker_labels_survive_restart_and_export_corrected_text(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    segments = [
+        {"start": 0.0, "end": 1.0, "text": "开场", "speaker": None},
+        {"start": 1.0, "end": 3.0, "text": "校对后的甲方发言", "speaker": "甲方"},
+        {"start": 3.0, "end": 7.0, "text": "乙方确认", "speaker": "乙方"},
+        {"start": 7.0, "end": 7.5, "text": "补充", "speaker": "甲方"},
+    ]
+
+    with _serve_record(transcript_path) as base_url:
+        saved = _json_request(
+            f"{base_url}/api/transcript/save",
+            {"segments": segments, "speakers": ["甲方", "乙方"]},
+        )
+        assert saved["speakers"] == ["甲方", "乙方"]
+        summary = {row["speaker"]: row for row in saved["speaker_summary"]}
+        assert summary["甲方"]["duration_seconds"] == 2.5
+        assert summary["乙方"]["duration_seconds"] == 4.0
+        assert summary[None]["duration_seconds"] == 1.0
+
+    # A new HTTP server instance reads the same on-disk meeting record.
+    with _serve_record(transcript_path) as base_url:
+        restored = _json_request(f"{base_url}/api/transcript")
+        assert restored["segments"] == segments
+        assert restored["speakers"] == ["甲方", "乙方"]
+
+        by_speaker = _json_request(
+            f"{base_url}/api/transcript?{urlencode({'speaker': '甲方'})}"
+        )
+        assert [segment["text"] for segment in by_speaker["segments"]] == [
+            "校对后的甲方发言",
+            "补充",
+        ]
+        assert {row["speaker"]: row["duration_seconds"] for row in by_speaker[
+            "speaker_summary"
+        ]}["甲方"] == 2.5
+
+        unlabelled = _json_request(
+            f"{base_url}/api/transcript?{urlencode({'speaker': ''})}"
+        )
+        assert [segment["text"] for segment in unlabelled["segments"]] == ["开场"]
+        assert unlabelled["speaker_summary"] == [
+            {"speaker": None, "count": 1, "duration_seconds": 1.0}
+        ]
+
+        for format_name in ("markdown", "txt"):
+            request = Request(
+                f"{base_url}/api/export",
+                data=json.dumps({"format": format_name}).encode("utf-8"),
+                headers={"Content-Type": "application/json"},
+                method="POST",
+            )
+            with urlopen(request) as response:
+                content = response.read().decode("utf-8")
+            assert "00:00:01:000–00:00:03:000" in content
+            assert "甲方：校对后的甲方发言" in content
+            assert "未标注：开场" in content
+

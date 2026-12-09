@@ -20,11 +20,18 @@ def _segment_line(segment: Mapping[str, object]) -> str:
     return f"{speaker}：{text}" if speaker else text
 
 
+def _document_line(segment: Mapping[str, object]) -> str:
+    speaker = str(segment.get("speaker") or "").strip() or "未标注"
+    text = str(segment.get("text") or "").strip()
+    return f"{speaker}：{text}"
+
+
 def _markdown(segments: Iterable[Mapping[str, object]]) -> str:
     lines = ["# 会议转写", ""]
     for segment in segments:
         start = _timestamp(float(segment.get("start", 0)), ":")
-        lines.append(f"**{start}** {_segment_line(segment)}")
+        end = _timestamp(float(segment.get("end", 0)), ":")
+        lines.append(f"**{start}–{end}** {_document_line(segment)}")
         lines.append("")
     return "\n".join(lines).rstrip() + "\n"
 
@@ -33,7 +40,8 @@ def _text(segments: Iterable[Mapping[str, object]]) -> str:
     lines = []
     for segment in segments:
         start = _timestamp(float(segment.get("start", 0)), ":")
-        lines.append(f"[{start}] {_segment_line(segment)}")
+        end = _timestamp(float(segment.get("end", 0)), ":")
+        lines.append(f"[{start}–{end}] {_document_line(segment)}")
     return "\n".join(lines) + ("\n" if lines else "")
 
 

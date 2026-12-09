@@ -78,6 +78,36 @@
           </div>
           <button class="quiet-button" id="copy-all" type="button">复制全部</button>
         </div>
+        <section class="speaker-panel" aria-labelledby="speaker-title">
+          <div class="speaker-panel-heading">
+            <div>
+              <h3 id="speaker-title">发言人标注</h3>
+              <p>创建或改名后，可给单段指定发言人，也可连续选择多段后批量标注。</p>
+            </div>
+            <div class="speaker-filter">
+              <label for="speaker-filter">筛选发言人</label>
+              <select id="speaker-filter">
+                <option value="all">全部发言人</option>
+                <option value="__unlabeled__">未标注</option>
+              </select>
+            </div>
+          </div>
+          <div class="speaker-summary" id="speaker-summary" aria-live="polite"></div>
+          <div class="speaker-create">
+            <label for="new-speaker-name">姓名</label>
+            <input id="new-speaker-name" type="text" maxlength="40" autocomplete="off" placeholder="输入参会人姓名" />
+            <button class="button button-outline" id="add-speaker" type="button">添加发言人</button>
+          </div>
+          <div class="speaker-list" id="speaker-list" aria-label="发言人姓名"></div>
+          <div class="bulk-speaker-tools">
+            <span id="speaker-selection-count" aria-live="polite">已选择 0 段</span>
+            <label for="bulk-speaker">标注为</label>
+            <select id="bulk-speaker" aria-label="批量标注为">
+              <option value="">先添加发言人</option>
+            </select>
+            <button class="button button-dark" id="apply-speaker" type="button" disabled>标注所选连续片段</button>
+          </div>
+        </section>
         <div class="search-results" id="search-results" aria-label="搜索结果" hidden></div>
         <section class="correction-panel" aria-labelledby="correction-title">
           <div class="correction-heading">

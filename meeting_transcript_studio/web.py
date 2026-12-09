@@ -13,9 +13,10 @@ from email.policy import default
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import unquote, urlsplit
+from urllib.parse import parse_qs, unquote, urlsplit
 
 from .exporters import render_export
+from .speaker_labels import filter_segments, list_speakers, summarize_speakers
 from .term_corrections import apply_selected_replacements, preview_replacements
 from .transcript_search import search_transcript
 from .transcription import transcribe_audio
@@ -45,16 +46,26 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
     server_version = "MeetingTranscriptStudio/1.0"
 
     def do_GET(self) -> None:
-        path = unquote(urlsplit(self.path).path)
+        request_url = urlsplit(self.path)
+        path = unquote(request_url.path)
         if path in {"/", "/index.html"}:
             self._serve_file(STATIC_DIR / "index.html")
             return
         if path == "/api/transcript":
             record = self._load_record()
+            speaker_filters = parse_qs(request_url.query, keep_blank_values=True).get("speaker")
+            segments = record["segments"]
+            if speaker_filters:
+                segments = filter_segments(segments, speaker_filters[0])
             self._send_json(
                 HTTPStatus.OK,
                 {
-                    "segments": record["segments"],
+                    "segments": segments,
+                    "speakers": record["speakers"],
+                    "speaker_summary": summarize_speakers(
+                        segments,
+                        record["speakers"] if not speaker_filters else list_speakers(segments),
+                    ),
                     "can_undo": record["undo_segments"] is not None,
                 },
             )
@@ -95,8 +106,16 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 segments = transcribe_audio(upload_path)
             segments = self._validated_segments(segments)
             with self.server.transcript_lock:
-                self._save_record({"segments": segments, "undo_segments": None})
-            self._send_json(HTTPStatus.OK, {"segments": segments})
+                record = {
+                    "segments": segments,
+                    "speakers": list_speakers(segments),
+                    "undo_segments": None,
+                }
+                self._save_record(record)
+            self._send_json(
+                HTTPStatus.OK,
+                {"segments": segments, "speakers": record["speakers"]},
+            )
         except ValueError as error:
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         # Model and decoder exceptions vary across native dependencies.
@@ -107,11 +126,21 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         try:
             request = self._read_json_request()
             segments = self._validated_segments(request.get("segments"))
+            speakers = self._validated_speakers(request.get("speakers", []))
+            speakers = list_speakers(segments, speakers)
             with self.server.transcript_lock:
                 record = self._load_record()
                 record["segments"] = segments
+                record["speakers"] = speakers
                 self._save_record(record)
-            self._send_json(HTTPStatus.OK, {"segments": segments})
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "segments": segments,
+                    "speakers": speakers,
+                    "speaker_summary": summarize_speakers(segments, speakers),
+                },
+            )
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"保存请求无效：{error}")
         except OSError as error:
@@ -254,6 +283,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         return segments
 
     @staticmethod
+    def _validated_speakers(value: object) -> list[str]:
+        if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
+            raise TypeError("发言人姓名必须是列表")
+        return [name.strip() for name in value if name.strip()]
+
+    @staticmethod
     def _replacement_terms(request: dict[str, object]) -> tuple[str, str]:
         find_text = request.get("find")
         replacement_text = request.get("replacement")
@@ -270,15 +305,22 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             try:
                 record = json.loads(self.server.transcript_path.read_text(encoding="utf-8"))
             except FileNotFoundError:
-                return {"segments": [], "undo_segments": None}
+                return {"segments": [], "speakers": [], "undo_segments": None}
             if isinstance(record, list):
-                return {"segments": self._validated_segments(record), "undo_segments": None}
+                segments = self._validated_segments(record)
+                return {
+                    "segments": segments,
+                    "speakers": list_speakers(segments),
+                    "undo_segments": None,
+                }
             if not isinstance(record, dict):
                 raise TypeError("已保存的转写记录格式无效")
             segments = self._validated_segments(record.get("segments", []))
+            speakers = self._validated_speakers(record.get("speakers", []))
             undo_segments = record.get("undo_segments")
             return {
                 "segments": segments,
+                "speakers": list_speakers(segments, speakers),
                 "undo_segments": (
                     self._validated_segments(undo_segments) if undo_segments is not None else None
                 ),
