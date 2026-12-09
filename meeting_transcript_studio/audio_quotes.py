@@ -4,11 +4,118 @@ from __future__ import annotations
 
 import math
 import subprocess
+from collections.abc import Mapping, Sequence
 from pathlib import Path
+
+MAX_QUOTE_PADDING_SECONDS = 5.0
 
 
 class AudioQuoteError(ValueError):
     """Raised when a source cannot be mapped to a playable audio excerpt."""
+
+
+def map_segments_to_range(
+    segments: Sequence[Mapping[str, object]],
+    start_index: int,
+    end_index: int,
+    duration: float,
+    before_seconds: float = 0,
+    after_seconds: float = 0,
+) -> tuple[float, float]:
+    """Map an inclusive run of transcript rows to a clipped source-audio interval."""
+    if (
+        not isinstance(start_index, int)
+        or isinstance(start_index, bool)
+        or not isinstance(end_index, int)
+        or isinstance(end_index, bool)
+        or start_index < 0
+        or end_index < start_index
+        or end_index >= len(segments)
+    ):
+        raise AudioQuoteError("请选择连续且有效的转写片段。")
+
+    duration = _finite_number(duration, "源音频时长")
+    if duration <= 0:
+        raise AudioQuoteError("源音频时长无效，无法导出音频摘录。")
+    before = _padding(before_seconds, "起点")
+    after = _padding(after_seconds, "终点")
+
+    selected_times = [
+        (
+            _finite_number(segments[index].get("start"), "片段开始时间"),
+            _finite_number(segments[index].get("end"), "片段结束时间"),
+        )
+        for index in range(start_index, end_index + 1)
+    ]
+    if any(end <= start for start, end in selected_times):
+        raise AudioQuoteError("所选片段的时间范围无效。")
+
+    # Enclose every selected row, including edited or slightly overlapping times.
+    start = max(0.0, min(duration, min(item[0] for item in selected_times)))
+    end = max(0.0, min(duration, max(item[1] for item in selected_times)))
+    if end <= start:
+        raise AudioQuoteError("所选片段超出源音频范围。")
+    return max(0.0, start - before), min(duration, end + after)
+
+
+def render_quote_note(
+    meeting_name: str,
+    segments: Sequence[Mapping[str, object]],
+    quote_start: float,
+    quote_end: float,
+) -> str:
+    """Render a concise Chinese text note for the selected audio excerpt."""
+    if not segments:
+        raise AudioQuoteError("没有选中的转写片段，无法生成摘录说明。")
+    quote_start = _finite_number(quote_start, "摘录开始时间")
+    quote_end = _finite_number(quote_end, "摘录结束时间")
+    if quote_start < 0 or quote_end <= quote_start:
+        raise AudioQuoteError("摘录时间范围无效。")
+
+    # Strip directory components so a note never exposes the local data path.
+    name = Path(str(meeting_name).replace("\\", "/")).name or "未命名会议"
+    lines = [
+        "会议音频摘录说明",
+        "",
+        f"原会议：{name}",
+        f"音频时间范围：{_format_time(quote_start)}–{_format_time(quote_end)}",
+        "",
+        "摘录文字：",
+    ]
+    for segment in segments:
+        start = _finite_number(segment.get("start"), "片段开始时间")
+        end = _finite_number(segment.get("end"), "片段结束时间")
+        if end <= start:
+            raise AudioQuoteError("所选片段的时间范围无效。")
+        speaker = str(segment.get("speaker") or "未标注").strip() or "未标注"
+        text = str(segment.get("text") or "").strip()
+        lines.append(f"[{_format_time(start)}–{_format_time(end)}] {speaker}：{text}")
+    return "\n".join(lines) + "\n"
+
+
+def _finite_number(value: object, label: str) -> float:
+    if (
+        not isinstance(value, (int, float))
+        or isinstance(value, bool)
+        or not math.isfinite(value)
+    ):
+        raise AudioQuoteError(f"{label}无效。")
+    return float(value)
+
+
+def _padding(value: object, label: str) -> float:
+    seconds = _finite_number(value, f"{label}留白")
+    if seconds < 0 or seconds > MAX_QUOTE_PADDING_SECONDS:
+        raise AudioQuoteError(f"{label}留白须为 0 至 {MAX_QUOTE_PADDING_SECONDS:g} 秒。")
+    return seconds
+
+
+def _format_time(seconds: float) -> str:
+    milliseconds = round(seconds * 1000)
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    whole_seconds, milliseconds = divmod(remainder, 1000)
+    return f"{hours:02}:{minutes:02}:{whole_seconds:02}.{milliseconds:03}"
 
 
 def probe_duration(audio_path: Path) -> float:
@@ -42,6 +149,10 @@ def render_m4a_quote(
     source_path: Path, start: float, end: float, output_path: Path
 ) -> None:
     """Encode the source audio in the requested interval as AAC in an M4A file."""
+    start = _finite_number(start, "摘录开始时间")
+    end = _finite_number(end, "摘录结束时间")
+    if start < 0 or end <= start:
+        raise AudioQuoteError("摘录时间范围无效。")
     try:
         subprocess.run(
             [
