@@ -538,8 +538,12 @@ dependencies = [
 ]
 
 [package.optional-dependencies]
-dev = [
+browser-smoke = [
     { name = "playwright" },
+]
+
+[package.dev-dependencies]
+dev = [
     { name = "pytest" },
     { name = "ruff" },
 ]
@@ -547,11 +551,15 @@ dev = [
 [package.metadata]
 requires-dist = [
     { name = "faster-whisper", specifier = ">=1.1,<2" },
-    { name = "playwright", marker = "extra == 'dev'", specifier = ">=1.50,<2" },
-    { name = "pytest", marker = "extra == 'dev'", specifier = ">=8,<9" },
-    { name = "ruff", marker = "extra == 'dev'", specifier = ">=0.11,<1" },
+    { name = "playwright", marker = "extra == 'browser-smoke'", specifier = ">=1.50,<2" },
 ]
-provides-extras = ["dev"]
+provides-extras = ["browser-smoke"]
+
+[package.metadata.requires-dev]
+dev = [
+    { name = "pytest", specifier = ">=8,<9" },
+    { name = "ruff", specifier = ">=0.11,<1" },
+]
 
 [[package]]
 name = "mpmath"

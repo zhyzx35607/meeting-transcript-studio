@@ -16,9 +16,9 @@ from pathlib import Path
 from urllib.parse import unquote, urlsplit
 
 from .exporters import render_export
-from .transcription import transcribe_audio
-from .transcript_search import search_transcript
 from .term_corrections import apply_selected_replacements, preview_replacements
+from .transcript_search import search_transcript
+from .transcription import transcribe_audio
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = PACKAGE_DIR / "static"
@@ -112,9 +112,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 record["segments"] = segments
                 self._save_record(record)
             self._send_json(HTTPStatus.OK, {"segments": segments})
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"保存请求无效：{error}")
-        except Exception as error:
+        except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存失败：{error}")
 
     def _search(self) -> None:
@@ -122,10 +122,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             request = self._read_json_request()
             query = request.get("query")
             if not isinstance(query, str):
-                raise ValueError("请提供搜索关键词")
+                raise TypeError("请提供搜索关键词")
             result = search_transcript(self._load_record()["segments"], query)
             self._send_json(HTTPStatus.OK, result)
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"搜索请求无效：{error}")
 
     def _replace_preview(self) -> None:
@@ -136,7 +136,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 self._load_record()["segments"], find_text, replacement_text
             )
             self._send_json(HTTPStatus.OK, result)
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"查找替换请求无效：{error}")
 
     def _replace_apply(self) -> None:
@@ -168,7 +168,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 HTTPStatus.OK,
                 {"segments": updated, "replaced": len(selected_ids)},
             )
-        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"应用修正失败：{error}")
 
     def _undo(self) -> None:
@@ -226,30 +226,30 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         content_length = self._content_length(MAX_JSON_SIZE)
         request = json.loads(self.rfile.read(content_length))
         if not isinstance(request, dict):
-            raise ValueError("请求内容必须是 JSON 对象")
+            raise TypeError("请求内容必须是 JSON 对象")
         return request
 
     @staticmethod
     def _validated_segments(value: object) -> list[dict[str, object]]:
         if not isinstance(value, list):
-            raise ValueError("转写片段必须是列表")
+            raise TypeError("转写片段必须是列表")
         segments = []
         for segment in value:
             if not isinstance(segment, dict):
-                raise ValueError("转写片段格式无效")
+                raise TypeError("转写片段格式无效")
             if not isinstance(segment.get("text"), str):
-                raise ValueError("片段正文必须是文字")
+                raise TypeError("片段正文必须是文字")
             if not isinstance(segment.get("start"), (int, float)) or isinstance(
                 segment.get("start"), bool
             ):
-                raise ValueError("片段开始时间无效")
+                raise TypeError("片段开始时间无效")
             if not isinstance(segment.get("end"), (int, float)) or isinstance(
                 segment.get("end"), bool
             ):
-                raise ValueError("片段结束时间无效")
+                raise TypeError("片段结束时间无效")
             speaker = segment.get("speaker")
             if speaker is not None and not isinstance(speaker, str):
-                raise ValueError("发言人格式无效")
+                raise TypeError("发言人格式无效")
             segments.append(dict(segment))
         return segments
 
@@ -257,10 +257,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
     def _replacement_terms(request: dict[str, object]) -> tuple[str, str]:
         find_text = request.get("find")
         replacement_text = request.get("replacement")
-        if not isinstance(find_text, str) or not find_text:
+        if not isinstance(find_text, str):
+            raise TypeError("请输入要查找的文字")
+        if not find_text:
             raise ValueError("请输入要查找的文字")
         if not isinstance(replacement_text, str):
-            raise ValueError("请输入替换文字")
+            raise TypeError("请输入替换文字")
         return find_text, replacement_text
 
     def _load_record(self) -> dict[str, object]:
@@ -272,7 +274,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             if isinstance(record, list):
                 return {"segments": self._validated_segments(record), "undo_segments": None}
             if not isinstance(record, dict):
-                raise ValueError("已保存的转写记录格式无效")
+                raise TypeError("已保存的转写记录格式无效")
             segments = self._validated_segments(record.get("segments", []))
             undo_segments = record.get("undo_segments")
             return {

@@ -7,13 +7,13 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    env:
+      UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+      MTS_MODEL_CACHE: ${{ runner.temp }}/meeting-transcript-studio/models
+      MTS_LANGUAGE: en
+      MTS_MODEL: tiny.en
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - run: uv sync --extra dev
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+      - run: uv sync --locked
       - run: uv run ruff check . && uv run pytest -q
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
-          MTS_MODEL_CACHE: ${{ runner.temp }}/meeting-transcript-studio/models

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import sys
 from collections.abc import Sequence
 from pathlib import Path
 
@@ -51,12 +52,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     from .transcription import transcribe_audio
 
     print(f"正在转写：{args.input}")
-    segments = transcribe_audio(args.input)
-    args.output.mkdir(parents=True, exist_ok=True)
-    for format_name in ("markdown", "txt", "srt", "vtt", "json"):
-        content = render_export(segments, format_name)
-        suffix = "md" if format_name == "markdown" else format_name
-        (args.output / f"transcript.{suffix}").write_text(content, encoding="utf-8")
+    try:
+        segments = transcribe_audio(args.input)
+    except Exception as error:  # noqa: BLE001 - native model and decoder errors vary.
+        print(f"转写失败：{error}", file=sys.stderr)
+        return 1
+
+    try:
+        args.output.mkdir(parents=True, exist_ok=True)
+        for format_name in ("markdown", "txt", "srt", "vtt", "json"):
+            content = render_export(segments, format_name)
+            suffix = "md" if format_name == "markdown" else format_name
+            (args.output / f"transcript.{suffix}").write_text(content, encoding="utf-8")
+    except OSError as error:
+        print(f"无法保存转写文件：{error}", file=sys.stderr)
+        return 1
     print(f"转写完成，共 {len(segments)} 段，文件已保存到：{args.output}")
     return 0
 

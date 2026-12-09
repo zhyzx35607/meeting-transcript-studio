@@ -6,12 +6,18 @@ import os
 from functools import lru_cache
 from pathlib import Path
 from tempfile import gettempdir
+from typing import TYPE_CHECKING
 
-from faster_whisper import WhisperModel
+if TYPE_CHECKING:
+    from faster_whisper import WhisperModel
 
 
 @lru_cache(maxsize=2)
 def _model(model_size: str, download_root: str) -> WhisperModel:
+    # Import the native speech stack only when a recording is actually opened.
+    # This keeps `--help` and the local web server startup lightweight.
+    from faster_whisper import WhisperModel
+
     return WhisperModel(
         model_size,
         device="cpu",

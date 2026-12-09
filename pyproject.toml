@@ -10,8 +10,11 @@ readme = "README.md"
 requires-python = ">=3.10"
 dependencies = ["faster-whisper>=1.1,<2"]
 
+[dependency-groups]
+dev = ["pytest>=8,<9", "ruff>=0.11,<1"]
+
 [project.optional-dependencies]
-dev = ["playwright>=1.50,<2", "pytest>=8,<9", "ruff>=0.11,<1"]
+browser-smoke = ["playwright>=1.50,<2"]
 
 [project.scripts]
 meeting-transcript-studio = "meeting_transcript_studio.cli:main"

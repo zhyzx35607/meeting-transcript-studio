@@ -1,7 +1,7 @@
 """在真实浏览器中验证录音转写、搜索回听、批量修订和导出。
 
 运行前安装开发依赖及 Playwright 浏览器，例如：
-    uv sync --extra dev
+    uv sync --extra browser-smoke
     uv run playwright install chromium
     uv run python scripts/smoke_transcript_search.py
 
@@ -252,7 +252,7 @@ def run() -> None:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
         raise RuntimeError(
-            "缺少 Playwright，请运行 `uv sync --extra dev` 并执行 `uv run playwright install chromium`。"
+            "缺少 Playwright，请运行 `uv sync --extra browser-smoke` 并执行 `uv run playwright install chromium`。"
         ) from error
 
     environment = os.environ.copy()

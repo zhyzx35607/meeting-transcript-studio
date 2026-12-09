@@ -39,6 +39,9 @@ let searchPending = false;
 let searchTimer = null;
 let saveTimer = null;
 let saveQueue = Promise.resolve();
+let uploadRevision = 0;
+let mediaRevision = 0;
+let transcriptionAbort = null;
 
 restoreTranscript();
 
@@ -67,6 +70,25 @@ importCard.addEventListener('drop', (event) => {
 });
 
 async function loadFile(file) {
+  const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
+  const supportedExtensions = ['.wav', '.mp3', '.m4a', '.mp4', '.mov', '.mkv', '.flac', '.ogg', '.webm', '.aac'];
+  if (!supportedExtensions.includes(extension)) {
+    setStatus('请选择 WAV、MP3、M4A、MP4、MOV、MKV、FLAC、OGG、WebM 或 AAC 文件。', true);
+    return;
+  }
+  if (!file.size) {
+    setStatus('所选文件为空，请重新选择。', true);
+    return;
+  }
+  if (file.size > 2 * 1024 * 1024 * 1024) {
+    setStatus('文件超过 2 GB 上传限制。', true);
+    return;
+  }
+  const revision = ++uploadRevision;
+  mediaRevision += 1;
+  if (transcriptionAbort) transcriptionAbort.abort();
+  transcriptionAbort = new AbortController();
+
   setStatus('正在准备录音…');
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
   mediaUrl = URL.createObjectURL(file);
@@ -75,6 +97,7 @@ async function loadFile(file) {
   audioPlayer.hidden = isVideo;
   videoPlayer.hidden = !isVideo;
   activePlayer.src = mediaUrl;
+  activePlayer.load();
   playerCard.hidden = false;
   fileName.textContent = file.name;
   fileSize.textContent = formatFileSize(file.size);
@@ -87,8 +110,13 @@ async function loadFile(file) {
   formData.append('file', file);
   setStatus('正在转写录音，请稍候…');
   try {
-    const response = await fetch('/api/transcribe', { method: 'POST', body: formData });
+    const response = await fetch('/api/transcribe', {
+      method: 'POST',
+      body: formData,
+      signal: transcriptionAbort.signal,
+    });
     const result = await response.json();
+    if (revision !== uploadRevision) return;
     if (!response.ok) throw new Error(result.detail || result.error || '转写失败，请检查文件格式后重试。');
     const receivedSegments = Array.isArray(result) ? result : result.segments;
     if (!Array.isArray(receivedSegments)) throw new Error('服务返回了无法识别的转写结果。');
@@ -103,6 +131,7 @@ async function loadFile(file) {
     renderSegments();
     setStatus(`转写完成，共 ${segments.length} 段。`);
   } catch (error) {
+    if (revision !== uploadRevision || error.name === 'AbortError') return;
     setStatus(error.message || '转写失败，请重试。', true);
   }
 }
@@ -240,10 +269,7 @@ segmentList.addEventListener('click', async (event) => {
   const segment = segments[index];
 
   if (button.dataset.action === 'seek') {
-    if (Number.isFinite(segment.start)) {
-      activePlayer.currentTime = segment.start;
-      activePlayer.play().catch(() => {});
-    }
+    seekTo(segment.start);
   } else if (button.dataset.action === 'edit') {
     segment.editing = !segment.editing;
     renderSegments();
@@ -397,9 +423,21 @@ function focusSearchResult(index) {
 }
 
 function seekTo(seconds) {
-  if (!Number.isFinite(Number(seconds)) || !activePlayer.src) return;
-  activePlayer.currentTime = Number(seconds);
-  activePlayer.play().catch(() => {});
+  const target = Number(seconds);
+  if (!Number.isFinite(target) || !activePlayer.src) return;
+  const player = activePlayer;
+  const revision = mediaRevision;
+  const seekAndPlay = () => {
+    if (revision !== mediaRevision || player !== activePlayer || !player.src) return;
+    try {
+      player.currentTime = target;
+      player.play().catch(() => {});
+    } catch {
+      setStatus('录音尚未准备好，请稍后再试。', true);
+    }
+  };
+  if (player.readyState >= 1) seekAndPlay();
+  else player.addEventListener('loadedmetadata', seekAndPlay, { once: true });
 }
 
 previewButton.addEventListener('click', previewReplacements);
