@@ -181,16 +181,19 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .segment-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .segment-action { background: transparent; border: 0; color: #8b8e83; padding: 5px 7px; cursor: pointer; border-radius: 5px; font-size: 10px; }
 .segment-action:hover { color: #4c6143; background: #f1f3ed; }
-.segment-audio-quote { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; margin-top: 10px; padding: 8px 9px; border: 1px solid #eceee7; border-radius: 7px; background: #fafbf8; }
-.quote-heading { color: #54664b; font-size: 10px; font-weight: 600; }
-.quote-padding-label { color: #767c70; font-size: 9px; }
-.quote-padding-field { display: inline-flex; align-items: center; gap: 3px; color: #85897f; font-size: 9px; }
-.quote-padding-field input { width: 52px; height: 27px; border: 1px solid #e3e6dd; border-radius: 5px; padding: 0 5px; background: #fffefa; color: #4c5148; font-size: 10px; font-variant-numeric: tabular-nums; }
-.segment-audio-quote .button { min-height: 29px; padding: 0 9px; font-size: 9px; }
+.audio-quote-panel { margin: 0 24px 12px; padding: 14px 15px; border: 1px solid #e8eadf; border-radius: 9px; background: #fafbf8; }
+.audio-quote-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.audio-quote-heading h3 { margin: 0; color: #3e4938; font-size: 12px; font-weight: 600; }
+.audio-quote-heading p { margin: 4px 0 0; color: #85897f; font-size: 10px; }
+.quote-selection-count { flex: 0 0 auto; padding-top: 2px; color: #68755e; font-size: 10px; }
+.audio-quote-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+.quote-padding-field { display: inline-flex; align-items: center; gap: 4px; color: #767c70; font-size: 10px; white-space: nowrap; }
+.quote-padding-field input { width: 58px; height: 30px; border: 1px solid #e3e6dd; border-radius: 5px; padding: 0 6px; background: #fffefa; color: #4c5148; font-size: 11px; font-variant-numeric: tabular-nums; }
+.audio-quote-tools .button { min-height: 30px; padding: 0 10px; font-size: 10px; }
 .quote-status { flex: 1 1 100%; color: #7c8276; font-size: 9px; }
 .quote-status:empty { display: none; }
 .quote-preview { flex: 1 1 230px; min-width: 180px; height: 32px; }
-.segment-audio-quote button:disabled { opacity: .55; cursor: wait; }
+.audio-quote-tools button:disabled { opacity: .55; cursor: not-allowed; }
 .empty-search { padding: 30px; border-top: 1px solid var(--line); text-align: center; color: var(--muted); font-size: 12px; }
 .status { min-height: 22px; text-align: center; padding-top: 12px; color: #5d7551; font-size: 11px; }
 .status.error { color: #a54f40; }
@@ -216,6 +219,9 @@ footer { padding-top: 14px; text-align: center; color: #a0a197; font-size: 10px;
   .search-navigation { order: 2; }
   .transcript-tools > .quiet-button { margin-left: auto; }
   .speaker-panel { margin: 0 16px 12px; padding: 12px; }
+  .audio-quote-panel { margin: 0 16px 12px; padding: 12px; }
+  .audio-quote-heading { flex-direction: column; gap: 5px; }
+  .audio-quote-tools { gap: 7px; }
   .speaker-panel-heading { flex-direction: column; }
   .speaker-filter { width: 100%; }
   .speaker-filter select { flex: 1; }
@@ -236,6 +242,5 @@ footer { padding-top: 14px; text-align: center; color: #a0a197; font-size: 10px;
   .time-field input { width: 56px; }
   .speaker-input { width: 90px; }
   .segment-action { padding: 5px; }
-  .segment-audio-quote { gap: 6px; }
   .quote-preview { flex-basis: 100%; min-width: 0; }
 }

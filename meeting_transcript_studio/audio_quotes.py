@@ -94,13 +94,15 @@ def render_quote_note(
 
 
 def _finite_number(value: object, label: str) -> float:
-    if (
-        not isinstance(value, (int, float))
-        or isinstance(value, bool)
-        or not math.isfinite(value)
-    ):
+    if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise AudioQuoteError(f"{label}无效。")
-    return float(value)
+    try:
+        number = float(value)
+    except OverflowError as error:
+        raise AudioQuoteError(f"{label}无效。") from error
+    if not math.isfinite(number):
+        raise AudioQuoteError(f"{label}无效。")
+    return number
 
 
 def _padding(value: object, label: str) -> float:
@@ -145,9 +147,7 @@ def probe_duration(audio_path: Path) -> float:
     return duration
 
 
-def render_m4a_quote(
-    source_path: Path, start: float, end: float, output_path: Path
-) -> None:
+def render_m4a_quote(source_path: Path, start: float, end: float, output_path: Path) -> None:
     """Encode the source audio in the requested interval as AAC in an M4A file."""
     start = _finite_number(start, "摘录开始时间")
     end = _finite_number(end, "摘录结束时间")

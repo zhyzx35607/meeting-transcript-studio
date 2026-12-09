@@ -130,6 +130,28 @@
             <button class="button button-dark" id="apply-corrections" type="button">修正所选内容</button>
           </div>
         </section>
+        <section class="audio-quote-panel" id="audio-quote-panel" aria-labelledby="audio-quote-title" hidden>
+          <div class="audio-quote-heading">
+            <div>
+              <h3 id="audio-quote-title">导出音频摘录</h3>
+              <p>在下方勾选连续发言，可预听范围并下载 M4A 音频和文字说明。</p>
+            </div>
+            <span class="quote-selection-count" id="quote-selection-count" aria-live="polite">已选择 0 段</span>
+          </div>
+          <div class="audio-quote-tools">
+            <label class="quote-padding-field" for="quote-before">起点留白
+              <input id="quote-before" type="number" min="0" max="5" step="0.1" value="0" /> 秒
+            </label>
+            <label class="quote-padding-field" for="quote-after">终点留白
+              <input id="quote-after" type="number" min="0" max="5" step="0.1" value="0" /> 秒
+            </label>
+            <button class="button button-outline" id="preview-quote" type="button" disabled>生成预听</button>
+            <button class="button button-dark" id="download-quote" type="button" hidden disabled>下载 M4A</button>
+            <button class="button button-outline" id="download-quote-note" type="button" disabled>下载文字说明</button>
+            <audio class="quote-preview" id="quote-preview-audio" controls preload="metadata" hidden></audio>
+            <span class="quote-status" id="quote-status" aria-live="polite">在转写列表中勾选连续片段。</span>
+          </div>
+        </section>
         <div class="segment-list" id="segment-list" aria-live="polite"></div>
         <div class="empty-search" id="empty-search" hidden>没有找到匹配内容</div>
       </section>

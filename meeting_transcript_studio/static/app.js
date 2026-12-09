@@ -34,13 +34,21 @@ const speakerList = document.querySelector('#speaker-list');
 const bulkSpeaker = document.querySelector('#bulk-speaker');
 const applySpeakerButton = document.querySelector('#apply-speaker');
 const speakerSelectionCount = document.querySelector('#speaker-selection-count');
+const audioQuotePanel = document.querySelector('#audio-quote-panel');
+const quoteSelectionCount = document.querySelector('#quote-selection-count');
+const quoteBeforeInput = document.querySelector('#quote-before');
+const quoteAfterInput = document.querySelector('#quote-after');
+const quotePreviewButton = document.querySelector('#preview-quote');
+const quoteDownloadButton = document.querySelector('#download-quote');
+const quoteNoteButton = document.querySelector('#download-quote-note');
+const quoteStatus = document.querySelector('#quote-status');
+const quotePreviewAudio = document.querySelector('#quote-preview-audio');
 const segments = [];
 const selectedSpeakerSegments = new Set();
+const selectedQuoteSegments = new Set();
 const speakers = [];
-const quotePreviews = new WeakMap();
-const quotePadding = new WeakMap();
-const quotePreviewUrls = new Set();
 let mediaUrl = null;
+let quotePreview = null;
 let activePlayer = audioPlayer;
 let searchMatches = [];
 let activeSearchIndex = -1;
@@ -101,9 +109,9 @@ async function loadFile(file) {
   }
   const revision = ++uploadRevision;
   mediaRevision += 1;
-  quoteRequestRevision += 1;
+  invalidateQuotePreview();
   segmentList.inert = false;
-  clearQuotePreviewUrls();
+  selectedQuoteSegments.clear();
   audioAvailable = false;
   if (transcriptionAbort) transcriptionAbort.abort();
   transcriptionAbort = new AbortController();
@@ -208,6 +216,17 @@ function renderSegments() {
     selectCheckbox.setAttribute('aria-label', `选择第 ${index + 1} 段用于连续批量标注`);
     selectLabel.append(selectCheckbox, document.createTextNode('批量'));
     meta.append(selectLabel);
+    if (audioAvailable) {
+      const quoteLabel = document.createElement('label');
+      quoteLabel.className = 'segment-select-label quote-select-label';
+      const quoteCheckbox = document.createElement('input');
+      quoteCheckbox.type = 'checkbox';
+      quoteCheckbox.checked = selectedQuoteSegments.has(index);
+      quoteCheckbox.dataset.quoteSelect = String(index);
+      quoteCheckbox.setAttribute('aria-label', `选择第 ${index + 1} 段用于音频摘录`);
+      quoteLabel.append(quoteCheckbox, document.createTextNode('摘录'));
+      meta.append(quoteLabel);
+    }
     meta.append(timeField('起', segment.start, 'start'), timeField('止', segment.end, 'end'));
 
     const speaker = document.createElement('select');
@@ -227,100 +246,14 @@ function renderSegments() {
     actions.append(actionButton('复制', 'copy'));
     meta.append(actions);
     content.append(meta);
-    if (audioAvailable) content.append(audioQuoteControls(segment, index));
     row.append(content);
     segmentList.append(row);
   });
 
   renderSpeakerControls();
   updateSpeakerSelectionUI();
+  updateQuoteSelectionUI();
   updateSearchVisibility();
-}
-
-function audioQuoteControls(segment, index) {
-  const panel = document.createElement('div');
-  panel.className = 'segment-audio-quote';
-
-  const heading = document.createElement('span');
-  heading.className = 'quote-heading';
-  heading.textContent = '音频摘录';
-  panel.append(heading);
-  const paddingLabel = document.createElement('span');
-  paddingLabel.className = 'quote-padding-label';
-  paddingLabel.textContent = '首尾留白';
-  panel.append(paddingLabel);
-  const padding = quotePadding.get(segment) || { before: '0.5', after: '0.5' };
-  panel.append(quotePaddingField('前', index, padding.before), quotePaddingField('后', index, padding.after));
-
-  const generateButton = document.createElement('button');
-  generateButton.className = 'button button-outline quote-generate';
-  generateButton.type = 'button';
-  generateButton.dataset.action = 'quote';
-  generateButton.textContent = '生成预听';
-  panel.append(generateButton);
-
-  const downloadButton = document.createElement('button');
-  downloadButton.className = 'button button-dark quote-download';
-  downloadButton.type = 'button';
-  downloadButton.dataset.action = 'quote-download';
-  downloadButton.textContent = '下载 M4A';
-  downloadButton.hidden = true;
-  panel.append(downloadButton);
-
-  const status = document.createElement('span');
-  status.className = 'quote-status';
-  status.setAttribute('role', 'status');
-  status.setAttribute('aria-live', 'polite');
-  panel.append(status);
-
-  const preview = quotePreviews.get(segment);
-  if (preview && preview.start === segment.start && preview.end === segment.end) {
-    const audio = document.createElement('audio');
-    audio.className = 'quote-preview';
-    audio.controls = true;
-    audio.preload = 'none';
-    audio.src = preview.url;
-    audio.setAttribute('aria-label', `第 ${index + 1} 段音频摘录预听`);
-    panel.append(audio);
-    downloadButton.hidden = false;
-  } else if (preview) {
-    clearQuotePreview(segment);
-  }
-  return panel;
-}
-
-function quotePaddingField(label, index, value) {
-  const wrapper = document.createElement('label');
-  wrapper.className = 'quote-padding-field';
-  wrapper.append(document.createTextNode(`${label} `));
-  const input = document.createElement('input');
-  input.type = 'number';
-  input.min = '0';
-  input.max = '5';
-  input.step = '0.1';
-  input.value = value;
-  input.dataset.quotePadding = label === '前' ? 'before' : 'after';
-  input.setAttribute('aria-label', `第 ${index + 1} 段${label}留白秒数`);
-  wrapper.append(input, document.createTextNode(' 秒'));
-  return wrapper;
-}
-
-function clearQuotePreview(segment) {
-  const preview = quotePreviews.get(segment);
-  if (preview) {
-    URL.revokeObjectURL(preview.url);
-    quotePreviewUrls.delete(preview.url);
-    quotePreviews.delete(segment);
-  }
-}
-
-function clearQuotePreviewUrls() {
-  segments.forEach((segment) => {
-    quotePreviews.delete(segment);
-    quotePadding.delete(segment);
-  });
-  quotePreviewUrls.forEach((url) => URL.revokeObjectURL(url));
-  quotePreviewUrls.clear();
 }
 
 function speakerOption(value, label) {
@@ -517,18 +450,6 @@ function actionButton(label, action) {
 }
 
 segmentList.addEventListener('input', (event) => {
-  if (event.target.matches('[data-quote-padding]')) {
-    const row = event.target.closest('.segment');
-    const segment = segments[Number(row.dataset.index)];
-    const padding = quotePadding.get(segment) || { before: '0.5', after: '0.5' };
-    padding[event.target.dataset.quotePadding] = event.target.value;
-    quotePadding.set(segment, padding);
-    clearQuotePreview(segment);
-    row.querySelector('.quote-preview')?.remove();
-    row.querySelector('.quote-download').hidden = true;
-    row.querySelector('.quote-status').textContent = '';
-    return;
-  }
   const field = event.target.dataset.field;
   if (!field) return;
   const row = event.target.closest('.segment');
@@ -537,11 +458,11 @@ segmentList.addEventListener('input', (event) => {
   if (field === 'start' || field === 'end') {
     const parsed = parseTimestamp(event.target.value);
     if (parsed !== null) segment[field] = parsed;
-    clearQuotePreview(segment);
-    row.querySelector('.quote-preview')?.remove();
-    row.querySelector('.quote-download')?.setAttribute('hidden', '');
+    invalidateQuotePreview();
+    updateQuoteSelectionUI();
   }
   if (field === 'text') {
+    if (selectedQuoteSegments.has(Number(row.dataset.index))) invalidateQuotePreview();
     updateSearchVisibility();
     scheduleSearch();
   }
@@ -550,6 +471,15 @@ segmentList.addEventListener('input', (event) => {
 });
 
 segmentList.addEventListener('change', (event) => {
+  if (event.target.matches('[data-quote-select]')) {
+    const index = Number(event.target.dataset.quoteSelect);
+    if (event.target.checked) selectedQuoteSegments.add(index);
+    else selectedQuoteSegments.delete(index);
+    invalidateQuotePreview();
+    quoteStatus.textContent = '';
+    updateQuoteSelectionUI();
+    return;
+  }
   if (event.target.matches('[data-segment-select]')) {
     const index = Number(event.target.dataset.segmentSelect);
     if (event.target.checked) selectedSpeakerSegments.add(index);
@@ -579,6 +509,8 @@ segmentList.addEventListener('change', (event) => {
   segment[field] = parsed;
   event.target.value = formatPreciseTime(parsed);
   row.querySelector('.segment-time').textContent = formatTimestamp(segment.start);
+  invalidateQuotePreview();
+  updateQuoteSelectionUI();
   invalidateReplacementPreview();
   scheduleSave();
 });
@@ -592,10 +524,6 @@ segmentList.addEventListener('click', async (event) => {
 
   if (button.dataset.action === 'seek') {
     seekTo(segment.start);
-  } else if (button.dataset.action === 'quote') {
-    await generateAudioQuote(index, segment);
-  } else if (button.dataset.action === 'quote-download') {
-    downloadAudioQuote(index, segment);
   } else if (button.dataset.action === 'edit') {
     segment.editing = !segment.editing;
     renderSegments();
@@ -611,75 +539,204 @@ segmentList.addEventListener('click', async (event) => {
   }
 });
 
-async function generateAudioQuote(index, segment) {
+function selectedQuoteRange() {
+  const selected = [...selectedQuoteSegments].sort((left, right) => left - right);
+  if (!selected.length) return null;
+  if (selected.some((index, position) => position > 0 && index !== selected[position - 1] + 1)) {
+    return null;
+  }
+  return { startIndex: selected[0], endIndex: selected[selected.length - 1], selected };
+}
+
+function updateQuoteSelectionUI() {
+  audioQuotePanel.hidden = !audioAvailable;
+  const selection = selectedQuoteRange();
+  quoteSelectionCount.textContent = `已选择 ${selectedQuoteSegments.size} 段`;
+  quotePreviewButton.disabled = !audioAvailable || !selection;
+  quoteNoteButton.disabled = !audioAvailable || !selection;
+  if (selectedQuoteSegments.size && !selection) {
+    quoteStatus.textContent = '请选择连续的转写片段。';
+  } else if (!selectedQuoteSegments.size && !quotePreview) {
+    quoteStatus.textContent = '在转写列表中勾选连续片段。';
+  }
+  quoteDownloadButton.disabled = !quotePreview || !isCurrentQuotePreview(selection);
+}
+
+function currentQuoteSignature(selection) {
+  return selection.selected.map((index) => `${segments[index].start}:${segments[index].end}`).join('|');
+}
+
+function isCurrentQuotePreview(selection = selectedQuoteRange()) {
+  return Boolean(quotePreview && selection
+    && quotePreview.startIndex === selection.startIndex
+    && quotePreview.endIndex === selection.endIndex
+    && quotePreview.before === quoteBeforeInput.value
+    && quotePreview.after === quoteAfterInput.value
+    && quotePreview.signature === currentQuoteSignature(selection));
+}
+
+function clearAudioQuotePreview() {
+  if (quotePreview) URL.revokeObjectURL(quotePreview.url);
+  quotePreview = null;
+  quotePreviewAudio.pause();
+  quotePreviewAudio.removeAttribute('src');
+  quotePreviewAudio.load();
+  quotePreviewAudio.hidden = true;
+  quoteDownloadButton.hidden = true;
+  quoteDownloadButton.disabled = true;
+}
+
+function invalidateQuotePreview() {
+  quoteRequestRevision += 1;
+  clearAudioQuotePreview();
+}
+
+function quotePayload(selection, format) {
+  const before = Number(quoteBeforeInput.value);
+  const after = Number(quoteAfterInput.value);
+  if (!quoteBeforeInput.value.trim() || !quoteAfterInput.value.trim()
+    || !Number.isFinite(before) || !Number.isFinite(after)
+    || before < 0 || after < 0 || before > 5 || after > 5) {
+    throw new Error('首尾留白须为 0 至 5 秒。');
+  }
+  return {
+    start_index: selection.startIndex,
+    end_index: selection.endIndex,
+    before_seconds: before,
+    after_seconds: after,
+    format,
+  };
+}
+
+quoteBeforeInput.addEventListener('input', quotePaddingChanged);
+quoteAfterInput.addEventListener('input', quotePaddingChanged);
+function quotePaddingChanged() {
+  invalidateQuotePreview();
+  quoteStatus.textContent = '';
+  updateQuoteSelectionUI();
+}
+
+quotePreviewButton.addEventListener('click', () => createAudioQuotePreview());
+quoteDownloadButton.addEventListener('click', downloadAudioQuote);
+quoteNoteButton.addEventListener('click', () => downloadAudioQuoteNote());
+
+async function createAudioQuotePreview() {
   if (!audioAvailable) {
     setStatus('没有可用的源录音，请重新导入并转写文件。', true);
     return;
   }
-  const row = segmentList.querySelector(`[data-index="${index}"]`);
-  const before = Number(row.querySelector('[data-quote-padding="before"]').value);
-  const after = Number(row.querySelector('[data-quote-padding="after"]').value);
-  if (!Number.isFinite(before) || !Number.isFinite(after) || before < 0 || after < 0 || before > 5 || after > 5) {
-    setQuoteStatus(index, segment, '留白范围须为 0 至 5 秒。');
+  const selection = selectedQuoteRange();
+  if (!selection) {
+    quoteStatus.textContent = '请选择连续的转写片段。';
+    return;
+  }
+  let payload;
+  try {
+    payload = quotePayload(selection, 'm4a');
+  } catch (error) {
+    quoteStatus.textContent = error.message;
     return;
   }
 
   const requestRevision = ++quoteRequestRevision;
-  segmentList.inert = true;
-  const quoteButton = row.querySelector('[data-action="quote"]');
-  quoteButton.disabled = true;
-  setQuoteStatus(index, segment, '正在生成音频预听…');
+  quotePreviewButton.disabled = true;
+  quoteNoteButton.disabled = true;
+  quoteStatus.textContent = '正在生成音频预听…';
   try {
     await saveCurrentTranscript();
-    if (requestRevision !== quoteRequestRevision || segments[index] !== segment) return;
+    if (requestRevision !== quoteRequestRevision) return;
     const response = await fetch('/api/audio-quote', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ segment_index: index, before_seconds: before, after_seconds: after }),
+      body: JSON.stringify(payload),
     });
     if (!response.ok) {
       const result = await response.json();
       throw new Error(result.detail || result.error || '音频摘录生成失败。');
     }
     const blob = await response.blob();
-    if (requestRevision !== quoteRequestRevision || segments[index] !== segment) return;
+    if (requestRevision !== quoteRequestRevision) return;
+    clearAudioQuotePreview();
     const url = URL.createObjectURL(blob);
-    const oldPreview = quotePreviews.get(segment);
-    if (oldPreview) {
-      URL.revokeObjectURL(oldPreview.url);
-      quotePreviewUrls.delete(oldPreview.url);
-    }
-    quotePreviewUrls.add(url);
-    quotePreviews.set(segment, { url, start: segment.start, end: segment.end, before, after });
-    renderSegments();
-    setStatus(`已生成第 ${index + 1} 段音频摘录，可预听或下载 M4A。`);
+    quotePreview = {
+      url,
+      startIndex: selection.startIndex,
+      endIndex: selection.endIndex,
+      before: quoteBeforeInput.value,
+      after: quoteAfterInput.value,
+      signature: currentQuoteSignature(selection),
+    };
+    quotePreviewAudio.src = url;
+    quotePreviewAudio.hidden = false;
+    quoteDownloadButton.hidden = false;
+    quoteStatus.textContent = '已生成所选范围，可预听或下载 M4A。';
+    updateQuoteSelectionUI();
   } catch (error) {
     if (requestRevision !== quoteRequestRevision) return;
-    setQuoteStatus(index, segment, error.message || '音频摘录生成失败，请重试。');
+    quoteStatus.textContent = error.message || '音频摘录生成失败，请重试。';
     setStatus(error.message || '音频摘录生成失败，请重试。', true);
   } finally {
     if (requestRevision === quoteRequestRevision) {
-      segmentList.inert = false;
-      const currentRow = segmentList.querySelector(`[data-index="${index}"]`);
-      if (currentRow && segments[index] === segment) currentRow.querySelector('[data-action="quote"]').disabled = false;
+      updateQuoteSelectionUI();
     }
   }
 }
 
-function setQuoteStatus(index, segment, message) {
-  const row = segmentList.querySelector(`[data-index="${index}"]`);
-  if (row && segments[index] === segment) row.querySelector('.quote-status').textContent = message;
+function downloadAudioQuote() {
+  const selection = selectedQuoteRange();
+  if (!quotePreview || !isCurrentQuotePreview(selection)) return;
+  downloadUrl(quotePreview.url, `会议音频摘录-${String(selection.startIndex + 1).padStart(3, '0')}-${String(selection.endIndex + 1).padStart(3, '0')}.m4a`);
 }
 
-function downloadAudioQuote(index, segment) {
-  const preview = quotePreviews.get(segment);
-  if (!preview || preview.start !== segment.start || preview.end !== segment.end) return;
+async function downloadAudioQuoteNote() {
+  const selection = selectedQuoteRange();
+  if (!selection) {
+    quoteStatus.textContent = '请选择连续的转写片段。';
+    return;
+  }
+  let payload;
+  try {
+    payload = quotePayload(selection, 'note');
+  } catch (error) {
+    quoteStatus.textContent = error.message;
+    return;
+  }
+  const requestRevision = ++quoteRequestRevision;
+  quoteNoteButton.disabled = true;
+  quoteStatus.textContent = '正在生成文字说明…';
+  try {
+    await saveCurrentTranscript();
+    if (requestRevision !== quoteRequestRevision) return;
+    const response = await fetch('/api/audio-quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.detail || result.error || '文字说明生成失败。');
+    }
+    const blob = await response.blob();
+    if (requestRevision !== quoteRequestRevision) return;
+    downloadUrl(URL.createObjectURL(blob), '会议音频摘录说明.txt', true);
+    quoteStatus.textContent = '已下载中文摘录说明。';
+  } catch (error) {
+    if (requestRevision !== quoteRequestRevision) return;
+    quoteStatus.textContent = error.message || '文字说明生成失败，请重试。';
+    setStatus(error.message || '文字说明生成失败，请重试。', true);
+  } finally {
+    if (requestRevision === quoteRequestRevision) updateQuoteSelectionUI();
+  }
+}
+
+function downloadUrl(url, filename, revoke = false) {
   const download = document.createElement('a');
-  download.href = preview.url;
-  download.download = `会议音频摘录-第${String(index + 1).padStart(3, '0')}段.m4a`;
+  download.href = url;
+  download.download = filename;
   document.body.append(download);
   download.click();
   download.remove();
+  if (revoke) setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
 function splitSegment(index, editor) {
@@ -701,7 +758,8 @@ function splitSegment(index, editor) {
   const duration = Math.max(0, current.end - current.start);
   const ratio = Math.min(1, Math.max(0, splitAt / Math.max(1, editor.value.length)));
   const splitTime = current.start + duration * ratio;
-  clearQuotePreview(current);
+  invalidateQuotePreview();
+  selectedQuoteSegments.clear();
   segments.splice(index, 1,
     { ...current, text: firstText, end: splitTime, editing: false },
     { ...current, text: secondText, start: splitTime, editing: false },
@@ -984,7 +1042,8 @@ async function undoReplacements() {
 }
 
 function replaceCurrentSegments(receivedSegments) {
-  clearQuotePreviewUrls();
+  invalidateQuotePreview();
+  selectedQuoteSegments.clear();
   segments.splice(0, segments.length, ...receivedSegments.map((segment) => ({
     start: Number(segment.start ?? 0),
     end: Number(segment.end ?? segment.start ?? 0),
