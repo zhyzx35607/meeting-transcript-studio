@@ -2,20 +2,52 @@ import json
 import re
 import wave
 from pathlib import Path
+from types import SimpleNamespace
 
 from meeting_transcript_studio.cli import main
+from meeting_transcript_studio import transcription
 
 FIXTURE = Path(__file__).parent / "fixtures" / "short.wav"
 
 
-def test_cli_transcribes_real_audio_and_writes_exports(tmp_path: Path) -> None:
+def test_cli_exports_transcription_without_downloading_a_model(
+    tmp_path: Path, monkeypatch
+) -> None:
     output_dir = tmp_path / "transcript"
+    model_cache = tmp_path / "models"
+    calls: dict[str, object] = {}
 
-    # This is an 11-second public-domain speech recording, not generated test audio.
     with wave.open(str(FIXTURE), "rb") as audio:
         duration = audio.getnframes() / audio.getframerate()
 
+    class Model:
+        def transcribe(self, audio_path: str, **options: object):
+            calls["audio_path"] = audio_path
+            calls["options"] = options
+            return iter(
+                [
+                    SimpleNamespace(start=0.5, end=1.0, text=" Hello"),
+                    SimpleNamespace(start=1.0, end=2.0, text="world "),
+                ]
+            ), None
+
+    def load_model(model_size: str, download_root: str) -> Model:
+        calls["model_size"] = model_size
+        calls["download_root"] = download_root
+        return Model()
+
+    monkeypatch.setattr(transcription, "_model", load_model)
+    monkeypatch.setenv("MTS_MODEL", "tiny.en")
+    monkeypatch.setenv("MTS_MODEL_CACHE", str(model_cache))
+    monkeypatch.setenv("MTS_LANGUAGE", "en")
+
     assert main(["--input", str(FIXTURE), "--output", str(output_dir)]) == 0
+    assert calls == {
+        "model_size": "tiny.en",
+        "download_root": str(model_cache),
+        "audio_path": str(FIXTURE),
+        "options": {"language": "en", "beam_size": 5, "vad_filter": True},
+    }
 
     assert {
         "transcript.md",
@@ -33,7 +65,7 @@ def test_cli_transcribes_real_audio_and_writes_exports(tmp_path: Path) -> None:
     assert re.search(r"\*\*\d{2}:\d{2}:\d{2}:\d{3}\*\*", markdown)
     assert subtitles.startswith("1\n")
     assert " --> " in subtitles
-    assert segments and all(segment["text"].strip() for segment in segments)
+    assert [segment["text"] for segment in segments] == ["Hello", "world"]
     assert all(0 <= segment["start"] <= segment["end"] <= duration + 1 for segment in segments)
     assert [segment["start"] for segment in segments] == sorted(
         segment["start"] for segment in segments
