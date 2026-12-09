@@ -60,11 +60,28 @@ def test_speaker_labels_survive_restart_and_export_corrected_text(tmp_path: Path
         assert summary["乙方"]["duration_seconds"] == 4.0
         assert summary[None]["duration_seconds"] == 1.0
 
+    audio_name = "audio-0123456789abcdef0123456789abcdef.wav"
+    audio_bytes = b"0123456789"
+    (tmp_path / audio_name).write_bytes(audio_bytes)
+    stored_record = json.loads(transcript_path.read_text(encoding="utf-8"))
+    stored_record["audio_source"] = audio_name
+    stored_record["audio_duration"] = 7.5
+    transcript_path.write_text(
+        json.dumps(stored_record, ensure_ascii=False), encoding="utf-8"
+    )
+
     # A new HTTP server instance reads the same on-disk meeting record.
     with _serve_record(transcript_path) as base_url:
         restored = _json_request(f"{base_url}/api/transcript")
         assert restored["segments"] == segments
         assert restored["speakers"] == ["甲方", "乙方"]
+        assert restored["audio_available"] is True
+
+        audio_request = Request(f"{base_url}/api/audio", headers={"Range": "bytes=2-5"})
+        with urlopen(audio_request) as response:
+            assert response.status == 206
+            assert response.headers["Content-Range"] == "bytes 2-5/10"
+            assert response.read() == audio_bytes[2:6]
 
         by_speaker = _json_request(
             f"{base_url}/api/transcript?{urlencode({'speaker': '甲方'})}"
@@ -97,3 +114,8 @@ def test_speaker_labels_survive_restart_and_export_corrected_text(tmp_path: Path
             assert "00:00:01:000–00:00:03:000" in content
             assert "甲方：校对后的甲方发言" in content
             assert "未标注：开场" in content
+
+        with urlopen(f"{base_url}/static/app.js") as response:
+            app_script = response.read().decode("utf-8")
+        assert "restoreSavedPlayer(result.meeting_name)" in app_script
+        assert "activePlayer.src = '/api/audio'" in app_script

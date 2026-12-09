@@ -1078,6 +1078,7 @@ async function restoreTranscript() {
     const result = await getJson('/api/transcript');
     if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
     audioAvailable = result.audio_available === true;
+    if (audioAvailable) restoreSavedPlayer(result.meeting_name);
     speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : []));
     replaceCurrentSegments(result.segments);
     undoButton.disabled = result.can_undo !== true;
@@ -1086,6 +1087,23 @@ async function restoreTranscript() {
   } catch (error) {
     setStatus(error.message || '读取已保存的会议记录失败。', true);
   }
+}
+
+function restoreSavedPlayer(meetingName) {
+  mediaRevision += 1;
+  invalidateQuotePreview();
+  if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+  mediaUrl = null;
+  const name = String(meetingName || '已保存的录音');
+  const isVideo = /\.(mp4|mov|mkv|webm)$/i.test(name);
+  activePlayer = isVideo ? videoPlayer : audioPlayer;
+  audioPlayer.hidden = isVideo;
+  videoPlayer.hidden = !isVideo;
+  activePlayer.src = '/api/audio';
+  activePlayer.load();
+  playerCard.hidden = false;
+  fileName.textContent = name;
+  fileSize.textContent = '';
 }
 
 function scheduleSave() {
