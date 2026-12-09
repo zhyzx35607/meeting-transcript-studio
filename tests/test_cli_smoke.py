@@ -4,8 +4,8 @@ import wave
 from pathlib import Path
 from types import SimpleNamespace
 
-from meeting_transcript_studio.cli import main
 from meeting_transcript_studio import transcription
+from meeting_transcript_studio.cli import main
 
 FIXTURE = Path(__file__).parent / "fixtures" / "short.wav"
 
@@ -62,7 +62,10 @@ def test_cli_exports_transcription_without_downloading_a_model(
     segments = json.loads((output_dir / "transcript.json").read_text(encoding="utf-8"))
 
     assert markdown.strip()
-    assert re.search(r"\*\*\d{2}:\d{2}:\d{2}:\d{3}\*\*", markdown)
+    assert re.search(
+        r"\*\*\d{2}:\d{2}:\d{2}:\d{3}–\d{2}:\d{2}:\d{2}:\d{3}\*\*",
+        markdown,
+    )
     assert subtitles.startswith("1\n")
     assert " --> " in subtitles
     assert [segment["text"] for segment in segments] == ["Hello", "world"]
