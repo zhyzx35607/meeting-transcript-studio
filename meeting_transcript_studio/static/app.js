@@ -12,12 +12,35 @@ const segmentList = document.querySelector('#segment-list');
 const segmentCount = document.querySelector('#segment-count');
 const searchInput = document.querySelector('#search-input');
 const searchCount = document.querySelector('#search-count');
+const searchResultsBox = document.querySelector('#search-results');
+const searchPrevious = document.querySelector('#search-prev');
+const searchNext = document.querySelector('#search-next');
 const emptySearch = document.querySelector('#empty-search');
+const findInput = document.querySelector('#replace-find');
+const replacementInput = document.querySelector('#replace-with');
+const previewButton = document.querySelector('#preview-replacement');
+const previewBox = document.querySelector('#correction-preview');
+const previewStatus = document.querySelector('#replacement-status');
+const correctionActions = document.querySelector('#correction-actions');
+const applyButton = document.querySelector('#apply-corrections');
+const undoButton = document.querySelector('#undo-correction');
 const statusBox = document.querySelector('#status');
 const exportFormat = document.querySelector('#export-format');
 const segments = [];
 let mediaUrl = null;
 let activePlayer = audioPlayer;
+let searchMatches = [];
+let activeSearchIndex = -1;
+let previewMatches = [];
+let searchRequestId = 0;
+let previewRequestId = 0;
+let transcriptRevision = 0;
+let searchPending = false;
+let searchTimer = null;
+let saveTimer = null;
+let saveQueue = Promise.resolve();
+
+restoreTranscript();
 
 chooseFileButton.addEventListener('click', () => fileInput.click());
 replaceFileButton.addEventListener('click', () => fileInput.click());
@@ -57,6 +80,7 @@ async function loadFile(file) {
   fileSize.textContent = formatFileSize(file.size);
   transcriptCard.hidden = false;
   segments.splice(0, segments.length);
+  invalidateReplacementPreview();
   renderSegments();
 
   const formData = new FormData();
@@ -75,6 +99,7 @@ async function loadFile(file) {
       speaker: String(segment.speaker ?? ''),
       editing: false,
     }));
+    undoButton.disabled = true;
     renderSegments();
     setStatus(`转写完成，共 ${segments.length} 段。`);
   } catch (error) {
@@ -182,7 +207,12 @@ segmentList.addEventListener('input', (event) => {
     const parsed = parseTimestamp(event.target.value);
     if (parsed !== null) segment[field] = parsed;
   }
-  if (field === 'text') updateSearchVisibility();
+  if (field === 'text') {
+    updateSearchVisibility();
+    scheduleSearch();
+  }
+  invalidateReplacementPreview();
+  if (field === 'text' || field === 'speaker' || segment[field] !== undefined) scheduleSave();
 });
 
 segmentList.addEventListener('change', (event) => {
@@ -198,6 +228,8 @@ segmentList.addEventListener('change', (event) => {
   segment[field] = parsed;
   event.target.value = formatPreciseTime(parsed);
   row.querySelector('.segment-time').textContent = formatTimestamp(segment.start);
+  invalidateReplacementPreview();
+  scheduleSave();
 });
 
 segmentList.addEventListener('click', async (event) => {
@@ -251,22 +283,328 @@ function splitSegment(index, editor) {
     { ...current, text: secondText, start: splitTime, editing: false },
   );
   renderSegments();
+  scheduleSave();
+  scheduleSearch();
   setStatus('已拆分段落，可继续调整时间戳。');
 }
 
-searchInput.addEventListener('input', updateSearchVisibility);
+searchInput.addEventListener('input', () => {
+  updateSearchVisibility();
+  scheduleSearch();
+});
 function updateSearchVisibility() {
   const query = searchInput.value.trim().toLocaleLowerCase();
-  let matches = 0;
   for (const row of segmentList.querySelectorAll('.segment')) {
     const segment = segments[Number(row.dataset.index)];
-    const isMatch = !query || segment.text.toLocaleLowerCase().includes(query) || segment.speaker.toLocaleLowerCase().includes(query);
+    const isMatch = !query || segment.text.toLocaleLowerCase().includes(query);
     row.hidden = !isMatch;
-    if (isMatch) matches += 1;
   }
-  searchCount.textContent = query ? `${matches} 段` : '';
-  emptySearch.hidden = !query || matches > 0;
+  emptySearch.hidden = !query || searchPending || searchMatches.length > 0;
 }
+
+function scheduleSearch() {
+  const requestId = ++searchRequestId;
+  searchPending = true;
+  searchMatches = [];
+  activeSearchIndex = -1;
+  renderSearchResults(0);
+  updateSearchVisibility();
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(() => runSearch(requestId), 180);
+}
+
+async function runSearch(requestId) {
+  const query = searchInput.value.trim();
+  if (!query) {
+    searchPending = false;
+    searchMatches = [];
+    activeSearchIndex = -1;
+    renderSearchResults(0);
+    updateSearchVisibility();
+    return;
+  }
+  const requestQuery = query;
+  try {
+    await saveCurrentTranscript();
+    if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
+    const result = await postJson('/api/search', { query: requestQuery });
+    if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
+    searchPending = false;
+    searchMatches = Array.isArray(result.results) ? result.results : [];
+    activeSearchIndex = searchMatches.length ? 0 : -1;
+    renderSearchResults(Number(result.count ?? searchMatches.length));
+    updateSearchVisibility();
+  } catch (error) {
+    if (requestId === searchRequestId) {
+      searchPending = false;
+      renderSearchResults(0);
+      updateSearchVisibility();
+      setStatus(error.message || '搜索失败，请重试。', true);
+    }
+  }
+}
+
+function renderSearchResults(count) {
+  searchResultsBox.replaceChildren();
+  searchCount.textContent = searchInput.value.trim() ? `${count} 处` : '';
+  searchResultsBox.hidden = !searchMatches.length;
+  searchMatches.forEach((result, index) => {
+    const button = document.createElement('button');
+    button.className = `search-result${index === activeSearchIndex ? ' is-current' : ''}`;
+    button.type = 'button';
+    button.dataset.resultIndex = String(index);
+    const timestamp = document.createElement('time');
+    timestamp.textContent = formatTimestamp(result.start);
+    const context = document.createElement('span');
+    appendContextMarkup(context, result.context || result.text || '');
+    button.append(timestamp, context);
+    searchResultsBox.append(button);
+  });
+  searchPrevious.disabled = searchMatches.length < 2;
+  searchNext.disabled = searchMatches.length < 2;
+  emptySearch.hidden = !searchInput.value.trim() || searchPending || searchMatches.length > 0;
+}
+
+function appendContextMarkup(parent, context) {
+  const startMarker = context.indexOf('⟦');
+  const endMarker = context.indexOf('⟧', startMarker + 1);
+  if (startMarker < 0 || endMarker < 0) {
+    parent.textContent = context;
+    return;
+  }
+  parent.append(document.createTextNode(context.slice(0, startMarker)));
+  const mark = document.createElement('mark');
+  mark.textContent = context.slice(startMarker + 1, endMarker);
+  parent.append(mark, document.createTextNode(context.slice(endMarker + 1)));
+}
+
+function moveSearchResult(direction) {
+  if (!searchMatches.length) return;
+  const nextIndex = (activeSearchIndex + direction + searchMatches.length) % searchMatches.length;
+  focusSearchResult(nextIndex);
+}
+
+function focusSearchResult(index) {
+  const result = searchMatches[index];
+  if (!result) return;
+  activeSearchIndex = index;
+  for (const [resultIndex, row] of [...searchResultsBox.children].entries()) {
+    row.classList.toggle('is-current', resultIndex === index);
+  }
+  const target = segmentList.querySelector(`[data-index="${Number(result.segment_index)}"]`);
+  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  seekTo(result.start);
+}
+
+function seekTo(seconds) {
+  if (!Number.isFinite(Number(seconds)) || !activePlayer.src) return;
+  activePlayer.currentTime = Number(seconds);
+  activePlayer.play().catch(() => {});
+}
+
+previewButton.addEventListener('click', previewReplacements);
+applyButton.addEventListener('click', applyReplacements);
+undoButton.addEventListener('click', undoReplacements);
+
+async function previewReplacements() {
+  const find = findInput.value;
+  const replacement = replacementInput.value;
+  const requestId = ++previewRequestId;
+  if (!find) {
+    previewMatches = [];
+    renderReplacementPreview();
+    previewStatus.textContent = '请输入要查找的文字。';
+    return;
+  }
+  try {
+    await saveCurrentTranscript();
+    if (requestId !== previewRequestId || findInput.value !== find || replacementInput.value !== replacement) return;
+    const result = await postJson('/api/replace/preview', {
+      find,
+      replacement,
+    });
+    if (requestId !== previewRequestId || findInput.value !== find || replacementInput.value !== replacement) return;
+    previewMatches = Array.isArray(result.matches) ? result.matches : [];
+    renderReplacementPreview();
+    previewStatus.textContent = `找到 ${Number(result.count ?? previewMatches.length)} 处匹配。`;
+  } catch (error) {
+    if (requestId === previewRequestId) previewStatus.textContent = error.message || '预览失败，请重试。';
+  }
+}
+
+function invalidateReplacementPreview() {
+  previewRequestId += 1;
+  previewMatches = [];
+  renderReplacementPreview();
+  previewStatus.textContent = '';
+}
+
+findInput.addEventListener('input', invalidateReplacementPreview);
+replacementInput.addEventListener('input', invalidateReplacementPreview);
+
+function renderReplacementPreview() {
+  previewBox.replaceChildren();
+  previewBox.hidden = !previewMatches.length;
+  correctionActions.hidden = !previewMatches.length;
+  for (const match of previewMatches) {
+    const row = document.createElement('label');
+    row.className = 'replacement-row';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = true;
+    checkbox.dataset.matchId = match.id;
+    checkbox.setAttribute('aria-label', `选择第 ${match.segment_index + 1} 段第 ${match.occurrence} 处修正`);
+    const timestamp = document.createElement('time');
+    timestamp.textContent = formatTimestamp(match.start);
+    const comparison = document.createElement('span');
+    comparison.className = 'replacement-copy';
+    appendReplacementLine(comparison, '原文', match.before, match.match_start, match.match_end);
+    appendReplacementLine(
+      comparison,
+      '修订',
+      match.after,
+      match.match_start,
+      match.match_start + replacementInput.value.length,
+    );
+    row.append(checkbox, timestamp, comparison);
+    previewBox.append(row);
+  }
+}
+
+function appendReplacementLine(parent, label, text, start, end) {
+  const line = document.createElement('span');
+  line.append(document.createTextNode(`${label}：`));
+  if (start < 0 || end < start) {
+    line.append(document.createTextNode(text));
+  } else {
+    line.append(document.createTextNode(text.slice(0, start)));
+    const mark = document.createElement('mark');
+    mark.className = 'replacement-match';
+    mark.textContent = text.slice(start, end);
+    line.append(mark, document.createTextNode(text.slice(end)));
+  }
+  parent.append(line);
+}
+
+async function applyReplacements() {
+  const selected = [...previewBox.querySelectorAll('input[data-match-id]:checked')]
+    .map((checkbox) => checkbox.dataset.matchId);
+  if (!selected.length) {
+    previewStatus.textContent = '请至少选择一处匹配。';
+    return;
+  }
+  try {
+    const result = await postJson('/api/replace/apply', {
+      find: findInput.value,
+      replacement: replacementInput.value,
+      selected,
+    });
+    if (!Array.isArray(result.segments)) throw new Error('服务未返回修订后的会议记录。');
+    replaceCurrentSegments(result.segments);
+    const replaced = Number(result.replaced ?? selected.length);
+    undoButton.disabled = replaced === 0;
+    invalidateReplacementPreview();
+    previewStatus.textContent = `已修正 ${replaced} 处。`;
+    renderSegments();
+    scheduleSearch();
+    setStatus(`已修正 ${replaced} 处，时间戳和说话人信息保持原样。`);
+  } catch (error) {
+    setStatus(error.message || '修正失败，请重试。', true);
+  }
+}
+
+async function undoReplacements() {
+  try {
+    const result = await postJson('/api/undo', {});
+    if (!result.undone || !Array.isArray(result.segments)) {
+      undoButton.disabled = true;
+      setStatus('没有可撤销的修正。');
+      return;
+    }
+    replaceCurrentSegments(result.segments);
+    undoButton.disabled = true;
+    invalidateReplacementPreview();
+    renderSegments();
+    scheduleSearch();
+    setStatus('已撤销上次批量修正。');
+  } catch (error) {
+    setStatus(error.message || '撤销失败，请重试。', true);
+  }
+}
+
+function replaceCurrentSegments(receivedSegments) {
+  segments.splice(0, segments.length, ...receivedSegments.map((segment) => ({
+    start: Number(segment.start ?? 0),
+    end: Number(segment.end ?? segment.start ?? 0),
+    text: String(segment.text ?? ''),
+    speaker: String(segment.speaker ?? ''),
+    editing: false,
+  })));
+}
+
+async function getJson(path) {
+  const response = await fetch(path);
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.detail || result.error || '请求失败。');
+  return result;
+}
+
+async function postJson(path, payload) {
+  const response = await fetch(path, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.detail || result.error || '请求失败。');
+  return result;
+}
+
+async function restoreTranscript() {
+  try {
+    const result = await getJson('/api/transcript');
+    if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
+    replaceCurrentSegments(result.segments);
+    undoButton.disabled = result.can_undo !== true;
+    transcriptCard.hidden = !segments.length;
+    renderSegments();
+  } catch (error) {
+    setStatus(error.message || '读取已保存的会议记录失败。', true);
+  }
+}
+
+function scheduleSave() {
+  transcriptRevision += 1;
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(() => {
+    saveTimer = null;
+    saveTranscript().catch((error) => setStatus(error.message || '保存失败，请重试。', true));
+  }, 300);
+}
+
+function saveTranscript() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  const revision = transcriptRevision;
+  const snapshot = segments.map(({ start, end, text, speaker }) => ({ start, end, text, speaker }));
+  const request = saveQueue.catch(() => {}).then(() => postJson('/api/transcript/save', { segments: snapshot }));
+  saveQueue = request;
+  return request.then(() => revision);
+}
+
+async function saveCurrentTranscript() {
+  let savedRevision;
+  do {
+    savedRevision = await saveTranscript();
+  } while (savedRevision !== transcriptRevision);
+}
+
+searchPrevious.addEventListener('click', () => moveSearchResult(-1));
+searchNext.addEventListener('click', () => moveSearchResult(1));
+searchResultsBox.addEventListener('click', (event) => {
+  const resultButton = event.target.closest('[data-result-index]');
+  if (resultButton) focusSearchResult(Number(resultButton.dataset.resultIndex));
+});
 
 document.addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
@@ -291,6 +629,7 @@ async function exportTranscript() {
     return;
   }
   try {
+    await saveCurrentTranscript();
     const response = await fetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

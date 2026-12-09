@@ -67,12 +67,37 @@
         <div class="transcript-tools">
           <label class="search-box">
             <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="8.8" cy="8.8" r="5.8"/><path d="m13.2 13.2 4 4"/></svg>
-            <input id="search-input" type="search" placeholder="搜索会议内容" autocomplete="off" />
+            <input id="search-input" type="search" placeholder="搜索会议原话" autocomplete="off" />
             <kbd>⌘ F</kbd>
           </label>
           <span class="search-count" id="search-count" aria-live="polite"></span>
+          <div class="search-navigation" aria-label="搜索结果导航">
+            <button class="quiet-button" id="search-prev" type="button" aria-label="上一个结果" disabled>↑</button>
+            <button class="quiet-button" id="search-next" type="button" aria-label="下一个结果" disabled>↓</button>
+          </div>
           <button class="quiet-button" id="copy-all" type="button">复制全部</button>
         </div>
+        <div class="search-results" id="search-results" aria-label="搜索结果" hidden></div>
+        <section class="correction-panel" aria-labelledby="correction-title">
+          <div class="correction-heading">
+            <div>
+              <h3 id="correction-title">批量修正术语</h3>
+              <p>先预览每处匹配，再勾选要修改的内容。</p>
+            </div>
+            <button class="quiet-button" id="undo-correction" type="button" disabled>撤销上次修正</button>
+          </div>
+          <div class="correction-form">
+            <label>查找文字<input id="replace-find" type="text" autocomplete="off" placeholder="例如：旧产品名" /></label>
+            <span class="replace-arrow" aria-hidden="true">→</span>
+            <label>替换为<input id="replace-with" type="text" autocomplete="off" placeholder="新产品名" /></label>
+            <button class="button button-outline" id="preview-replacement" type="button">预览匹配</button>
+          </div>
+          <div class="replacement-status" id="replacement-status" aria-live="polite"></div>
+          <div class="correction-preview" id="correction-preview" hidden></div>
+          <div class="correction-actions" id="correction-actions" hidden>
+            <button class="button button-dark" id="apply-corrections" type="button">修正所选内容</button>
+          </div>
+        </section>
         <div class="segment-list" id="segment-list" aria-live="polite"></div>
         <div class="empty-search" id="empty-search" hidden>没有找到匹配内容</div>
       </section>

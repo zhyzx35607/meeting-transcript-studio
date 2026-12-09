@@ -13,11 +13,22 @@ def _parser() -> argparse.ArgumentParser:
     parser = argparse.ArgumentParser(
         prog="meeting-transcript-studio",
         description="在本机转写、校对并导出会议录音。",
+        epilog=(
+            "示例：\n"
+            "  meeting-transcript-studio\n"
+            "  meeting-transcript-studio --port 8080\n"
+            "  meeting-transcript-studio --input 会议录音.wav --output ./会议记录\n\n"
+            "不带 --input 和 --output 时启动浏览器工作台，可搜索原话、定位回听并批量修订术语。"
+        ),
+        add_help=False,
+        formatter_class=argparse.RawDescriptionHelpFormatter,
     )
-    parser.add_argument("--input", type=Path, help="要转写的音频或视频文件")
-    parser.add_argument("--output", type=Path, help="导出文件的目录")
-    parser.add_argument("--host", default="127.0.0.1", help="本地网页监听地址，默认 127.0.0.1")
-    parser.add_argument("--port", type=int, default=8000, help="本地网页端口，默认 8000")
+    parser._optionals.title = "选项"
+    parser.add_argument("-h", "--help", action="help", help="显示此帮助信息并退出")
+    parser.add_argument("--input", type=Path, help="待转写的音频或视频文件")
+    parser.add_argument("--output", type=Path, help="命令行转写结果的输出目录")
+    parser.add_argument("--host", default="127.0.0.1", help="网页工作台监听地址，默认 127.0.0.1")
+    parser.add_argument("--port", type=int, default=8000, help="网页工作台端口，默认 8000")
     return parser
 
 

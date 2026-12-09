@@ -1,0 +1,5 @@
+faster-whisper<2,>=1.1
+
+[dev]
+pytest<9,>=8
+ruff<1,>=0.11

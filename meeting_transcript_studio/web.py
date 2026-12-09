@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import json
 import mimetypes
+import os
 import tempfile
+import threading
 from email.message import Message
 from email.parser import BytesParser
 from email.policy import default
@@ -15,6 +17,8 @@ from urllib.parse import unquote, urlsplit
 
 from .exporters import render_export
 from .transcription import transcribe_audio
+from .transcript_search import search_transcript
+from .term_corrections import apply_selected_replacements, preview_replacements
 
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -46,6 +50,16 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         if path in {"/", "/index.html"}:
             self._serve_file(STATIC_DIR / "index.html")
             return
+        if path == "/api/transcript":
+            record = self._load_record()
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "segments": record["segments"],
+                    "can_undo": record["undo_segments"] is not None,
+                },
+            )
+            return
         if path.startswith("/static/"):
             requested = (STATIC_DIR / path.removeprefix("/static/")).resolve()
             if requested != STATIC_DIR.resolve() and STATIC_DIR.resolve() not in requested.parents:
@@ -59,6 +73,16 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         path = urlsplit(self.path).path
         if path == "/api/transcribe":
             self._transcribe()
+        elif path == "/api/transcript/save":
+            self._save_transcript()
+        elif path == "/api/search":
+            self._search()
+        elif path == "/api/replace/preview":
+            self._replace_preview()
+        elif path == "/api/replace/apply":
+            self._replace_apply()
+        elif path == "/api/undo":
+            self._undo()
         elif path == "/api/export":
             self._export()
         else:
@@ -70,23 +94,111 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             with tempfile.TemporaryDirectory(prefix="meeting-upload-") as directory:
                 upload_path = self._receive_upload(content_length, Path(directory))
                 segments = transcribe_audio(upload_path)
+            segments = self._validated_segments(segments)
+            with self.server.transcript_lock:
+                self._save_record({"segments": segments, "undo_segments": None})
             self._send_json(HTTPStatus.OK, {"segments": segments})
         except ValueError as error:
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         except Exception as error:  # The browser needs a readable failure for model/media errors.
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"转写失败：{error}")
 
+    def _save_transcript(self) -> None:
+        try:
+            request = self._read_json_request()
+            segments = self._validated_segments(request.get("segments"))
+            with self.server.transcript_lock:
+                record = self._load_record()
+                record["segments"] = segments
+                self._save_record(record)
+            self._send_json(HTTPStatus.OK, {"segments": segments})
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"保存请求无效：{error}")
+        except Exception as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存失败：{error}")
+
+    def _search(self) -> None:
+        try:
+            request = self._read_json_request()
+            query = request.get("query")
+            if not isinstance(query, str):
+                raise ValueError("请提供搜索关键词")
+            result = search_transcript(self._load_record()["segments"], query)
+            self._send_json(HTTPStatus.OK, result)
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"搜索请求无效：{error}")
+
+    def _replace_preview(self) -> None:
+        try:
+            request = self._read_json_request()
+            find_text, replacement_text = self._replacement_terms(request)
+            result = preview_replacements(
+                self._load_record()["segments"], find_text, replacement_text
+            )
+            self._send_json(HTTPStatus.OK, result)
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"查找替换请求无效：{error}")
+
+    def _replace_apply(self) -> None:
+        try:
+            request = self._read_json_request()
+            find_text, replacement_text = self._replacement_terms(request)
+            selected_ids = request.get("selected")
+            if not isinstance(selected_ids, list) or not all(
+                isinstance(match_id, str) for match_id in selected_ids
+            ):
+                raise ValueError("请选择要修正的匹配项")
+            selected_ids = list(dict.fromkeys(selected_ids))
+            with self.server.transcript_lock:
+                record = self._load_record()
+                matches = preview_replacements(
+                    record["segments"], find_text, replacement_text
+                )["matches"]
+                valid_ids = {match["id"] for match in matches}
+                if any(match_id not in valid_ids for match_id in selected_ids):
+                    raise ValueError("所选匹配项已过期，请重新预览")
+                updated = apply_selected_replacements(
+                    record["segments"], find_text, replacement_text, selected_ids
+                )
+                if selected_ids:
+                    record["undo_segments"] = record["segments"]
+                    record["segments"] = updated
+                    self._save_record(record)
+            self._send_json(
+                HTTPStatus.OK,
+                {"segments": updated, "replaced": len(selected_ids)},
+            )
+        except (json.JSONDecodeError, UnicodeDecodeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"应用修正失败：{error}")
+
+    def _undo(self) -> None:
+        with self.server.transcript_lock:
+            record = self._load_record()
+            previous = record.get("undo_segments")
+            if previous is None:
+                self._send_json(
+                    HTTPStatus.OK,
+                    {"segments": record["segments"], "undone": False},
+                )
+                return
+            record["segments"] = previous
+            record["undo_segments"] = None
+            self._save_record(record)
+        self._send_json(
+            HTTPStatus.OK,
+            {"segments": record["segments"], "undone": True},
+        )
+
     def _export(self) -> None:
         try:
-            content_length = self._content_length(MAX_JSON_SIZE)
-            request = json.loads(self.rfile.read(content_length))
-            if not isinstance(request, dict):
-                raise ValueError("请求内容必须是 JSON 对象")
-            segments = request.get("segments")
+            request = self._read_json_request()
             format_name = request.get("format")
             if format_name == "md":
                 format_name = "markdown"
-            if not isinstance(segments, list) or format_name not in {"markdown", "txt", "srt", "vtt", "json"}:
+            segments = self._load_record()["segments"]
+            if not segments:
+                segments = self._validated_segments(request.get("segments", []))
+            if format_name not in {"markdown", "txt", "srt", "vtt", "json"}:
                 raise ValueError("请提供转写片段和有效的导出格式")
             content = render_export(segments, format_name)
             filename = "transcript.md" if format_name == "markdown" else f"transcript.{format_name}"
@@ -108,6 +220,78 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, f"导出请求无效：{error}")
         except Exception as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出失败：{error}")
+
+    def _read_json_request(self) -> dict[str, object]:
+        content_length = self._content_length(MAX_JSON_SIZE)
+        request = json.loads(self.rfile.read(content_length))
+        if not isinstance(request, dict):
+            raise ValueError("请求内容必须是 JSON 对象")
+        return request
+
+    @staticmethod
+    def _validated_segments(value: object) -> list[dict[str, object]]:
+        if not isinstance(value, list):
+            raise ValueError("转写片段必须是列表")
+        segments = []
+        for segment in value:
+            if not isinstance(segment, dict):
+                raise ValueError("转写片段格式无效")
+            if not isinstance(segment.get("text"), str):
+                raise ValueError("片段正文必须是文字")
+            if not isinstance(segment.get("start"), (int, float)) or isinstance(
+                segment.get("start"), bool
+            ):
+                raise ValueError("片段开始时间无效")
+            if not isinstance(segment.get("end"), (int, float)) or isinstance(
+                segment.get("end"), bool
+            ):
+                raise ValueError("片段结束时间无效")
+            speaker = segment.get("speaker")
+            if speaker is not None and not isinstance(speaker, str):
+                raise ValueError("发言人格式无效")
+            segments.append(dict(segment))
+        return segments
+
+    @staticmethod
+    def _replacement_terms(request: dict[str, object]) -> tuple[str, str]:
+        find_text = request.get("find")
+        replacement_text = request.get("replacement")
+        if not isinstance(find_text, str) or not find_text:
+            raise ValueError("请输入要查找的文字")
+        if not isinstance(replacement_text, str):
+            raise ValueError("请输入替换文字")
+        return find_text, replacement_text
+
+    def _load_record(self) -> dict[str, object]:
+        with self.server.transcript_lock:
+            try:
+                record = json.loads(self.server.transcript_path.read_text(encoding="utf-8"))
+            except FileNotFoundError:
+                return {"segments": [], "undo_segments": None}
+            if isinstance(record, list):
+                return {"segments": self._validated_segments(record), "undo_segments": None}
+            if not isinstance(record, dict):
+                raise ValueError("已保存的转写记录格式无效")
+            segments = self._validated_segments(record.get("segments", []))
+            undo_segments = record.get("undo_segments")
+            return {
+                "segments": segments,
+                "undo_segments": (
+                    self._validated_segments(undo_segments) if undo_segments is not None else None
+                ),
+            }
+
+    def _save_record(self, record: dict[str, object]) -> None:
+        with self.server.transcript_lock:
+            path = self.server.transcript_path
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.NamedTemporaryFile(
+                mode="w", encoding="utf-8", dir=path.parent, delete=False
+            ) as temporary:
+                json.dump(record, temporary, ensure_ascii=False, indent=2)
+                temporary.write("\n")
+                temporary_path = Path(temporary.name)
+            os.replace(temporary_path, path)
 
     def _receive_upload(self, content_length: int, directory: Path) -> Path:
         content_type = self.headers.get("Content-Type", "")
@@ -244,9 +428,16 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         self._send_json(status, {"error": message})
 
 
-def serve(host: str = "127.0.0.1", port: int = 8000) -> None:
+def serve(
+    host: str = "127.0.0.1", port: int = 8000, data_dir: Path | None = None
+) -> None:
     """Run the local studio web server until interrupted."""
     server = ThreadingHTTPServer((host, port), TranscriptRequestHandler)
+    configured_data_dir = data_dir or Path(
+        os.environ.get("MTS_DATA_DIR", str(Path.cwd() / ".meeting-transcript-studio"))
+    )
+    server.transcript_path = configured_data_dir / "transcript.json"
+    server.transcript_lock = threading.RLock()
     print(f"会议转写工作台已启动：http://{host}:{server.server_port}")
     try:
         server.serve_forever()

@@ -1,0 +1,318 @@
+"""在真实浏览器中验证录音转写、搜索回听、批量修订和导出。
+
+运行前安装开发依赖及 Playwright 浏览器，例如：
+    uv sync --extra dev
+    uv run playwright install chromium
+    uv run python scripts/smoke_transcript_search.py
+
+脚本上传原创 WAV 录音并调用真实转写模型，不读取预置转写结果。
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import socket
+import subprocess
+import sys
+import tempfile
+import time
+import urllib.error
+import urllib.request
+from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from playwright.sync_api import Page
+
+
+ROOT = Path(__file__).resolve().parents[1]
+RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
+SEARCH_PHRASE = "Orion will launch in April"
+
+
+def unused_port() -> int:
+    with socket.socket() as listener:
+        listener.bind(("127.0.0.1", 0))
+        return int(listener.getsockname()[1])
+
+
+def start_app(port: int, environment: dict[str, str], log_path: Path) -> subprocess.Popen[bytes]:
+    command = [
+        sys.executable,
+        "-c",
+        f"from meeting_transcript_studio.web import serve; serve(host='127.0.0.1', port={port})",
+    ]
+    log_file = log_path.open("ab")
+    process = subprocess.Popen(
+        command,
+        cwd=ROOT,
+        env=environment,
+        stdout=log_file,
+        stderr=subprocess.STDOUT,
+    )
+    process._smoke_log_file = log_file  # type: ignore[attr-defined]
+    return process
+
+
+def stop_app(process: subprocess.Popen[bytes]) -> None:
+    process.terminate()
+    try:
+        process.wait(timeout=10)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=5)
+    log_file = getattr(process, "_smoke_log_file", None)
+    if log_file:
+        log_file.close()
+
+
+def wait_for_server(process: subprocess.Popen[bytes], url: str) -> None:
+    deadline = time.monotonic() + 30
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError("网页服务意外退出，请检查服务日志。")
+        try:
+            with urllib.request.urlopen(url, timeout=1):
+                return
+        except (OSError, urllib.error.URLError):
+            time.sleep(0.2)
+    raise RuntimeError("等待网页服务启动超时。")
+
+
+def post_json(url: str, payload: dict[str, object]) -> dict[str, object]:
+    request = urllib.request.Request(
+        url,
+        data=json.dumps(payload).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urllib.request.urlopen(request, timeout=20) as response:
+        return json.loads(response.read())
+
+
+def wait_for_segments(page: Page) -> None:
+    page.wait_for_function(
+        "document.querySelectorAll('#segment-list .segment').length > 0",
+        timeout=900_000,
+    )
+    page.wait_for_function(
+        "document.querySelector('#audio-player').readyState >= 1",
+        timeout=30_000,
+    )
+
+
+def transcript_segments(base_url: str) -> list[dict[str, object]]:
+    with urllib.request.urlopen(f"{base_url}/api/transcript", timeout=10) as response:
+        result = json.loads(response.read())
+    return result["segments"]
+
+
+def timestamp(seconds: float) -> str:
+    milliseconds = max(0, round(float(seconds) * 1000))
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    whole_seconds, milliseconds = divmod(remainder, 1000)
+    return f"{hours:02}:{minutes:02}:{whole_seconds:02},{milliseconds:03}"
+
+
+def assert_timestamp_metadata_unchanged(
+    before: list[dict[str, object]], after: list[dict[str, object]]
+) -> None:
+    metadata_before = [
+        (segment["start"], segment["end"], segment.get("speaker")) for segment in before
+    ]
+    metadata_after = [
+        (segment["start"], segment["end"], segment.get("speaker")) for segment in after
+    ]
+    assert metadata_after == metadata_before, "修订改动了片段时间或说话人信息"
+
+
+def choose_search_result(page: Page, query: str) -> None:
+    page.locator("#search-input").fill(query)
+    page.wait_for_function(
+        "document.querySelector('#search-count').textContent.trim() !== ''",
+        timeout=30_000,
+    )
+    page.get_by_role("button", name=re.compile(r"\d+ 处")).wait_for(timeout=30_000)
+    result_buttons = page.locator("#search-results button[data-result-index]")
+    assert result_buttons.count() > 0, f"搜索不到实际转写的原话：{query}"
+    result_buttons.first.click()
+
+
+def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, object]]:
+    page.locator("#file-input").set_input_files(RECORDING)
+    wait_for_segments(page)
+
+    original = transcript_segments(base_url)
+    recognized_text = " ".join(str(segment["text"]) for segment in original)
+    assert SEARCH_PHRASE.casefold() in recognized_text.casefold(), (
+        f"真实转写结果未包含搜索原话 {SEARCH_PHRASE!r}：{recognized_text}"
+    )
+    assert sum(str(segment["text"]).casefold().count("orion") for segment in original) == 2
+
+    page.evaluate(
+        "HTMLMediaElement.prototype.play = function () { return Promise.resolve(); }"
+    )
+    choose_search_result(page, SEARCH_PHRASE)
+    page.wait_for_function("document.querySelector('#audio-player').currentTime > 0.1")
+    seek_time = page.locator("#audio-player").evaluate("player => player.currentTime")
+    assert seek_time > 0.1, f"点击搜索结果后播放器未跳转：{seek_time}"
+
+    page.locator("#replace-find").fill("Orion")
+    page.locator("#replace-with").fill("Aurora")
+    page.locator("#preview-replacement").click()
+    match_inputs = page.locator("#correction-preview input[data-match-id]")
+    page.wait_for_function(
+        "document.querySelectorAll('#correction-preview input[data-match-id]').length === 2"
+    )
+    assert match_inputs.count() == 2, "预览应显示录音中的两处 Orion"
+    assert "Orion" in page.locator("#correction-preview").inner_text()
+    assert "Aurora" in page.locator("#correction-preview").inner_text()
+    match_inputs.nth(1).uncheck()
+    page.locator("#apply-corrections").click()
+    page.wait_for_function(
+        "document.querySelector('#segment-list').innerText.includes('Aurora')"
+        " && document.querySelector('#segment-list').innerText.includes('Orion')"
+    )
+    partially_corrected = transcript_segments(base_url)
+    corrected_text = " ".join(str(segment["text"]) for segment in partially_corrected)
+    assert corrected_text.casefold().count("aurora") == 1
+    assert corrected_text.casefold().count("orion") == 1
+    assert_timestamp_metadata_unchanged(original, partially_corrected)
+
+    page.locator("#undo-correction").click()
+    page.wait_for_function(
+        "document.querySelector('#segment-list').innerText.includes('Orion')"
+        " && !document.querySelector('#segment-list').innerText.includes('Aurora')"
+    )
+    restored = transcript_segments(base_url)
+    restored_text = " ".join(str(segment["text"]) for segment in restored)
+    assert restored_text.casefold().count("orion") == 2
+    assert_timestamp_metadata_unchanged(original, restored)
+
+    page.locator("#preview-replacement").click()
+    page.wait_for_function(
+        "document.querySelectorAll('#correction-preview input[data-match-id]').length === 2"
+    )
+    page.locator("#correction-preview input[data-match-id]").nth(1).uncheck()
+    page.locator("#apply-corrections").click()
+    page.wait_for_function(
+        "document.querySelector('#segment-list').innerText.includes('Aurora')"
+        " && document.querySelector('#segment-list').innerText.includes('Orion')"
+    )
+    final_segments = transcript_segments(base_url)
+    final_text = " ".join(str(segment["text"]) for segment in final_segments)
+    assert final_text.casefold().count("aurora") == 1
+    assert final_text.casefold().count("orion") == 1
+    assert_timestamp_metadata_unchanged(original, final_segments)
+
+    choose_search_result(page, "Aurora will launch in April")
+    assert page.locator("#search-count").inner_text().strip() == "1 处"
+    return original
+
+
+def verify_exports(page: Page, base_url: str, download_dir: Path) -> None:
+    segments = transcript_segments(base_url)
+    expected_times = [
+        (timestamp(float(segment["start"])), timestamp(float(segment["end"])))
+        for segment in segments
+    ]
+
+    for format_name in ("txt", "srt"):
+        page.locator("#export-format").select_option(format_name)
+        with page.expect_download(timeout=30_000) as download_event:
+            page.locator(".export-button").click()
+        download = download_event.value
+        path = download_dir / f"transcript.{format_name}"
+        download.save_as(path)
+        content = path.read_text(encoding="utf-8")
+        assert "Aurora" in content and "Orion" in content
+        assert content.casefold().count("aurora") == 1
+        assert content.casefold().count("orion") == 1
+
+        if format_name == "txt":
+            assert all(f"[{start.replace(',', ':')}]" in content for start, _ in expected_times)
+        else:
+            actual_times = re.findall(
+                r"^(\d{2}:\d{2}:\d{2},\d{3}) --> (\d{2}:\d{2}:\d{2},\d{3})$",
+                content,
+                re.MULTILINE,
+            )
+            assert actual_times == expected_times, (
+                f"SRT 时间戳与已保存片段不一致：{actual_times} != {expected_times}"
+            )
+
+
+def run() -> None:
+    if not RECORDING.is_file():
+        raise FileNotFoundError(f"找不到原创冒烟录音：{RECORDING}")
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as error:
+        raise RuntimeError(
+            "缺少 Playwright，请运行 `uv sync --extra dev` 并执行 `uv run playwright install chromium`。"
+        ) from error
+
+    environment = os.environ.copy()
+    environment["MTS_LANGUAGE"] = "en"
+    environment["MTS_MODEL"] = environment.get("MTS_MODEL", "tiny.en")
+    port = unused_port()
+    base_url = f"http://127.0.0.1:{port}"
+
+    with tempfile.TemporaryDirectory(prefix="transcript-search-smoke-") as temporary:
+        temp_dir = Path(temporary)
+        environment["MTS_DATA_DIR"] = str(temp_dir / "meeting-data")
+        log_path = temp_dir / "server.log"
+        downloads = temp_dir / "downloads"
+        downloads.mkdir()
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(accept_downloads=True)
+            page = context.new_page()
+            page.set_default_timeout(30_000)
+
+            app = start_app(port, environment, log_path)
+            try:
+                wait_for_server(app, base_url)
+                page.goto(base_url, wait_until="networkidle")
+                original_segments = verify_search_and_replacement(page, base_url)
+
+                stop_app(app)
+                app = start_app(port, environment, log_path)
+                wait_for_server(app, base_url)
+                page.goto(base_url, wait_until="networkidle")
+                page.wait_for_function(
+                    "document.querySelectorAll('#segment-list .segment').length > 0"
+                )
+                assert not page.locator("#undo-correction").is_disabled(), (
+                    "重启恢复后应保留上次批量修正的撤销状态"
+                )
+                persisted = transcript_segments(base_url)
+                assert_timestamp_metadata_unchanged(
+                    original_segments, persisted
+                )
+                persisted_text = " ".join(str(segment["text"]) for segment in persisted)
+                assert persisted_text.casefold().count("aurora") == 1
+                assert persisted_text.casefold().count("orion") == 1
+
+                page.locator("#search-input").fill("Aurora will launch in April")
+                page.wait_for_function("document.querySelector('#search-count').textContent.includes('1')")
+                verify_exports(page, base_url, downloads)
+            finally:
+                if app.poll() is None:
+                    stop_app(app)
+                context.close()
+                browser.close()
+                if app.poll() is not None and log_path.exists():
+                    log = log_path.read_text(encoding="utf-8", errors="replace")
+                    if "Traceback" in log:
+                        raise RuntimeError(f"网页服务日志包含异常：\n{log}")
+
+    print("通过：真实录音转写、搜索定位、选择性修订、撤销、重启恢复和 TXT/SRT 导出。")
+
+
+if __name__ == "__main__":
+    run()
