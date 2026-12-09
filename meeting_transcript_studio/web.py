@@ -3,10 +3,14 @@
 from __future__ import annotations
 
 import json
+import math
 import mimetypes
 import os
+import re
+import shutil
 import tempfile
 import threading
+import uuid
 from email.message import Message
 from email.parser import BytesParser
 from email.policy import default
@@ -15,6 +19,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from .audio_quotes import AudioQuoteError, probe_duration, render_m4a_quote
 from .exporters import render_export
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
 from .term_corrections import apply_selected_replacements, preview_replacements
@@ -38,6 +43,8 @@ ALLOWED_EXTENSIONS = {
     ".aac",
 }
 READ_CHUNK_SIZE = 64 * 1024
+MAX_QUOTE_PADDING_SECONDS = 5.0
+MEDIA_FILENAME_PATTERN = re.compile(r"audio-[0-9a-f]{32}\.[a-z0-9]{2,5}\Z")
 
 
 class TranscriptRequestHandler(BaseHTTPRequestHandler):
@@ -67,6 +74,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         record["speakers"] if not speaker_filters else list_speakers(segments),
                     ),
                     "can_undo": record["undo_segments"] is not None,
+                    "audio_available": (
+                        (source_path := self._audio_source_path(record)) is not None
+                        and source_path.is_file()
+                    ),
                 },
             )
             return
@@ -95,6 +106,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._undo()
         elif path == "/api/export":
             self._export()
+        elif path == "/api/audio-quote":
+            self._audio_quote()
         else:
             self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
 
@@ -104,18 +117,38 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             with tempfile.TemporaryDirectory(prefix="meeting-upload-") as directory:
                 upload_path = self._receive_upload(content_length, Path(directory))
                 segments = transcribe_audio(upload_path)
-            segments = self._validated_segments(segments)
+                duration = probe_duration(upload_path)
+                segments = self._validated_segments(segments)
+                source_name = f"audio-{uuid.uuid4().hex}{upload_path.suffix.lower()}"
+                source_path = self.server.transcript_path.parent / source_name
+                self._persist_media(upload_path, source_path)
             with self.server.transcript_lock:
+                previous_record = self._load_record()
                 record = {
                     "segments": segments,
                     "speakers": list_speakers(segments),
                     "undo_segments": None,
+                    "audio_source": source_name,
+                    "audio_duration": duration,
                 }
-                self._save_record(record)
+                try:
+                    self._save_record(record)
+                except OSError:
+                    source_path.unlink(missing_ok=True)
+                    raise
+                previous_source = self._audio_source_path(previous_record)
+                if previous_source is not None and previous_source != source_path:
+                    previous_source.unlink(missing_ok=True)
             self._send_json(
                 HTTPStatus.OK,
-                {"segments": segments, "speakers": record["speakers"]},
+                {
+                    "segments": segments,
+                    "speakers": record["speakers"],
+                    "audio_available": True,
+                },
             )
+        except AudioQuoteError as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         except ValueError as error:
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         # Model and decoder exceptions vary across native dependencies.
@@ -251,6 +284,110 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         except Exception as error:  # noqa: BLE001
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出失败：{error}")
 
+    def _audio_quote(self) -> None:
+        try:
+            request = self._read_json_request()
+            index = request.get("segment_index")
+            if not isinstance(index, int) or isinstance(index, bool):
+                raise TypeError("请选择有效的转写片段")
+            before = self._quote_padding(request.get("before_seconds", 0), "起点")
+            after = self._quote_padding(request.get("after_seconds", 0), "终点")
+            self.server.transcript_path.parent.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                prefix="meeting-audio-quote-", dir=self.server.transcript_path.parent
+            ) as directory:
+                with self.server.transcript_lock:
+                    record = self._load_record()
+                    source_path = self._audio_source_path(record)
+                    if source_path is None or not source_path.is_file():
+                        raise ValueError("没有可用的源录音，请重新导入并转写文件")
+                    segments = record["segments"]
+                    if index < 0 or index >= len(segments):
+                        raise ValueError("所选片段已失效，请刷新页面后重试")
+                    duration = record["audio_duration"]
+                    segment = segments[index]
+                    start_value = segment.get("start")
+                    end_value = segment.get("end")
+                    if (
+                        not isinstance(start_value, (int, float))
+                        or isinstance(start_value, bool)
+                        or not isinstance(end_value, (int, float))
+                        or isinstance(end_value, bool)
+                        or not math.isfinite(start_value)
+                        or not math.isfinite(end_value)
+                    ):
+                        raise ValueError("片段时间范围无效")
+                    start = max(0.0, min(duration, float(start_value)))
+                    end = max(0.0, min(duration, float(end_value)))
+                    if end <= start:
+                        raise ValueError("片段时间范围超出源录音")
+                    quote_start = max(0.0, start - before)
+                    quote_end = min(duration, end + after)
+                    snapshot_path = Path(directory) / source_path.name
+                    os.link(source_path, snapshot_path)
+
+                output_path = Path(directory) / "quote.m4a"
+                render_m4a_quote(snapshot_path, quote_start, quote_end, output_path)
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "audio/mp4")
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="quote-{index + 1:03d}.m4a"',
+                )
+                self.send_header("Content-Length", str(output_path.stat().st_size))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                with output_path.open("rb") as audio_file:
+                    shutil.copyfileobj(audio_file, self.wfile, length=READ_CHUNK_SIZE)
+        except (AudioQuoteError, json.JSONDecodeError, UnicodeDecodeError, ValueError, TypeError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, str(error))
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"音频摘录导出失败：{error}")
+
+    @staticmethod
+    def _quote_padding(value: object, label: str) -> float:
+        if (
+            not isinstance(value, (int, float))
+            or isinstance(value, bool)
+            or not math.isfinite(value)
+            or value < 0
+            or value > MAX_QUOTE_PADDING_SECONDS
+        ):
+            raise ValueError(f"{label}留白须为 0 至 {MAX_QUOTE_PADDING_SECONDS:g} 秒")
+        return float(value)
+
+    def _audio_source_path(self, record: dict[str, object]) -> Path | None:
+        filename = record.get("audio_source")
+        duration = record.get("audio_duration")
+        if filename is None and duration is None:
+            return None
+        if (
+            not isinstance(filename, str)
+            or not MEDIA_FILENAME_PATTERN.fullmatch(filename)
+            or not isinstance(duration, (int, float))
+            or isinstance(duration, bool)
+            or not math.isfinite(duration)
+            or duration <= 0
+        ):
+            raise ValueError("已保存的源音频映射格式无效")
+        return self.server.transcript_path.parent / filename
+
+    def _persist_media(self, source: Path, destination: Path) -> None:
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        temporary_path: Path | None = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=destination.parent, prefix="audio-upload-", delete=False
+            ) as temporary:
+                temporary_path = Path(temporary.name)
+                with source.open("rb") as uploaded:
+                    shutil.copyfileobj(uploaded, temporary, length=READ_CHUNK_SIZE)
+            os.replace(temporary_path, destination)
+        except OSError:
+            if temporary_path is not None:
+                temporary_path.unlink(missing_ok=True)
+            raise
+
     def _read_json_request(self) -> dict[str, object]:
         content_length = self._content_length(MAX_JSON_SIZE)
         request = json.loads(self.rfile.read(content_length))
@@ -305,13 +442,21 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             try:
                 record = json.loads(self.server.transcript_path.read_text(encoding="utf-8"))
             except FileNotFoundError:
-                return {"segments": [], "speakers": [], "undo_segments": None}
+                return {
+                    "segments": [],
+                    "speakers": [],
+                    "undo_segments": None,
+                    "audio_source": None,
+                    "audio_duration": None,
+                }
             if isinstance(record, list):
                 segments = self._validated_segments(record)
                 return {
                     "segments": segments,
                     "speakers": list_speakers(segments),
                     "undo_segments": None,
+                    "audio_source": None,
+                    "audio_duration": None,
                 }
             if not isinstance(record, dict):
                 raise TypeError("已保存的转写记录格式无效")
@@ -324,6 +469,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 "undo_segments": (
                     self._validated_segments(undo_segments) if undo_segments is not None else None
                 ),
+                "audio_source": record.get("audio_source"),
+                "audio_duration": record.get("audio_duration"),
             }
 
     def _save_record(self, record: dict[str, object]) -> None:

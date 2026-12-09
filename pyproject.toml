@@ -23,7 +23,7 @@ meeting-transcript-studio = "meeting_transcript_studio.cli:main"
 include = ["meeting_transcript_studio*"]
 
 [tool.setuptools.package-data]
-meeting_transcript_studio = ["static/*.html", "static/*.css", "static/*.js"]
+meeting_transcript_studio = ["static/*.html", "static/*.css", "static/*.js", "static/*.md"]
 
 [tool.ruff]
 line-length = 100

@@ -37,6 +37,9 @@ const speakerSelectionCount = document.querySelector('#speaker-selection-count')
 const segments = [];
 const selectedSpeakerSegments = new Set();
 const speakers = [];
+const quotePreviews = new WeakMap();
+const quotePadding = new WeakMap();
+const quotePreviewUrls = new Set();
 let mediaUrl = null;
 let activePlayer = audioPlayer;
 let searchMatches = [];
@@ -52,6 +55,8 @@ let saveQueue = Promise.resolve();
 let uploadRevision = 0;
 let mediaRevision = 0;
 let transcriptionAbort = null;
+let audioAvailable = false;
+let quoteRequestRevision = 0;
 
 restoreTranscript();
 
@@ -96,6 +101,10 @@ async function loadFile(file) {
   }
   const revision = ++uploadRevision;
   mediaRevision += 1;
+  quoteRequestRevision += 1;
+  segmentList.inert = false;
+  clearQuotePreviewUrls();
+  audioAvailable = false;
   if (transcriptionAbort) transcriptionAbort.abort();
   transcriptionAbort = new AbortController();
 
@@ -140,6 +149,7 @@ async function loadFile(file) {
       speaker: String(segment.speaker ?? ''),
       editing: false,
     }));
+    audioAvailable = !Array.isArray(result) && result.audio_available === true;
     mergeSpeakerNames([]);
     undoButton.disabled = true;
     renderSegments();
@@ -217,6 +227,7 @@ function renderSegments() {
     actions.append(actionButton('复制', 'copy'));
     meta.append(actions);
     content.append(meta);
+    if (audioAvailable) content.append(audioQuoteControls(segment, index));
     row.append(content);
     segmentList.append(row);
   });
@@ -224,6 +235,92 @@ function renderSegments() {
   renderSpeakerControls();
   updateSpeakerSelectionUI();
   updateSearchVisibility();
+}
+
+function audioQuoteControls(segment, index) {
+  const panel = document.createElement('div');
+  panel.className = 'segment-audio-quote';
+
+  const heading = document.createElement('span');
+  heading.className = 'quote-heading';
+  heading.textContent = '音频摘录';
+  panel.append(heading);
+  const paddingLabel = document.createElement('span');
+  paddingLabel.className = 'quote-padding-label';
+  paddingLabel.textContent = '首尾留白';
+  panel.append(paddingLabel);
+  const padding = quotePadding.get(segment) || { before: '0.5', after: '0.5' };
+  panel.append(quotePaddingField('前', index, padding.before), quotePaddingField('后', index, padding.after));
+
+  const generateButton = document.createElement('button');
+  generateButton.className = 'button button-outline quote-generate';
+  generateButton.type = 'button';
+  generateButton.dataset.action = 'quote';
+  generateButton.textContent = '生成预听';
+  panel.append(generateButton);
+
+  const downloadButton = document.createElement('button');
+  downloadButton.className = 'button button-dark quote-download';
+  downloadButton.type = 'button';
+  downloadButton.dataset.action = 'quote-download';
+  downloadButton.textContent = '下载 M4A';
+  downloadButton.hidden = true;
+  panel.append(downloadButton);
+
+  const status = document.createElement('span');
+  status.className = 'quote-status';
+  status.setAttribute('role', 'status');
+  status.setAttribute('aria-live', 'polite');
+  panel.append(status);
+
+  const preview = quotePreviews.get(segment);
+  if (preview && preview.start === segment.start && preview.end === segment.end) {
+    const audio = document.createElement('audio');
+    audio.className = 'quote-preview';
+    audio.controls = true;
+    audio.preload = 'none';
+    audio.src = preview.url;
+    audio.setAttribute('aria-label', `第 ${index + 1} 段音频摘录预听`);
+    panel.append(audio);
+    downloadButton.hidden = false;
+  } else if (preview) {
+    clearQuotePreview(segment);
+  }
+  return panel;
+}
+
+function quotePaddingField(label, index, value) {
+  const wrapper = document.createElement('label');
+  wrapper.className = 'quote-padding-field';
+  wrapper.append(document.createTextNode(`${label} `));
+  const input = document.createElement('input');
+  input.type = 'number';
+  input.min = '0';
+  input.max = '5';
+  input.step = '0.1';
+  input.value = value;
+  input.dataset.quotePadding = label === '前' ? 'before' : 'after';
+  input.setAttribute('aria-label', `第 ${index + 1} 段${label}留白秒数`);
+  wrapper.append(input, document.createTextNode(' 秒'));
+  return wrapper;
+}
+
+function clearQuotePreview(segment) {
+  const preview = quotePreviews.get(segment);
+  if (preview) {
+    URL.revokeObjectURL(preview.url);
+    quotePreviewUrls.delete(preview.url);
+    quotePreviews.delete(segment);
+  }
+}
+
+function clearQuotePreviewUrls() {
+  segments.forEach((segment) => {
+    quotePreviews.delete(segment);
+    quotePadding.delete(segment);
+  });
+  quotePreviewUrls.forEach((url) => URL.revokeObjectURL(url));
+  quotePreviewUrls.clear();
 }
 
 function speakerOption(value, label) {
@@ -420,6 +517,18 @@ function actionButton(label, action) {
 }
 
 segmentList.addEventListener('input', (event) => {
+  if (event.target.matches('[data-quote-padding]')) {
+    const row = event.target.closest('.segment');
+    const segment = segments[Number(row.dataset.index)];
+    const padding = quotePadding.get(segment) || { before: '0.5', after: '0.5' };
+    padding[event.target.dataset.quotePadding] = event.target.value;
+    quotePadding.set(segment, padding);
+    clearQuotePreview(segment);
+    row.querySelector('.quote-preview')?.remove();
+    row.querySelector('.quote-download').hidden = true;
+    row.querySelector('.quote-status').textContent = '';
+    return;
+  }
   const field = event.target.dataset.field;
   if (!field) return;
   const row = event.target.closest('.segment');
@@ -428,6 +537,9 @@ segmentList.addEventListener('input', (event) => {
   if (field === 'start' || field === 'end') {
     const parsed = parseTimestamp(event.target.value);
     if (parsed !== null) segment[field] = parsed;
+    clearQuotePreview(segment);
+    row.querySelector('.quote-preview')?.remove();
+    row.querySelector('.quote-download')?.setAttribute('hidden', '');
   }
   if (field === 'text') {
     updateSearchVisibility();
@@ -480,6 +592,10 @@ segmentList.addEventListener('click', async (event) => {
 
   if (button.dataset.action === 'seek') {
     seekTo(segment.start);
+  } else if (button.dataset.action === 'quote') {
+    await generateAudioQuote(index, segment);
+  } else if (button.dataset.action === 'quote-download') {
+    downloadAudioQuote(index, segment);
   } else if (button.dataset.action === 'edit') {
     segment.editing = !segment.editing;
     renderSegments();
@@ -494,6 +610,77 @@ segmentList.addEventListener('click', async (event) => {
     setStatus('已复制这一段。');
   }
 });
+
+async function generateAudioQuote(index, segment) {
+  if (!audioAvailable) {
+    setStatus('没有可用的源录音，请重新导入并转写文件。', true);
+    return;
+  }
+  const row = segmentList.querySelector(`[data-index="${index}"]`);
+  const before = Number(row.querySelector('[data-quote-padding="before"]').value);
+  const after = Number(row.querySelector('[data-quote-padding="after"]').value);
+  if (!Number.isFinite(before) || !Number.isFinite(after) || before < 0 || after < 0 || before > 5 || after > 5) {
+    setQuoteStatus(index, segment, '留白范围须为 0 至 5 秒。');
+    return;
+  }
+
+  const requestRevision = ++quoteRequestRevision;
+  segmentList.inert = true;
+  const quoteButton = row.querySelector('[data-action="quote"]');
+  quoteButton.disabled = true;
+  setQuoteStatus(index, segment, '正在生成音频预听…');
+  try {
+    await saveCurrentTranscript();
+    if (requestRevision !== quoteRequestRevision || segments[index] !== segment) return;
+    const response = await fetch('/api/audio-quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ segment_index: index, before_seconds: before, after_seconds: after }),
+    });
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.detail || result.error || '音频摘录生成失败。');
+    }
+    const blob = await response.blob();
+    if (requestRevision !== quoteRequestRevision || segments[index] !== segment) return;
+    const url = URL.createObjectURL(blob);
+    const oldPreview = quotePreviews.get(segment);
+    if (oldPreview) {
+      URL.revokeObjectURL(oldPreview.url);
+      quotePreviewUrls.delete(oldPreview.url);
+    }
+    quotePreviewUrls.add(url);
+    quotePreviews.set(segment, { url, start: segment.start, end: segment.end, before, after });
+    renderSegments();
+    setStatus(`已生成第 ${index + 1} 段音频摘录，可预听或下载 M4A。`);
+  } catch (error) {
+    if (requestRevision !== quoteRequestRevision) return;
+    setQuoteStatus(index, segment, error.message || '音频摘录生成失败，请重试。');
+    setStatus(error.message || '音频摘录生成失败，请重试。', true);
+  } finally {
+    if (requestRevision === quoteRequestRevision) {
+      segmentList.inert = false;
+      const currentRow = segmentList.querySelector(`[data-index="${index}"]`);
+      if (currentRow && segments[index] === segment) currentRow.querySelector('[data-action="quote"]').disabled = false;
+    }
+  }
+}
+
+function setQuoteStatus(index, segment, message) {
+  const row = segmentList.querySelector(`[data-index="${index}"]`);
+  if (row && segments[index] === segment) row.querySelector('.quote-status').textContent = message;
+}
+
+function downloadAudioQuote(index, segment) {
+  const preview = quotePreviews.get(segment);
+  if (!preview || preview.start !== segment.start || preview.end !== segment.end) return;
+  const download = document.createElement('a');
+  download.href = preview.url;
+  download.download = `会议音频摘录-第${String(index + 1).padStart(3, '0')}段.m4a`;
+  document.body.append(download);
+  download.click();
+  download.remove();
+}
 
 function splitSegment(index, editor) {
   const current = segments[index];
@@ -514,6 +701,7 @@ function splitSegment(index, editor) {
   const duration = Math.max(0, current.end - current.start);
   const ratio = Math.min(1, Math.max(0, splitAt / Math.max(1, editor.value.length)));
   const splitTime = current.start + duration * ratio;
+  clearQuotePreview(current);
   segments.splice(index, 1,
     { ...current, text: firstText, end: splitTime, editing: false },
     { ...current, text: secondText, start: splitTime, editing: false },
@@ -796,6 +984,7 @@ async function undoReplacements() {
 }
 
 function replaceCurrentSegments(receivedSegments) {
+  clearQuotePreviewUrls();
   segments.splice(0, segments.length, ...receivedSegments.map((segment) => ({
     start: Number(segment.start ?? 0),
     end: Number(segment.end ?? segment.start ?? 0),
@@ -829,6 +1018,7 @@ async function restoreTranscript() {
   try {
     const result = await getJson('/api/transcript');
     if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
+    audioAvailable = result.audio_available === true;
     speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : []));
     replaceCurrentSegments(result.segments);
     undoButton.disabled = result.can_undo !== true;

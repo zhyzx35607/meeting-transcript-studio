@@ -2,6 +2,7 @@ LICENSE
 README.md
 pyproject.toml
 meeting_transcript_studio/__init__.py
+meeting_transcript_studio/audio_quotes.py
 meeting_transcript_studio/cli.py
 meeting_transcript_studio/exporters.py
 meeting_transcript_studio/transcription.py
@@ -15,11 +16,13 @@ meeting_transcript_studio.egg-info/top_level.txt
 meeting_transcript_studio/speaker_labels/__init__.py
 meeting_transcript_studio/speaker_labels/labels.py
 meeting_transcript_studio/static/app.js
+meeting_transcript_studio/static/audio-quote-guide.md
 meeting_transcript_studio/static/index.html
 meeting_transcript_studio/static/styles.css
 meeting_transcript_studio/term_corrections/__init__.py
 meeting_transcript_studio/term_corrections/corrections.py
 meeting_transcript_studio/transcript_search/__init__.py
 meeting_transcript_studio/transcript_search/search.py
+tests/test_audio_quote_web.py
 tests/test_cli_smoke.py
 tests/test_speaker_labels_web.py
