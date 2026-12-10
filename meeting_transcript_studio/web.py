@@ -503,6 +503,69 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             raise ValueError("已保存的源音频映射格式无效")
         return self.server.transcript_path.parent / filename
 
+    def _serve_audio(self) -> None:
+        try:
+            with self.server.transcript_lock:
+                source_path = self._audio_source_path(self._load_record())
+                if source_path is None:
+                    self._send_error(HTTPStatus.NOT_FOUND, "没有可播放的源录音")
+                    return
+                source = source_path.open("rb")
+            with source:
+                size = os.fstat(source.fileno()).st_size
+                start = 0
+                end = size - 1
+                status = HTTPStatus.OK
+                range_header = self.headers.get("Range")
+                if range_header:
+                    match = re.fullmatch(r"bytes=(\d*)-(\d*)", range_header.strip())
+                    if not match or size == 0 or (not match.group(1) and not match.group(2)):
+                        self._send_range_not_satisfiable(size)
+                        return
+                    if match.group(1):
+                        start = int(match.group(1))
+                        end = int(match.group(2)) if match.group(2) else size - 1
+                    else:
+                        suffix_length = int(match.group(2))
+                        if suffix_length == 0:
+                            self._send_range_not_satisfiable(size)
+                            return
+                        start = max(0, size - suffix_length)
+                        end = size - 1
+                    if start >= size or start > end:
+                        self._send_range_not_satisfiable(size)
+                        return
+                    end = min(end, size - 1)
+                    status = HTTPStatus.PARTIAL_CONTENT
+
+                content_type = mimetypes.guess_type(source_path.name)[0] or "application/octet-stream"
+                self.send_response(status)
+                self.send_header("Content-Type", content_type)
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(end - start + 1 if size else 0))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                if status == HTTPStatus.PARTIAL_CONTENT:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
+                self.end_headers()
+                source.seek(start)
+                remaining = end - start + 1
+                while remaining > 0:
+                    chunk = source.read(min(READ_CHUNK_SIZE, remaining))
+                    if not chunk:
+                        break
+                    self.wfile.write(chunk)
+                    remaining -= len(chunk)
+        except FileNotFoundError:
+            self._send_error(HTTPStatus.NOT_FOUND, "源录音文件不存在")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"读取源录音失败：{error}")
+
+    def _send_range_not_satisfiable(self, size: int) -> None:
+        self.send_response(HTTPStatus.REQUESTED_RANGE_NOT_SATISFIABLE)
+        self.send_header("Content-Range", f"bytes */{size}")
+        self.send_header("Content-Length", "0")
+        self.end_headers()
+
     def _persist_media(self, source: Path, destination: Path) -> None:
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary_path: Path | None = None
