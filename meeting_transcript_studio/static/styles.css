@@ -123,6 +123,18 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .search-navigation .quiet-button { font-size: 14px; padding: 4px 7px; }
 .search-navigation .quiet-button:disabled, #undo-correction:disabled { color: #b8b9b1; cursor: default; }
 .transcript-tools > .quiet-button { margin-left: auto; white-space: nowrap; }
+.translation-panel { margin: 14px 24px; padding: 14px 15px; border: 1px solid #e4e8de; border-radius: 9px; background: #f8faf6; }
+.translation-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
+.translation-heading h3 { margin: 0; color: #3e4938; font-size: 12px; font-weight: 600; }
+.translation-heading p { margin: 4px 0 0; color: #85897f; font-size: 10px; line-height: 1.5; }
+.translation-selection-count { flex: 0 0 auto; padding-top: 2px; color: #68755e; font-size: 10px; }
+.translation-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 11px; color: #74786f; font-size: 10px; }
+.translation-tools select { height: 31px; border: 1px solid #e2e4dc; border-radius: 6px; padding: 0 8px; background: #fffefa; color: #454a41; font-size: 10px; }
+.translation-tools .button { min-height: 31px; padding: 0 10px; font-size: 10px; }
+.translation-tools button:disabled { opacity: .55; cursor: not-allowed; }
+.translation-status { flex: 1 1 100%; color: #7c8276; font-size: 9px; }
+.translation-status:empty { display: none; }
+.translation-status.error { color: #a54f40; }
 .speaker-panel { margin: 0 24px 14px; padding: 13px 14px; border: 1px solid #e9eae2; border-radius: 9px; background: #fafaf7; }
 .speaker-panel-heading { display: flex; align-items: flex-start; justify-content: space-between; gap: 14px; }
 .speaker-panel-heading h3 { margin: 0; font-size: 12px; font-weight: 600; }
@@ -211,7 +223,13 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .segment-time { border: 0; padding: 4px 0; align-self: start; text-align: left; background: transparent; color: #73816a; cursor: pointer; font: 11px 'DM Sans', sans-serif; font-variant-numeric: tabular-nums; }
 .segment-time:hover { color: var(--green-dark); text-decoration: underline; }
 .segment-main { min-width: 0; }
+.segment-comparison { display: grid; grid-template-columns: minmax(0, 1fr); gap: 9px; }
+.segment-comparison.has-translation { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
 .segment-body { display: flex; align-items: flex-start; gap: 10px; }
+.translation-column-label { flex: 0 0 30px; margin-top: 6px; color: #96998f; font-size: 9px; white-space: nowrap; }
+.segment-translation { min-width: 0; padding-left: 12px; border-left: 1px solid #e9ebe5; }
+.segment-translation-text { flex: 1; min-width: 0; margin: 3px 0 0; color: #3f5940; font-size: 13px; line-height: 1.85; white-space: pre-wrap; overflow-wrap: anywhere; }
+.translation-editor { flex: 1; width: 0; min-width: 0; }
 .segment-speaker-label { max-width: 120px; flex: 0 0 auto; overflow: hidden; margin-top: 4px; padding: 3px 6px; border-radius: 4px; font-size: 9px; line-height: 1.5; text-overflow: ellipsis; white-space: nowrap; }
 .segment-text { border: 0; background: transparent; color: #30342e; padding: 3px 0; text-align: left; line-height: 1.85; font-size: 13px; white-space: pre-wrap; cursor: pointer; flex: 1; min-width: 0; }
 .segment-text:hover { color: var(--green-dark); }
@@ -265,6 +283,13 @@ footer { padding-top: 14px; text-align: center; color: #a0a197; font-size: 10px;
   .export-actions select { min-width: 120px; }
   .section-subtitle { max-width: 240px; line-height: 1.5; }
   .transcript-tools { padding: 12px 16px; flex-wrap: wrap; }
+  .translation-panel { margin: 0 16px 12px; padding: 12px; }
+  .translation-heading { flex-direction: column; gap: 5px; }
+  .translation-tools { gap: 7px; }
+  .translation-tools label { flex: 0 0 auto; }
+  .translation-tools select { min-width: 0; }
+  .segment-comparison.has-translation { grid-template-columns: 1fr; }
+  .segment-translation { padding: 8px 0 0; border-left: 0; border-top: 1px solid #e9ebe5; }
   .search-box { flex: 1 1 70%; }
   .search-count { flex: 0 0 auto; }
   .search-navigation { order: 2; }

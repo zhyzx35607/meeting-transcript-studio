@@ -31,6 +31,13 @@ const applyButton = document.querySelector('#apply-corrections');
 const undoButton = document.querySelector('#undo-correction');
 const statusBox = document.querySelector('#status');
 const exportFormat = document.querySelector('#export-format');
+const translationSourceLanguage = document.querySelector('#translation-source-language');
+const translationLanguage = document.querySelector('#translation-language');
+const translationSelectionCount = document.querySelector('#translation-selection-count');
+const translationStatus = document.querySelector('#translation-status');
+const translateSelectedButton = document.querySelector('#translate-selected');
+const selectAllTranslationButton = document.querySelector('#select-all-for-translation');
+const exportBilingualButton = document.querySelector('#export-bilingual');
 const speakerFilter = document.querySelector('#speaker-filter');
 const speakerSummary = document.querySelector('#speaker-summary');
 const speakerNameInput = document.querySelector('#new-speaker-name');
@@ -53,6 +60,7 @@ const actionItemsFilter = document.querySelector('#action-items-filter');
 const segments = [];
 const selectedSpeakerSegments = new Set();
 const selectedQuoteSegments = new Set();
+const selectedTranslationSegments = new Set();
 const speakers = [];
 const speakerColors = {};
 const speakerColorPalette = ['#C96F57', '#4F7C91', '#8B6EAD', '#7B8E46', '#B2783D', '#4D8A78', '#B15F82', '#6B75A8'];
@@ -160,6 +168,8 @@ async function loadFile(file) {
   speakers.splice(0, speakers.length);
   Object.keys(speakerColors).forEach((name) => delete speakerColors[name]);
   selectedSpeakerSegments.clear();
+  selectedTranslationSegments.clear();
+  translationStatus.textContent = '';
   speakerFilter.value = 'all';
   invalidateReplacementPreview();
   renderSegments();
@@ -183,6 +193,8 @@ async function loadFile(file) {
       end: Number(segment.end ?? segment.end_time ?? segment.start ?? 0),
       text: String(segment.text ?? '').trim(),
       speaker: String(segment.speaker ?? ''),
+      translation: String(segment.translation ?? ''),
+      translation_language: String(segment.translation_language ?? ''),
       editing: false,
     }));
     audioAvailable = !Array.isArray(result) && result.audio_available === true;
@@ -218,8 +230,14 @@ function renderSegments() {
 
     const content = document.createElement('div');
     content.className = 'segment-main';
+    const comparison = document.createElement('div');
+    comparison.className = segment.translation ? 'segment-comparison has-translation' : 'segment-comparison';
     const body = document.createElement('div');
-    body.className = 'segment-body';
+    body.className = 'segment-body segment-source';
+    const sourceLabel = document.createElement('span');
+    sourceLabel.className = 'translation-column-label';
+    sourceLabel.textContent = '原文';
+    body.append(sourceLabel);
     if (segment.speaker) {
       const label = document.createElement('span');
       label.className = 'segment-speaker-label';
@@ -244,7 +262,32 @@ function renderSegments() {
       appendHighlightedText(textButton, segment.text, searchInput.value.trim());
       body.append(textButton);
     }
-    content.append(body);
+    comparison.append(body);
+    if (segment.translation || segment.translationEditing) {
+      const translated = document.createElement('div');
+      translated.className = 'segment-body segment-translation';
+      const translationLabel = document.createElement('span');
+      translationLabel.className = 'translation-column-label';
+      translationLabel.textContent = segment.translation_language
+        ? `译文 · ${translationLanguageName(segment.translation_language)}`
+        : '译文';
+      translated.append(translationLabel);
+      if (segment.translationEditing) {
+        const editor = document.createElement('textarea');
+        editor.className = 'segment-editor translation-editor';
+        editor.value = segment.translation;
+        editor.dataset.field = 'translation';
+        editor.setAttribute('aria-label', `编辑第 ${index + 1} 段译文`);
+        translated.append(editor);
+      } else {
+        const translationText = document.createElement('p');
+        translationText.className = 'segment-translation-text';
+        translationText.textContent = segment.translation;
+        translated.append(translationText);
+      }
+      comparison.append(translated);
+    }
+    content.append(comparison);
 
     const meta = document.createElement('div');
     meta.className = 'segment-meta';
@@ -257,6 +300,15 @@ function renderSegments() {
     selectCheckbox.setAttribute('aria-label', `选择第 ${index + 1} 段用于连续批量标注`);
     selectLabel.append(selectCheckbox, document.createTextNode('批量'));
     meta.append(selectLabel);
+    const translationSelectLabel = document.createElement('label');
+    translationSelectLabel.className = 'segment-select-label translation-select-label';
+    const translationCheckbox = document.createElement('input');
+    translationCheckbox.type = 'checkbox';
+    translationCheckbox.checked = selectedTranslationSegments.has(index);
+    translationCheckbox.dataset.translationSelect = String(index);
+    translationCheckbox.setAttribute('aria-label', `选择第 ${index + 1} 段用于翻译`);
+    translationSelectLabel.append(translationCheckbox, document.createTextNode('翻译'));
+    meta.append(translationSelectLabel);
     if (audioAvailable) {
       const quoteLabel = document.createElement('label');
       quoteLabel.className = 'segment-select-label quote-select-label';
@@ -284,6 +336,7 @@ function renderSegments() {
     const editButton = actionButton(segment.editing ? '完成' : '校对', 'edit');
     actions.append(editButton);
     if (segment.editing) actions.append(actionButton('拆分', 'split'));
+    actions.append(actionButton(segment.translationEditing ? '完成译文' : '编辑译文', 'edit-translation'));
     const addActionItemButton = actionButton('加入待办', 'add-action-item');
     addActionItemButton.classList.add('segment-action-add');
     actions.append(addActionItemButton);
@@ -298,6 +351,7 @@ function renderSegments() {
   renderSpeakerControls();
   updateSpeakerSelectionUI();
   updateQuoteSelectionUI();
+  updateTranslationSelectionUI();
   updateSearchVisibility();
 }
 
@@ -612,7 +666,15 @@ segmentList.addEventListener('input', (event) => {
   if (!field) return;
   const row = event.target.closest('.segment');
   const segment = segments[Number(row.dataset.index)];
-  if (field === 'text') segment.text = event.target.value;
+  if (field === 'text') {
+    if (segment.text !== event.target.value) {
+      segment.translation = '';
+      segment.translation_language = '';
+      segment.translationEditing = false;
+    }
+    segment.text = event.target.value;
+  }
+  if (field === 'translation') segment.translation = event.target.value;
   if (field === 'start' || field === 'end') {
     const parsed = parseTimestamp(event.target.value);
     if (parsed !== null) segment[field] = parsed;
@@ -625,10 +687,18 @@ segmentList.addEventListener('input', (event) => {
     scheduleSearch();
   }
   invalidateReplacementPreview();
-  if (field === 'text' || segment[field] !== undefined) scheduleSave();
+  if (field === 'text' || field === 'translation' || segment[field] !== undefined) scheduleSave();
+  if (field === 'translation') updateTranslationSelectionUI();
 });
 
 segmentList.addEventListener('change', (event) => {
+  if (event.target.matches('[data-translation-select]')) {
+    const index = Number(event.target.dataset.translationSelect);
+    if (event.target.checked) selectedTranslationSegments.add(index);
+    else selectedTranslationSegments.delete(index);
+    updateTranslationSelectionUI();
+    return;
+  }
   if (event.target.matches('[data-quote-select]')) {
     const index = Number(event.target.dataset.quoteSelect);
     if (event.target.checked) selectedQuoteSegments.add(index);
@@ -735,6 +805,15 @@ segmentList.addEventListener('click', async (event) => {
     if (segment.editing) {
       const editor = segmentList.querySelector(`[data-index="${index}"] .segment-editor`);
       editor.focus();
+    }
+  } else if (button.dataset.action === 'edit-translation') {
+    segment.translationEditing = !segment.translationEditing;
+    renderSegments();
+    if (segment.translationEditing) {
+      const editor = segmentList.querySelector(`[data-index="${index}"] .translation-editor`);
+      editor?.focus();
+    } else {
+      scheduleSave();
     }
   } else if (button.dataset.action === 'split') {
     splitSegment(index, row.querySelector('.segment-editor'));
@@ -1097,10 +1176,11 @@ function splitSegment(index, editor) {
   invalidateQuotePreview();
   selectedQuoteSegments.clear();
   segments.splice(index, 1,
-    { ...current, text: firstText, end: splitTime, editing: false },
-    { ...current, text: secondText, start: splitTime, editing: false },
+    { ...current, text: firstText, end: splitTime, translation: '', translation_language: '', editing: false, translationEditing: false },
+    { ...current, text: secondText, start: splitTime, translation: '', translation_language: '', editing: false, translationEditing: false },
   );
   selectedSpeakerSegments.clear();
+  selectedTranslationSegments.clear();
   renderSegments();
   scheduleSave();
   scheduleSearch();
@@ -1424,11 +1504,14 @@ async function undoReplacements() {
 function replaceCurrentSegments(receivedSegments) {
   invalidateQuotePreview();
   selectedQuoteSegments.clear();
+  selectedTranslationSegments.clear();
   segments.splice(0, segments.length, ...receivedSegments.map((segment) => ({
     start: Number(segment.start ?? 0),
     end: Number(segment.end ?? segment.start ?? 0),
     text: String(segment.text ?? ''),
     speaker: String(segment.speaker ?? ''),
+    translation: String(segment.translation ?? ''),
+    translation_language: String(segment.translation_language ?? ''),
     editing: false,
   })));
   mergeSpeakerNames(speakers);
@@ -1511,7 +1594,9 @@ function saveTranscript() {
   clearTimeout(saveTimer);
   saveTimer = null;
   const revision = transcriptRevision;
-  const snapshot = segments.map(({ start, end, text, speaker }) => ({ start, end, text, speaker }));
+  const snapshot = segments.map(({ start, end, text, speaker, translation, translation_language }) => ({
+    start, end, text, speaker, translation: translation || '', translation_language: translation_language || '',
+  }));
   const request = saveQueue.catch(() => {}).then(() => postJson('/api/transcript/save', {
     segments: snapshot,
     speakers: [...speakers],
@@ -1552,6 +1637,128 @@ document.querySelector('#copy-all').addEventListener('click', async () => {
 });
 
 document.querySelector('.export-button').addEventListener('click', exportTranscript);
+
+selectAllTranslationButton.addEventListener('click', () => {
+  if (selectedTranslationSegments.size === segments.length) {
+    selectedTranslationSegments.clear();
+  } else {
+    selectedTranslationSegments.clear();
+    segments.forEach((_, index) => selectedTranslationSegments.add(index));
+  }
+  renderSegments();
+});
+
+translateSelectedButton.addEventListener('click', translateSelectedSegments);
+exportBilingualButton.addEventListener('click', exportBilingualSubtitles);
+translationLanguage.addEventListener('change', updateTranslationSelectionUI);
+
+async function translateSelectedSegments() {
+  const indexes = [...selectedTranslationSegments].filter((index) => segments[index]);
+  if (!indexes.length) {
+    setTranslationStatus('请先勾选要翻译的片段。', true);
+    return;
+  }
+  const targetLanguage = translationLanguage.value;
+  const sourceLanguage = translationSourceLanguage.value;
+  const requested = indexes.map((index) => ({ index, segment: segments[index], text: segments[index].text }));
+  translateSelectedButton.disabled = true;
+  exportBilingualButton.disabled = true;
+  setTranslationStatus(`正在翻译 ${indexes.length} 段…`);
+  try {
+    await saveCurrentTranscript();
+    const result = await postJson('/api/translate', {
+      target_language: targetLanguage,
+      source_language: sourceLanguage,
+      segments: requested.map(({ index, segment }) => ({
+        id: String(index),
+        start: segment.start,
+        end: segment.end,
+        text: segment.text,
+      })),
+    });
+    if (!Array.isArray(result.translations)) throw new Error('服务未返回有效的译文。');
+    const translated = new Map(result.translations.map((item) => [String(item.id), String(item.text ?? '')]));
+    let count = 0;
+    for (const { index, segment, text } of requested) {
+      const translation = translated.get(String(index));
+      if (translation === undefined || segments[index] !== segment || segment.text !== text) continue;
+      segment.translation = translation;
+      segment.translation_language = targetLanguage;
+      segment.translationEditing = false;
+      count += 1;
+    }
+    scheduleSave();
+    renderSegments();
+    setTranslationStatus(`已翻译 ${count} 段，可在对应片段中编辑译文。`);
+    updateTranslationSelectionUI();
+  } catch (error) {
+    setTranslationStatus(error.message || '翻译失败，请重试。', true);
+  } finally {
+    updateTranslationSelectionUI();
+  }
+}
+
+async function exportBilingualSubtitles() {
+  const translatedSegments = segments.filter((segment) => (
+    segment.translation_language === translationLanguage.value
+    && String(segment.translation || '').trim()
+  ));
+  if (!translatedSegments.length) {
+    setTranslationStatus('当前目标语言下还没有可导出的译文。', true);
+    return;
+  }
+  try {
+    await saveCurrentTranscript();
+    const response = await fetch('/api/export/bilingual', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        format: 'srt',
+        segments: translatedSegments.map((segment, index) => ({
+          id: String(index),
+          start: segment.start,
+          end: segment.end,
+          text: segment.text,
+          translation: segment.translation,
+        })),
+      }),
+    });
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.detail || result.error || '导出双语字幕失败。');
+    }
+    const url = URL.createObjectURL(await response.blob());
+    const download = document.createElement('a');
+    download.href = url;
+    download.download = '会议双语字幕.srt';
+    download.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+    setTranslationStatus(`已导出 ${translatedSegments.length} 段双语 SRT，原文和译文共用原时间轴。`);
+  } catch (error) {
+    setTranslationStatus(error.message || '导出双语字幕失败，请重试。', true);
+  }
+}
+
+function updateTranslationSelectionUI() {
+  const count = selectedTranslationSegments.size;
+  translationSelectionCount.textContent = `已选择 ${count} 段`;
+  translateSelectedButton.disabled = count === 0;
+  selectAllTranslationButton.textContent = segments.length > 0 && count === segments.length ? '清空选择' : '全选片段';
+  exportBilingualButton.disabled = !segments.some((segment) => (
+    segment.translation_language === translationLanguage.value
+    && String(segment.translation || '').trim()
+  ));
+}
+
+function setTranslationStatus(message, isError = false) {
+  translationStatus.textContent = message;
+  translationStatus.classList.toggle('error', isError);
+}
+
+function translationLanguageName(code) {
+  return ({ en: '英语', zh: '简体中文', 'zh-CN': '简体中文', ja: '日语', ko: '韩语', fr: '法语', de: '德语', es: '西班牙语' })[code] || code;
+}
+
 async function exportTranscript() {
   if (!segments.length) {
     setStatus('当前没有可导出的会议记录。', true);

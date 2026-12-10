@@ -56,6 +56,29 @@ def _subtitles(segments: Iterable[Mapping[str, object]], *, webvtt: bool) -> str
     return "\n".join(lines).rstrip() + "\n"
 
 
+def render_bilingual_subtitles(
+    segments: Iterable[Mapping[str, object]], format_name: str = "srt"
+) -> str:
+    """按原片段时间轴生成原文在前、译文在后的双语字幕。"""
+    if format_name not in {"srt", "vtt"}:
+        raise ValueError("双语字幕仅支持 SRT 或 VTT")
+    translated_segments = []
+    for segment in segments:
+        translation = segment.get("translation")
+        if not isinstance(translation, str) or not translation.strip():
+            continue
+        translated_segments.append(
+            {
+                **segment,
+                "text": f"{_segment_line(segment)}\n{translation.strip()}",
+                "speaker": None,
+            }
+        )
+    if not translated_segments:
+        raise ValueError("没有可导出的双语片段")
+    return _subtitles(translated_segments, webvtt=format_name == "vtt")
+
+
 def render_export(segments: Iterable[Mapping[str, object]], format_name: str) -> str:
     """返回指定格式的 UTF-8 文本内容。"""
     segment_list = list(segments)

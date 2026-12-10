@@ -36,11 +36,12 @@ from .audio_quotes import (
     render_m4a_quote,
     render_quote_note,
 )
-from .exporters import render_export
+from .exporters import render_bilingual_subtitles, render_export
 from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
 from .term_corrections import apply_selected_replacements, preview_replacements
 from .transcript_search import search_transcript
+from .transcript_translation import TranslationError, translate_segments
 from .transcription import transcribe_audio
 
 PACKAGE_DIR = Path(__file__).resolve().parent
@@ -248,6 +249,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._undo()
         elif path == "/api/export":
             self._export()
+        elif path == "/api/translate":
+            self._translate()
+        elif path == "/api/export/bilingual":
+            self._export_bilingual()
         elif path == "/api/audio-quote":
             self._audio_quote()
         elif path == "/api/action-items":
@@ -602,6 +607,50 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         # Keep unexpected exporter failures in a readable HTTP response.
         except Exception as error:  # noqa: BLE001
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出失败：{error}")
+
+    def _translate(self) -> None:
+        try:
+            request = self._read_json_request()
+            segments = self._validated_segments(request.get("segments"))
+            if not segments:
+                raise ValueError("请先选择要翻译的片段")
+            source_language = request.get("source_language", "zh-CN")
+            target_language = request.get("target_language")
+            if not isinstance(source_language, str) or not isinstance(target_language, str):
+                raise TypeError("请提供源语言和目标语言")
+            translations = translate_segments(segments, target_language, source_language)
+            self._send_json(HTTPStatus.OK, {"translations": translations})
+        except TranslationError as error:
+            self._send_error(HTTPStatus.BAD_GATEWAY, f"翻译失败：{error}")
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"翻译请求无效：{error}")
+
+    def _export_bilingual(self) -> None:
+        try:
+            request = self._read_json_request()
+            segments = self._validated_segments(request.get("segments"))
+            format_name = request.get("format", "srt")
+            if format_name not in {"srt", "vtt"}:
+                raise ValueError("双语字幕仅支持 SRT 或 VTT")
+            if not segments:
+                raise ValueError("没有可导出的片段")
+            content = render_bilingual_subtitles(segments, format_name)
+            filename = f"transcript-bilingual.{format_name}"
+            encoded = content.encode("utf-8")
+            content_type = (
+                "application/x-subrip; charset=utf-8"
+                if format_name == "srt"
+                else "text/vtt; charset=utf-8"
+            )
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Length", str(len(encoded)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(encoded)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"双语字幕导出失败：{error}")
 
     def _audio_quote(self) -> None:
         try:
