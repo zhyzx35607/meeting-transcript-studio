@@ -19,6 +19,15 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, unquote, urlsplit
 
+from .action_items import (
+    clear_items,
+    create_item,
+    filter_items,
+    list_items,
+    render_csv,
+    render_markdown,
+    update_item,
+)
 from .audio_quotes import (
     AudioQuoteError,
     map_segments_to_range,
@@ -98,6 +107,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/action-items":
+            self._list_action_items(parse_qs(request_url.query, keep_blank_values=True))
+            return
+        if path == "/api/action-items/export":
+            self._export_action_items(parse_qs(request_url.query, keep_blank_values=True))
+            return
         if path.startswith("/static/"):
             requested = (STATIC_DIR / path.removeprefix("/static/")).resolve()
             if requested != STATIC_DIR.resolve() and STATIC_DIR.resolve() not in requested.parents:
@@ -125,8 +140,101 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._export()
         elif path == "/api/audio-quote":
             self._audio_quote()
+        elif path == "/api/action-items":
+            self._create_action_item()
         else:
             self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
+
+    def do_PATCH(self) -> None:
+        path = unquote(urlsplit(self.path).path)
+        prefix = "/api/action-items/"
+        if path.startswith(prefix) and path != "/api/action-items/export":
+            self._update_action_item(path.removeprefix(prefix))
+            return
+        self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
+
+    def _action_items_path(self) -> Path:
+        return self.server.transcript_path.with_name("action_items.json")
+
+    def _list_action_items(self, query: dict[str, list[str]]) -> None:
+        try:
+            status = query.get("status", ["all"])[0]
+            with self.server.transcript_lock:
+                items = filter_items(list_items(self._action_items_path()), status)
+            self._send_json(HTTPStatus.OK, {"items": items})
+        except ValueError as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, str(error))
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"读取待办失败：{error}")
+
+    def _create_action_item(self) -> None:
+        try:
+            request = self._read_json_request()
+            segment_index = request.get("segment_index")
+            selected_text = request.get("text")
+            if selected_text is not None and not isinstance(selected_text, str):
+                raise TypeError("待办内容必须是文字")
+            with self.server.transcript_lock:
+                record = self._load_record()
+                item = create_item(
+                    self._action_items_path(),
+                    record["segments"],
+                    segment_index,
+                    assignee=request.get("assignee", ""),
+                    due_date=request.get("due_date", ""),
+                    selected_text=selected_text,
+                    source_text=request.get("source_text"),
+                )
+            self._send_json(HTTPStatus.CREATED, {"item": item})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"创建待办失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存待办失败：{error}")
+
+    def _update_action_item(self, item_id: str) -> None:
+        try:
+            if not item_id or "/" in item_id:
+                raise ValueError("待办编号无效")
+            request = self._read_json_request()
+            with self.server.transcript_lock:
+                item = update_item(self._action_items_path(), item_id, request)
+            self._send_json(HTTPStatus.OK, {"item": item})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"更新待办失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存待办失败：{error}")
+
+    def _export_action_items(self, query: dict[str, list[str]]) -> None:
+        try:
+            format_name = query.get("format", [""])[0]
+            status = query.get("status", ["all"])[0]
+            if format_name not in {"markdown", "csv"}:
+                raise ValueError("待办导出格式仅支持 Markdown 或 CSV")
+            with self.server.transcript_lock:
+                items = filter_items(list_items(self._action_items_path()), status)
+            content = render_markdown(items) if format_name == "markdown" else render_csv(items)
+            filename = (
+                "meeting-action-items.md"
+                if format_name == "markdown"
+                else "meeting-action-items.csv"
+            )
+            content_type = (
+                "text/markdown; charset=utf-8"
+                if format_name == "markdown"
+                else "text/csv; charset=utf-8"
+            )
+            encoded = content.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", content_type)
+            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header("Content-Length", str(len(encoded)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(encoded)
+        except ValueError as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"导出待办失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出待办失败：{error}")
 
     def _transcribe(self) -> None:
         try:
@@ -154,6 +262,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 except OSError:
                     source_path.unlink(missing_ok=True)
                     raise
+                clear_items(self._action_items_path())
                 previous_source = self._audio_source_path(previous_record)
                 if previous_source is not None and previous_source != source_path:
                     previous_source.unlink(missing_ok=True)

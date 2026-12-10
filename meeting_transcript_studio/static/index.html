@@ -109,6 +109,25 @@
             <button class="button button-dark" id="apply-speaker" type="button" disabled>标注所选连续片段</button>
           </div>
         </section>
+        <section class="action-items-panel" aria-labelledby="action-items-title">
+          <div class="action-items-heading">
+            <div>
+              <h3 id="action-items-title">会议待办</h3>
+              <p>从转写中划选一句后点击“加入待办”，也可以直接添加整段。</p>
+            </div>
+            <div class="action-items-tools">
+              <label for="action-items-filter">筛选</label>
+              <select id="action-items-filter">
+                <option value="all">全部</option>
+                <option value="open">未完成</option>
+                <option value="done">已完成</option>
+              </select>
+              <a class="button button-outline" href="/api/action-items/export?format=markdown" download>导出 Markdown</a>
+              <a class="button button-outline" href="/api/action-items/export?format=csv" download>导出 CSV</a>
+            </div>
+          </div>
+          <div class="action-items-list" id="action-items-list" aria-live="polite"></div>
+        </section>
         <div class="search-results" id="search-results" aria-label="搜索结果" hidden></div>
         <section class="correction-panel" aria-labelledby="correction-title">
           <div class="correction-heading">

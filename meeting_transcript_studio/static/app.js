@@ -43,10 +43,13 @@ const quoteDownloadButton = document.querySelector('#download-quote');
 const quoteNoteButton = document.querySelector('#download-quote-note');
 const quoteStatus = document.querySelector('#quote-status');
 const quotePreviewAudio = document.querySelector('#quote-preview-audio');
+const actionItemsList = document.querySelector('#action-items-list');
+const actionItemsFilter = document.querySelector('#action-items-filter');
 const segments = [];
 const selectedSpeakerSegments = new Set();
 const selectedQuoteSegments = new Set();
 const speakers = [];
+let actionItems = [];
 let mediaUrl = null;
 let quotePreview = null;
 let activePlayer = audioPlayer;
@@ -67,6 +70,7 @@ let audioAvailable = false;
 let quoteRequestRevision = 0;
 
 restoreTranscript();
+refreshActionItems();
 
 chooseFileButton.addEventListener('click', () => fileInput.click());
 replaceFileButton.addEventListener('click', () => fileInput.click());
@@ -161,6 +165,7 @@ async function loadFile(file) {
     mergeSpeakerNames([]);
     undoButton.disabled = true;
     renderSegments();
+    await refreshActionItems();
     setStatus(`转写完成，共 ${segments.length} 段。`);
   } catch (error) {
     if (revision !== uploadRevision || error.name === 'AbortError') return;
@@ -243,10 +248,14 @@ function renderSegments() {
     const editButton = actionButton(segment.editing ? '完成' : '校对', 'edit');
     actions.append(editButton);
     if (segment.editing) actions.append(actionButton('拆分', 'split'));
+    const addActionItemButton = actionButton('加入待办', 'add-action-item');
+    addActionItemButton.classList.add('segment-action-add');
+    actions.append(addActionItemButton);
     actions.append(actionButton('复制', 'copy'));
     meta.append(actions);
     content.append(meta);
     row.append(content);
+    if (segment.actionDraft) row.append(renderActionItemForm(index, segment.actionDraft));
     segmentList.append(row);
   });
 
@@ -254,6 +263,21 @@ function renderSegments() {
   updateSpeakerSelectionUI();
   updateQuoteSelectionUI();
   updateSearchVisibility();
+}
+
+function renderActionItemForm(index, draft) {
+  const form = document.createElement('div');
+  form.className = 'action-item-form';
+  form.innerHTML = `
+    <label>待办内容<textarea name="text" maxlength="1000" required></textarea></label>
+    <label>负责人<input name="assignee" maxlength="100" placeholder="待认领" /></label>
+    <label>截止日期<input name="due_date" type="date" /></label>
+    <button class="button button-dark" type="button" data-action="save-action-item">保存待办</button>
+    <button class="button button-outline" type="button" data-action="cancel-action-item">取消</button>`;
+  form.querySelector('[name="text"]').value = draft.text;
+  form.querySelector('[name="assignee"]').value = draft.assignee;
+  form.querySelector('[name="due_date"]').value = draft.due_date;
+  return form;
 }
 
 function speakerOption(value, label) {
@@ -449,6 +473,10 @@ function actionButton(label, action) {
   return button;
 }
 
+segmentList.addEventListener('mousedown', (event) => {
+  if (event.target.closest('[data-action="add-action-item"]')) event.preventDefault();
+});
+
 segmentList.addEventListener('input', (event) => {
   const field = event.target.dataset.field;
   if (!field) return;
@@ -522,7 +550,52 @@ segmentList.addEventListener('click', async (event) => {
   const index = Number(row.dataset.index);
   const segment = segments[index];
 
-  if (button.dataset.action === 'seek') {
+  if (button.dataset.action === 'add-action-item') {
+    const selection = window.getSelection();
+    const selectedText = selection && row.querySelector('.segment-body').contains(selection.anchorNode)
+      && row.querySelector('.segment-body').contains(selection.focusNode)
+      ? selection.toString().trim()
+      : '';
+    const text = selectedText && segment.text.includes(selectedText) ? selectedText : segment.text;
+    segment.actionDraft = {
+      text,
+      source_text: selectedText && segment.text.includes(selectedText) ? selectedText : segment.text,
+      assignee: '',
+      due_date: '',
+    };
+    renderSegments();
+    const editor = segmentList.querySelector(`[data-index="${index}"] .action-item-form [name="text"]`);
+    editor?.focus();
+  } else if (button.dataset.action === 'save-action-item') {
+    const form = row.querySelector('.action-item-form');
+    const text = form.querySelector('[name="text"]').value.trim();
+    const assignee = form.querySelector('[name="assignee"]').value.trim();
+    const dueDate = form.querySelector('[name="due_date"]').value;
+    if (!text) {
+      setStatus('请输入待办内容。', true);
+      form.querySelector('[name="text"]').focus();
+      return;
+    }
+    try {
+      await saveCurrentTranscript();
+      await postJson('/api/action-items', {
+        segment_index: index,
+        text,
+        source_text: segment.actionDraft?.source_text || segment.text,
+        assignee,
+        due_date: dueDate,
+      });
+      delete segment.actionDraft;
+      await refreshActionItems();
+      renderSegments();
+      setStatus('已从转写中添加待办。');
+    } catch (error) {
+      setStatus(error.message || '保存待办失败，请重试。', true);
+    }
+  } else if (button.dataset.action === 'cancel-action-item') {
+    delete segment.actionDraft;
+    renderSegments();
+  } else if (button.dataset.action === 'seek') {
     seekTo(segment.start);
   } else if (button.dataset.action === 'edit') {
     segment.editing = !segment.editing;
@@ -538,6 +611,137 @@ segmentList.addEventListener('click', async (event) => {
     setStatus('已复制这一段。');
   }
 });
+
+actionItemsFilter.addEventListener('change', () => refreshActionItems());
+actionItemsList.addEventListener('click', async (event) => {
+  const sourceButton = event.target.closest('[data-action-item-seek]');
+  if (sourceButton) {
+    const item = actionItems.find(({ id }) => String(id) === sourceButton.dataset.actionItemSeek);
+    if (!item) return;
+    const segment = segmentList.querySelector(`[data-index="${Number(item.segment_index)}"]`);
+    if (segment) segment.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    seekTo(item.start);
+    return;
+  }
+  const saveButton = event.target.closest('[data-action-item-save]');
+  if (!saveButton) return;
+  const row = saveButton.closest('.action-item');
+  const payload = {
+    text: row.querySelector('[name="text"]').value.trim(),
+    assignee: row.querySelector('[name="assignee"]').value.trim(),
+    due_date: row.querySelector('[name="due_date"]').value,
+  };
+  if (!payload.text) {
+    setStatus('请输入待办内容。', true);
+    row.querySelector('[name="text"]').focus();
+    return;
+  }
+  try {
+    await patchJson(`/api/action-items/${encodeURIComponent(row.dataset.itemId)}`, payload);
+    await refreshActionItems();
+    setStatus('待办已更新。');
+  } catch (error) {
+    setStatus(error.message || '更新待办失败，请重试。', true);
+  }
+});
+actionItemsList.addEventListener('change', async (event) => {
+  if (!event.target.matches('[data-action-item-status]')) return;
+  const row = event.target.closest('.action-item');
+  try {
+    await patchJson(`/api/action-items/${encodeURIComponent(row.dataset.itemId)}`, {
+      status: event.target.checked ? 'done' : 'open',
+    });
+    await refreshActionItems();
+  } catch (error) {
+    event.target.checked = !event.target.checked;
+    setStatus(error.message || '更新待办状态失败，请重试。', true);
+  }
+});
+
+async function refreshActionItems() {
+  try {
+    const { items } = await getJson(`/api/action-items?status=${encodeURIComponent(actionItemsFilter.value)}`);
+    actionItems = Array.isArray(items) ? items : [];
+    renderActionItems();
+  } catch (error) {
+    actionItemsList.replaceChildren();
+    const empty = document.createElement('p');
+    empty.className = 'action-item-empty';
+    empty.textContent = '待办读取失败，请刷新页面重试。';
+    actionItemsList.append(empty);
+    setStatus(error.message || '读取待办失败。', true);
+  }
+}
+
+function renderActionItems() {
+  actionItemsList.replaceChildren();
+  if (!actionItems.length) {
+    const empty = document.createElement('p');
+    empty.className = 'action-item-empty';
+    empty.textContent = actionItemsFilter.value === 'done' ? '还没有已完成的待办。'
+      : actionItemsFilter.value === 'open' ? '没有未完成的待办。' : '还没有待办，从某段转写旁添加一条吧。';
+    actionItemsList.append(empty);
+    return;
+  }
+
+  for (const item of actionItems) {
+    const row = document.createElement('article');
+    row.className = `action-item${item.status === 'done' ? ' is-done' : ''}`;
+    row.dataset.itemId = String(item.id);
+
+    const source = document.createElement('div');
+    source.className = 'action-item-source';
+    const location = [item.speaker, formatTimestamp(item.start)].filter(Boolean).join(' · ');
+    const sourceButton = document.createElement('button');
+    sourceButton.type = 'button';
+    sourceButton.dataset.actionItemSeek = String(item.id);
+    sourceButton.textContent = `${location ? `${location} · ` : ''}原文：${item.source_text || item.text}`;
+    source.append(sourceButton);
+
+    const editor = document.createElement('div');
+    editor.className = 'action-item-editor';
+    const taskLabel = document.createElement('label');
+    taskLabel.textContent = '待办内容';
+    const taskText = document.createElement('textarea');
+    taskText.name = 'text';
+    taskText.maxLength = 1000;
+    taskText.value = item.text || '';
+    taskLabel.append(taskText);
+    const ownerLabel = document.createElement('label');
+    ownerLabel.textContent = '负责人';
+    const owner = document.createElement('input');
+    owner.name = 'assignee';
+    owner.maxLength = 100;
+    owner.value = item.assignee || '';
+    ownerLabel.append(owner);
+    const dateLabel = document.createElement('label');
+    dateLabel.textContent = '截止日期';
+    const dueDate = document.createElement('input');
+    dueDate.type = 'date';
+    dueDate.name = 'due_date';
+    dueDate.value = item.due_date || '';
+    dateLabel.append(dueDate);
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'button button-outline';
+    save.dataset.actionItemSave = '';
+    save.textContent = '保存修改';
+    editor.append(taskLabel, ownerLabel, dateLabel, save);
+
+    const footer = document.createElement('div');
+    footer.className = 'action-item-footer';
+    const doneLabel = document.createElement('label');
+    doneLabel.className = 'action-item-done';
+    const done = document.createElement('input');
+    done.type = 'checkbox';
+    done.checked = item.status === 'done';
+    done.dataset.actionItemStatus = '';
+    doneLabel.append(done, document.createTextNode('已完成'));
+    footer.append(doneLabel);
+    row.append(source, editor, footer);
+    actionItemsList.append(row);
+  }
+}
 
 function selectedQuoteRange() {
   const selected = [...selectedQuoteSegments].sort((left, right) => left - right);
@@ -1065,6 +1269,17 @@ async function getJson(path) {
 async function postJson(path, payload) {
   const response = await fetch(path, {
     method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+  });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.detail || result.error || '请求失败。');
+  return result;
+}
+
+async function patchJson(path, payload) {
+  const response = await fetch(path, {
+    method: 'PATCH',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
