@@ -1,4 +1,4 @@
-"""在真实浏览器中验证录音转写、搜索回听、批量修订和导出。
+"""在真实浏览器中验证录音转写、章节标记、搜索回听、批量修订和导出。
 
 运行前安装开发依赖及 Playwright 浏览器，例如：
     uv sync --extra browser-smoke
@@ -115,6 +115,25 @@ def transcript_segments(base_url: str) -> list[dict[str, object]]:
 def topic_chapters(base_url: str) -> list[dict[str, object]]:
     with urllib.request.urlopen(f"{base_url}/api/topic-chapters", timeout=10) as response:
         return json.loads(response.read())["chapters"]
+
+
+def chapter_markers(base_url: str) -> list[dict[str, object]]:
+    with urllib.request.urlopen(f"{base_url}/api/chapter-markers", timeout=10) as response:
+        return json.loads(response.read())["markers"]
+
+
+def wait_for_chapter_markers(
+    base_url: str,
+    expected: list[dict[str, object]],
+    timeout: float = 10,
+) -> list[dict[str, object]]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        actual = chapter_markers(base_url)
+        if actual == expected:
+            return actual
+        time.sleep(0.1)
+    raise AssertionError(f"会议章节未保存为预期状态：{chapter_markers(base_url)} != {expected}")
 
 
 def timestamp(seconds: float) -> str:
@@ -332,6 +351,174 @@ def verify_topic_chapters(
     assert restored == saved, "页面重载后没有恢复保存的议题章节标题和时间边界"
 
 
+def verify_manual_chapter_markers(
+    page: Page,
+    base_url: str,
+    download_dir: Path,
+) -> None:
+    player = page.locator("#audio-player")
+    current_segments = transcript_segments(base_url)
+    duration = player.evaluate("player => player.duration")
+    assert duration > 1, f"真实录音时长不足以验证章节跳转：{duration}"
+
+    eligible_segments = [
+        segment
+        for segment in current_segments
+        if float(segment["end"]) - float(segment["start"]) >= 0.6
+    ]
+    assert eligible_segments, "真实转写没有足够长的片段用于章节定位验证"
+    target_index, target_segment = max(
+        (
+            (index, segment)
+            for index, segment in enumerate(current_segments)
+            if float(segment["end"]) - float(segment["start"]) >= 0.6
+        ),
+        key=lambda item: float(item[1]["end"]) - float(item[1]["start"]),
+    )
+    segment_start = float(target_segment["start"])
+    segment_end = float(target_segment["end"])
+    marker_time = round((segment_start + segment_end) / 2, 1)
+    assert segment_start <= marker_time <= segment_end
+
+    player.evaluate("(player, time) => { player.pause(); player.currentTime = time; }", marker_time)
+    page.wait_for_function(
+        "time => Math.abs(document.querySelector('#audio-player').currentTime - time) < 0.1",
+        marker_time,
+        timeout=10_000,
+    )
+    page.locator("#new-chapter-title").fill("发布安排")
+    page.locator("#add-chapter-marker").click()
+    page.wait_for_function(
+        "document.querySelectorAll('#chapter-list .chapter-item[data-marker-id]').length === 1"
+    )
+    marker = chapter_markers(base_url)[0]
+    marker_id = str(marker["id"])
+    assert marker["title"] == "发布安排"
+    assert float(marker["time"]) == marker_time
+
+    player.evaluate("player => { player.pause(); player.currentTime = 0; }")
+    page.wait_for_function(
+        "Math.abs(document.querySelector('#audio-player').currentTime) < 0.1",
+        timeout=10_000,
+    )
+    page.locator("#new-chapter-title").fill("临时章节")
+    page.locator("#add-chapter-marker").click()
+    page.wait_for_function(
+        "document.querySelectorAll('#chapter-list .chapter-item[data-marker-id]').length === 2"
+    )
+    markers = chapter_markers(base_url)
+    assert {str(item["title"]) for item in markers} == {"发布安排", "临时章节"}
+    temporary_marker = next(item for item in markers if item["title"] == "临时章节")
+    temporary_marker_id = str(temporary_marker["id"])
+
+    retained_row = page.locator(f'#chapter-list .chapter-item[data-marker-id="{marker_id}"]')
+    retained_row.locator('[data-chapter-field="title"]').fill("产品发布时间表")
+    retained_row.locator('[data-chapter-field="title"]').press("Tab")
+    page.wait_for_function(
+        """({ id, title }) => {
+          const marker = document.querySelector(`#chapter-list [data-marker-id="${id}"]`);
+          return marker?.querySelector('[data-chapter-field="title"]')?.value === title;
+        }""",
+        {"id": marker_id, "title": "产品发布时间表"},
+    )
+    wait_for_chapter_markers(
+        base_url,
+        [
+            {"id": marker_id, "title": "产品发布时间表", "time": marker_time},
+            {"id": temporary_marker_id, "title": "临时章节", "time": 0.0},
+        ],
+    )
+
+    adjusted_time = round(marker_time + 0.1, 1)
+    if adjusted_time > segment_end:
+        adjusted_time = round(marker_time - 0.1, 1)
+    assert adjusted_time != marker_time
+    assert segment_start <= adjusted_time <= segment_end
+    time_input = retained_row.locator('[data-chapter-field="time"]')
+    time_input.fill(f"{adjusted_time:.1f}")
+    time_input.press("Tab")
+    page.wait_for_function(
+        """({ id, time }) => {
+          const row = document.querySelector(`#chapter-list [data-marker-id="${id}"]`);
+          return Number(row?.querySelector('[data-chapter-field="time"]')?.value) === time;
+        }""",
+        {"id": marker_id, "time": adjusted_time},
+    )
+    wait_for_chapter_markers(
+        base_url,
+        [
+            {"id": temporary_marker_id, "title": "临时章节", "time": 0.0},
+            {"id": marker_id, "title": "产品发布时间表", "time": adjusted_time},
+        ],
+    )
+
+    page.locator(
+        f'#chapter-list .chapter-item[data-marker-id="{temporary_marker_id}"] '
+        '[data-chapter-action="delete"]'
+    ).click()
+    page.wait_for_function(
+        """({ id, title, time }) => {
+          return document.querySelectorAll('#chapter-list .chapter-item[data-marker-id]').length === 1
+            && document.querySelector('#chapter-list [data-marker-id] [data-chapter-field="title"]')?.value === title
+            && Number(document.querySelector('#chapter-list [data-marker-id] [data-chapter-field="time"]')?.value) === time;
+        }""",
+        {"id": marker_id, "title": "产品发布时间表", "time": adjusted_time},
+    )
+    remaining_markers = wait_for_chapter_markers(
+        base_url,
+        [{"id": marker_id, "title": "产品发布时间表", "time": adjusted_time}],
+    )
+
+    page.reload(wait_until="networkidle")
+    page.wait_for_function(
+        """({ id, title, time }) => {
+          const row = document.querySelector(`#chapter-list [data-marker-id="${id}"]`);
+          return row?.querySelector('[data-chapter-field="title"]')?.value === title
+            && Number(row?.querySelector('[data-chapter-field="time"]')?.value) === time;
+        }""",
+        {"id": marker_id, "title": "产品发布时间表", "time": adjusted_time},
+        timeout=30_000,
+    )
+    restored_markers = chapter_markers(base_url)
+    assert restored_markers == remaining_markers, "刷新后没有恢复会议章节标题和时间"
+
+    page.locator(
+        f'#chapter-list .chapter-item[data-marker-id="{marker_id}"] '
+        '[data-chapter-action="seek"]'
+    ).click()
+    page.wait_for_function(
+        """({ time, start, end, index }) => {
+          const player = document.querySelector('#audio-player');
+          const row = document.querySelector(`#segment-list .segment[data-index="${index}"]`);
+          return !player.paused
+            && Math.abs(player.currentTime - time) < 0.4
+            && row?.classList.contains('is-playing')
+            && start <= time && time <= end;
+        }""",
+        {
+            "time": adjusted_time,
+            "start": segment_start,
+            "end": segment_end,
+            "index": target_index,
+        },
+        timeout=15_000,
+    )
+
+    total_seconds = int(adjusted_time)
+    hours, remainder = divmod(total_seconds, 3600)
+    minutes, seconds = divmod(remainder, 60)
+    expected_markdown = (
+        "# 会议章节目录\n\n"
+        f"- {hours:02}:{minutes:02}:{seconds:02} 产品发布时间表\n"
+    )
+    with page.expect_download(timeout=30_000) as download_event:
+        page.locator("#export-chapters").click()
+    download = download_event.value
+    markdown_path = download_dir / "meeting-chapters.md"
+    download.save_as(markdown_path)
+    assert markdown_path.read_text(encoding="utf-8") == expected_markdown
+
+
 def verify_speaker_labels_filter_replay_rename(page: Page, base_url: str) -> None:
     original = transcript_segments(base_url)
     assert len(original) >= 2, "真实转写至少需要两段，才能验证两位发言人"
@@ -546,6 +733,7 @@ def run() -> None:
                 page.goto(base_url, wait_until="networkidle")
                 original_segments = verify_search_and_replacement(page, base_url)
                 verify_topic_chapters(page, base_url, original_segments)
+                verify_manual_chapter_markers(page, base_url, downloads)
                 verify_speaker_labels_filter_replay_rename(page, base_url)
 
                 stop_app(app)
@@ -611,6 +799,7 @@ def run() -> None:
 
     print(
         "通过：真实录音转写、议题章节生成/跳转/编辑/拆分/合并/保存与恢复、"
+        "手动章节新增/重命名/调时/删除/刷新恢复/转写同步跳转/Markdown 下载、"
         "搜索定位、选择性修订、撤销、发言人标注与筛选回听、"
         "颜色保存与转写/播放定位一致、改名后颜色恢复、TXT/SRT 导出和重启恢复。"
     )
