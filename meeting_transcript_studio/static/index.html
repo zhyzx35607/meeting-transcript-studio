@@ -72,6 +72,20 @@
           </div>
         </div>
 
+        <div class="transcript-layout">
+          <aside class="chapter-panel" aria-labelledby="chapter-title">
+            <div class="chapter-heading">
+              <div>
+                <h3 id="chapter-title">议题章节</h3>
+                <p>按讨论主题定位录音，可调整章节标题和时间范围。</p>
+              </div>
+              <button class="button button-outline" id="save-chapters" type="button">保存章节</button>
+            </div>
+            <div class="chapter-status" id="chapter-status" aria-live="polite"></div>
+            <ol class="chapter-list" id="chapter-list" aria-label="议题章节列表"></ol>
+            <p class="chapter-empty" id="chapter-empty" hidden>转写完成后会自动整理议题章节。</p>
+          </aside>
+          <div class="transcript-main-column">
         <section class="translation-panel" aria-labelledby="translation-title">
           <div class="translation-heading">
             <div>
@@ -222,6 +236,8 @@
         </section>
         <div class="segment-list" id="segment-list" aria-live="polite"></div>
         <div class="empty-search" id="empty-search" hidden>没有找到匹配内容</div>
+          </div>
+        </div>
       </section>
 
       <div class="status" id="status" role="status" aria-live="polite"></div>

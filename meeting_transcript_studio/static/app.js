@@ -15,6 +15,10 @@ const fileSize = document.querySelector('#file-size');
 const transcriptCard = document.querySelector('#transcript-card');
 const segmentList = document.querySelector('#segment-list');
 const segmentCount = document.querySelector('#segment-count');
+const chapterList = document.querySelector('#chapter-list');
+const chapterEmpty = document.querySelector('#chapter-empty');
+const chapterStatus = document.querySelector('#chapter-status');
+const saveChaptersButton = document.querySelector('#save-chapters');
 const searchInput = document.querySelector('#search-input');
 const searchCount = document.querySelector('#search-count');
 const searchResultsBox = document.querySelector('#search-results');
@@ -90,6 +94,9 @@ let mediaRevision = 0;
 let transcriptionAbort = null;
 let audioAvailable = false;
 let quoteRequestRevision = 0;
+let topicChapters = [];
+let chapterLoadRevision = 0;
+let chaptersDirty = false;
 
 for (const player of [audioPlayer, videoPlayer]) {
   player.addEventListener('timeupdate', updatePlaybackLocation);
@@ -139,6 +146,10 @@ async function loadFile(file) {
     return;
   }
   const revision = ++uploadRevision;
+  chapterLoadRevision += 1;
+  topicChapters = [];
+  chaptersDirty = false;
+  renderTopicChapters();
   mediaRevision += 1;
   invalidateQuotePreview();
   activePlaybackRow?.classList.remove('is-playing');
@@ -211,12 +222,228 @@ async function loadFile(file) {
     undoButton.disabled = true;
     renderSegments();
     await refreshActionItems();
+    await loadTopicChapters();
     setStatus(`转写完成，共 ${segments.length} 段。`);
   } catch (error) {
     if (revision !== uploadRevision || error.name === 'AbortError') return;
     setStatus(error.message || '转写失败，请重试。', true);
   }
 }
+
+async function loadTopicChapters() {
+  const requestRevision = ++chapterLoadRevision;
+  const meetingRevision = uploadRevision;
+  chapterStatus.textContent = '正在读取议题章节…';
+  try {
+    const result = await getJson('/api/topic-chapters');
+    if (requestRevision !== chapterLoadRevision || meetingRevision !== uploadRevision) return;
+    topicChapters = (Array.isArray(result.chapters) ? result.chapters : []).map((chapter) => ({
+      title: String(chapter.title ?? '').trim(),
+      start: Number(chapter.start),
+      end: Number(chapter.end),
+    })).filter((chapter) => chapter.title && Number.isFinite(chapter.start) && Number.isFinite(chapter.end) && chapter.start < chapter.end);
+    chaptersDirty = false;
+    renderTopicChapters();
+    chapterStatus.classList.remove('is-error');
+    chapterStatus.textContent = topicChapters.length ? `已载入 ${topicChapters.length} 个议题章节。` : '当前转写没有可生成的议题章节。';
+  } catch (error) {
+    if (requestRevision !== chapterLoadRevision || meetingRevision !== uploadRevision) return;
+    chapterStatus.textContent = error.message || '读取议题章节失败。';
+    chapterStatus.classList.add('is-error');
+  }
+}
+
+function renderTopicChapters() {
+  chapterList.replaceChildren();
+  topicChapters.forEach((chapter, index) => {
+    const item = document.createElement('li');
+    item.className = 'chapter-item';
+    item.dataset.chapterIndex = String(index);
+
+    const heading = document.createElement('div');
+    heading.className = 'chapter-item-heading';
+    const titleInput = document.createElement('input');
+    titleInput.className = 'chapter-title-input';
+    titleInput.type = 'text';
+    titleInput.maxLength = 160;
+    titleInput.value = chapter.title;
+    titleInput.dataset.chapterField = 'title';
+    titleInput.setAttribute('aria-label', `第 ${index + 1} 个议题章节标题`);
+    heading.append(titleInput);
+
+    const seekButton = document.createElement('button');
+    seekButton.className = 'chapter-seek';
+    seekButton.type = 'button';
+    seekButton.dataset.chapterAction = 'seek';
+    seekButton.textContent = formatTimestamp(chapter.start);
+    seekButton.title = '跳转到章节起点并播放';
+    seekButton.setAttribute('aria-label', `跳转到第 ${index + 1} 个议题章节 ${formatTimestamp(chapter.start)}`);
+    heading.append(seekButton);
+    item.append(heading);
+
+    const range = document.createElement('div');
+    range.className = 'chapter-range';
+    for (const [field, labelText, value] of [['start', '起', chapter.start], ['end', '止', chapter.end]]) {
+      const label = document.createElement('label');
+      label.textContent = labelText;
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.min = '0';
+      input.step = '0.1';
+      input.value = value.toFixed(1);
+      input.dataset.chapterField = field;
+      input.setAttribute('aria-label', `第 ${index + 1} 个议题章节${labelText}时间（秒）`);
+      label.append(input);
+      range.append(label);
+    }
+    item.append(range);
+
+    const actions = document.createElement('div');
+    actions.className = 'chapter-actions';
+    const splitButton = document.createElement('button');
+    splitButton.className = 'quiet-button';
+    splitButton.type = 'button';
+    splitButton.dataset.chapterAction = 'split';
+    splitButton.textContent = '拆分章节';
+    actions.append(splitButton);
+    if (index < topicChapters.length - 1) {
+      const mergeButton = document.createElement('button');
+      mergeButton.className = 'quiet-button';
+      mergeButton.type = 'button';
+      mergeButton.dataset.chapterAction = 'merge';
+      mergeButton.textContent = '合并相邻章节';
+      actions.append(mergeButton);
+    }
+    item.append(actions);
+    chapterList.append(item);
+  });
+  chapterEmpty.hidden = topicChapters.length > 0;
+  saveChaptersButton.disabled = !topicChapters.length;
+  chapterStatus.classList.toggle('is-dirty', chaptersDirty);
+  if (chaptersDirty) chapterStatus.textContent = '有未保存的章节修改。';
+}
+
+function markChaptersChanged() {
+  chaptersDirty = true;
+  chapterStatus.classList.remove('is-error');
+  renderTopicChapters();
+}
+
+chapterList.addEventListener('input', (event) => {
+  const input = event.target.closest('[data-chapter-field="title"]');
+  if (!input) return;
+  const item = input.closest('[data-chapter-index]');
+  const chapter = topicChapters[Number(item.dataset.chapterIndex)];
+  chapter.title = input.value;
+  chaptersDirty = true;
+  chapterStatus.classList.remove('is-error');
+  chapterStatus.classList.add('is-dirty');
+  chapterStatus.textContent = '有未保存的章节修改。';
+});
+
+chapterList.addEventListener('change', (event) => {
+  const input = event.target.closest('[data-chapter-field="start"], [data-chapter-field="end"]');
+  if (!input) return;
+  const item = input.closest('[data-chapter-index]');
+  const chapter = topicChapters[Number(item.dataset.chapterIndex)];
+  const value = Number(input.value);
+  const field = input.dataset.chapterField;
+  const start = field === 'start' ? value : chapter.start;
+  const end = field === 'end' ? value : chapter.end;
+  const previousChapter = topicChapters[Number(item.dataset.chapterIndex) - 1];
+  const nextChapter = topicChapters[Number(item.dataset.chapterIndex) + 1];
+  if (!Number.isFinite(value) || value < 0 || start >= end
+    || (previousChapter && start < previousChapter.end)
+    || (nextChapter && end > nextChapter.start)
+    || value > chapterTimeLimit() + 0.1) {
+    chapterStatus.classList.add('is-error');
+    chapterStatus.textContent = value > chapterTimeLimit() + 0.1
+      ? '章节时间不能超过录音时长。'
+      : '章节时间须有效、按顺序排列且不能与相邻章节重叠。';
+    input.value = chapter[field].toFixed(1);
+    return;
+  }
+  chapter[field] = value;
+  markChaptersChanged();
+});
+
+chapterList.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-chapter-action]');
+  if (!button) return;
+  const item = button.closest('[data-chapter-index]');
+  const index = Number(item.dataset.chapterIndex);
+  const chapter = topicChapters[index];
+  if (button.dataset.chapterAction === 'seek') {
+    seekTo(chapter.start);
+    return;
+  }
+  if (button.dataset.chapterAction === 'split') {
+    const midpoint = Number(((chapter.start + chapter.end) / 2).toFixed(2));
+    if (midpoint <= chapter.start || midpoint >= chapter.end) {
+      chapterStatus.classList.add('is-error');
+      chapterStatus.textContent = '章节时长太短，无法拆分。';
+      return;
+    }
+    const continuation = { title: `${chapter.title}（续）`, start: midpoint, end: chapter.end };
+    chapter.end = midpoint;
+    topicChapters.splice(index + 1, 0, continuation);
+    markChaptersChanged();
+    return;
+  }
+  if (button.dataset.chapterAction === 'merge') {
+    const next = topicChapters[index + 1];
+    if (!next) return;
+    chapter.title = [chapter.title.trim(), next.title.trim()].filter(Boolean).join(' / ');
+    chapter.start = Math.min(chapter.start, next.start);
+    chapter.end = Math.max(chapter.end, next.end);
+    topicChapters.splice(index + 1, 1);
+    markChaptersChanged();
+  }
+});
+
+function chapterTimeLimit() {
+  if (Number.isFinite(activePlayer.duration)) return activePlayer.duration;
+  return segments.reduce((maximum, segment) => Math.max(maximum, segment.end), 0);
+}
+
+saveChaptersButton.addEventListener('click', async () => {
+  const chaptersOverlap = topicChapters.some((chapter, index) => (
+    index > 0 && chapter.start < topicChapters[index - 1].end
+  ));
+  const invalidChapter = topicChapters.find((chapter) => !chapter.title.trim() || !Number.isFinite(chapter.start)
+    || !Number.isFinite(chapter.end) || chapter.start < 0 || chapter.start >= chapter.end
+    || chapter.end > chapterTimeLimit() + 0.1);
+  if (chaptersOverlap) {
+    chapterStatus.classList.add('is-error');
+    chapterStatus.textContent = '章节时间须按顺序排列且不能重叠。';
+    return;
+  }
+  if (invalidChapter) {
+    chapterStatus.classList.add('is-error');
+    chapterStatus.textContent = invalidChapter.title.trim() ? '请检查章节起止时间是否有效。' : '章节标题不能为空。';
+    return;
+  }
+  saveChaptersButton.disabled = true;
+  saveChaptersButton.textContent = '保存中…';
+  chapterList.inert = true;
+  try {
+    const result = await postJson('/api/topic-chapters', {
+      chapters: topicChapters.map(({ title, start, end }) => ({ title: title.trim(), start, end })),
+    });
+    topicChapters = result.chapters.map((chapter) => ({ title: chapter.title, start: Number(chapter.start), end: Number(chapter.end) }));
+    chaptersDirty = false;
+    renderTopicChapters();
+    chapterStatus.classList.remove('is-error');
+    chapterStatus.textContent = '议题章节已保存。';
+  } catch (error) {
+    chapterStatus.classList.add('is-error');
+    chapterStatus.textContent = error.message || '保存议题章节失败。';
+  } finally {
+    chapterList.inert = false;
+    saveChaptersButton.textContent = '保存章节';
+    saveChaptersButton.disabled = !topicChapters.length;
+  }
+});
 
 function renderSegments() {
   segmentList.replaceChildren();
@@ -1813,6 +2040,7 @@ async function restoreTranscript() {
     undoButton.disabled = result.can_undo !== true;
     transcriptCard.hidden = !segments.length;
     renderSegments();
+    await loadTopicChapters();
   } catch (error) {
     setStatus(error.message || '读取已保存的会议记录失败。', true);
   }

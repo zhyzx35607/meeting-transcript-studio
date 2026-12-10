@@ -112,6 +112,11 @@ def transcript_segments(base_url: str) -> list[dict[str, object]]:
     return transcript_record(base_url)["segments"]
 
 
+def topic_chapters(base_url: str) -> list[dict[str, object]]:
+    with urllib.request.urlopen(f"{base_url}/api/topic-chapters", timeout=10) as response:
+        return json.loads(response.read())["chapters"]
+
+
 def timestamp(seconds: float) -> str:
     milliseconds = max(0, round(float(seconds) * 1000))
     hours, remainder = divmod(milliseconds, 3_600_000)
@@ -211,6 +216,120 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
     choose_search_result(page, "Aurora will launch in April")
     assert page.locator("#search-count").inner_text().strip() == "1 处"
     return original
+
+
+def verify_topic_chapters(
+    page: Page,
+    base_url: str,
+    segments: list[dict[str, object]],
+) -> None:
+    generated = topic_chapters(base_url)
+    assert generated, "真实转写完成后没有生成议题章节"
+    assert float(generated[0]["start"]) == float(segments[0]["start"])
+    assert float(generated[-1]["end"]) == float(segments[-1]["end"])
+    page.wait_for_function(
+        "document.querySelectorAll('#chapter-list .chapter-item').length > 0"
+    )
+    rows = page.locator("#chapter-list .chapter-item")
+    assert rows.count() == len(generated), "页面章节数量与真实转写生成结果不一致"
+
+    first_chapter = generated[0]
+    chapter_start = float(first_chapter["start"])
+    chapter_end = float(first_chapter["end"])
+    page.locator('.chapter-item[data-chapter-index="0"] [data-chapter-action="seek"]').click()
+    page.wait_for_function(
+        """({ start }) => {
+          const player = document.querySelector('#audio-player');
+          return !player.paused && Math.abs(player.currentTime - start) < 0.4;
+        }""",
+        {"start": chapter_start},
+        timeout=15_000,
+    )
+    page.locator("#audio-player").evaluate("player => player.pause()")
+
+    edited_title = "项目 Orion 发布计划"
+    edited_start = round(chapter_start + 0.1, 1)
+    edited_end = round(chapter_end - 0.1, 1)
+    assert edited_start < edited_end, "章节时长太短，无法验证边界编辑和拆分"
+    first_row = page.locator('.chapter-item[data-chapter-index="0"]')
+    first_row.locator('[data-chapter-field="title"]').fill(edited_title)
+    start_input = first_row.locator('[data-chapter-field="start"]')
+    start_input.fill(f"{edited_start:.1f}")
+    start_input.press("Tab")
+    end_input = page.locator(
+        '.chapter-item[data-chapter-index="0"] [data-chapter-field="end"]'
+    )
+    end_input.fill(f"{edited_end:.1f}")
+    end_input.press("Tab")
+    page.wait_for_function(
+        "document.querySelector('#chapter-status').textContent.includes('未保存')"
+    )
+
+    page.locator(
+        '.chapter-item[data-chapter-index="0"] [data-chapter-action="split"]'
+    ).click()
+    expected_count_after_split = len(generated) + 1
+    page.wait_for_function(
+        "count => document.querySelectorAll('#chapter-list .chapter-item').length === count",
+        expected_count_after_split,
+    )
+    midpoint = round((edited_start + edited_end) / 2, 2)
+    assert float(
+        page.locator('.chapter-item[data-chapter-index="0"] [data-chapter-field="end"]')
+        .input_value()
+    ) == midpoint
+    assert float(
+        page.locator('.chapter-item[data-chapter-index="1"] [data-chapter-field="start"]')
+        .input_value()
+    ) == midpoint
+
+    page.locator(
+        '.chapter-item[data-chapter-index="0"] [data-chapter-action="merge"]'
+    ).click()
+    page.wait_for_function(
+        "count => document.querySelectorAll('#chapter-list .chapter-item').length === count",
+        len(generated),
+    )
+    merged_title = f"{edited_title} / {edited_title}（续）"
+    assert page.locator(
+        '.chapter-item[data-chapter-index="0"] [data-chapter-field="title"]'
+    ).input_value() == merged_title
+
+    page.locator(
+        '.chapter-item[data-chapter-index="0"] [data-chapter-action="split"]'
+    ).click()
+    page.wait_for_function(
+        "count => document.querySelectorAll('#chapter-list .chapter-item').length === count",
+        expected_count_after_split,
+    )
+    page.locator("#save-chapters").click()
+    page.wait_for_function(
+        "document.querySelector('#chapter-status').textContent === '议题章节已保存。'"
+    )
+
+    saved = topic_chapters(base_url)
+    assert len(saved) == expected_count_after_split, "保存后的议题章节数量不正确"
+    assert saved[0] == {"title": merged_title, "start": edited_start, "end": midpoint}
+    assert saved[1] == {
+        "title": f"{merged_title}（续）",
+        "start": midpoint,
+        "end": edited_end,
+    }
+    assert saved[2:] == generated[1:], "拆分、合并意外改动了后续议题章节"
+
+    page.reload(wait_until="networkidle")
+    page.wait_for_function(
+        """({ count, title }) => {
+          const rows = document.querySelectorAll('#chapter-list .chapter-item');
+          return rows.length === count
+            && rows[0]?.querySelector('[data-chapter-field="title"]')?.value === title
+            && document.querySelector('#chapter-status').textContent.includes('已载入');
+        }""",
+        {"count": expected_count_after_split, "title": merged_title},
+        timeout=30_000,
+    )
+    restored = topic_chapters(base_url)
+    assert restored == saved, "页面重载后没有恢复保存的议题章节标题和时间边界"
 
 
 def verify_speaker_labels_filter_replay_rename(page: Page, base_url: str) -> None:
@@ -426,6 +545,7 @@ def run() -> None:
                 wait_for_server(app, base_url)
                 page.goto(base_url, wait_until="networkidle")
                 original_segments = verify_search_and_replacement(page, base_url)
+                verify_topic_chapters(page, base_url, original_segments)
                 verify_speaker_labels_filter_replay_rename(page, base_url)
 
                 stop_app(app)
@@ -490,7 +610,8 @@ def run() -> None:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
     print(
-        "通过：真实录音转写、搜索定位、选择性修订、撤销、发言人标注与筛选回听、"
+        "通过：真实录音转写、议题章节生成/跳转/编辑/拆分/合并/保存与恢复、"
+        "搜索定位、选择性修订、撤销、发言人标注与筛选回听、"
         "颜色保存与转写/播放定位一致、改名后颜色恢复、TXT/SRT 导出和重启恢复。"
     )
 

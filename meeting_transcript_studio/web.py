@@ -222,6 +222,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/topic-chapters":
+            self._topic_chapters()
+            return
         if path == "/api/audio":
             self._serve_audio()
             return
@@ -246,6 +249,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._transcribe()
         elif path == "/api/transcript/save":
             self._save_transcript()
+        elif path == "/api/topic-chapters":
+            self._save_topic_chapters()
         elif path == "/api/search":
             self._search()
         elif path == "/api/replace/preview":
@@ -417,6 +422,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 previous_record = self._load_record()
                 record = {
                     "segments": segments,
+                    "topic_chapters": None,
                     "speakers": list_speakers(segments),
                     "speaker_colors": {},
                     "undo_segments": None,
@@ -482,6 +488,70 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, f"保存请求无效：{error}")
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存失败：{error}")
+
+    def _topic_chapters(self) -> None:
+        try:
+            with self.server.transcript_lock:
+                record = self._load_record()
+                chapters = record["topic_chapters"]
+                if chapters is None and record["segments"]:
+                    from .topic_chapters import generate_chapters
+
+                    chapters = self._validated_topic_chapters(
+                        generate_chapters(record["segments"]), record
+                    )
+                    record["topic_chapters"] = chapters
+                    self._save_record(record)
+                if chapters is None:
+                    chapters = []
+            self._send_json(HTTPStatus.OK, {"chapters": chapters})
+        except (TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"读取议题章节失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存议题章节失败：{error}")
+
+    def _save_topic_chapters(self) -> None:
+        try:
+            request = self._read_json_request()
+            with self.server.transcript_lock:
+                record = self._load_record()
+                chapters = self._validated_topic_chapters(request.get("chapters"), record)
+                record["topic_chapters"] = chapters
+                self._save_record(record)
+            self._send_json(HTTPStatus.OK, {"chapters": chapters})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"议题章节无效：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存议题章节失败：{error}")
+
+    @staticmethod
+    def _validated_topic_chapters(
+        value: object, record: dict[str, object]
+    ) -> list[dict[str, object]]:
+        if not isinstance(value, list):
+            raise TypeError("议题章节必须是列表")
+        segments = record["segments"]
+        latest_segment_end = max(
+            (float(segment["end"]) for segment in segments), default=0.0
+        )
+        duration = _finite_number(record.get("audio_duration")) or latest_segment_end
+        chapters: list[dict[str, object]] = []
+        for chapter in value:
+            if not isinstance(chapter, dict):
+                raise TypeError("议题章节格式无效")
+            title = chapter.get("title")
+            start = _finite_number(chapter.get("start"))
+            end = _finite_number(chapter.get("end"))
+            if not isinstance(title, str) or not title.strip():
+                raise TypeError("章节标题不能为空")
+            if start is None or end is None or start < 0 or end <= start:
+                raise ValueError("章节起止时间无效")
+            if duration > 0 and end > duration + 0.1:
+                raise ValueError("章节时间超出录音长度")
+            if chapters and start < float(chapters[-1]["end"]):
+                raise ValueError("议题章节必须按时间顺序排列且不能重叠")
+            chapters.append({**chapter, "title": title.strip(), "start": start, "end": end})
+        return chapters
 
     def _search(self) -> None:
         try:
@@ -938,6 +1008,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "audio_source": None,
                     "audio_duration": None,
                     "meeting_name": "未命名会议",
+                    "topic_chapters": None,
                 }
             if isinstance(record, list):
                 segments = self._validated_segments(record)
@@ -950,6 +1021,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "audio_source": None,
                     "audio_duration": None,
                     "meeting_name": "未命名会议",
+                    "topic_chapters": None,
                 }
             if not isinstance(record, dict):
                 raise TypeError("已保存的转写记录格式无效")
@@ -972,6 +1044,17 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 "audio_source": record.get("audio_source"),
                 "audio_duration": record.get("audio_duration"),
                 "meeting_name": record.get("meeting_name", "未命名会议"),
+                "topic_chapters": (
+                    self._validated_topic_chapters(
+                        record["topic_chapters"],
+                        {
+                            "segments": segments,
+                            "audio_duration": record.get("audio_duration"),
+                        },
+                    )
+                    if record.get("topic_chapters") is not None
+                    else None
+                ),
             }
 
     def _save_record(self, record: dict[str, object]) -> None:

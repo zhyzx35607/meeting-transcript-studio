@@ -27,6 +27,8 @@ meeting_transcript_studio/static/index.html
 meeting_transcript_studio/static/styles.css
 meeting_transcript_studio/term_corrections/__init__.py
 meeting_transcript_studio/term_corrections/corrections.py
+meeting_transcript_studio/topic_chapters/__init__.py
+meeting_transcript_studio/topic_chapters/chapters.py
 meeting_transcript_studio/transcript_search/__init__.py
 meeting_transcript_studio/transcript_search/search.py
 meeting_transcript_studio/transcript_translation/__init__.py
