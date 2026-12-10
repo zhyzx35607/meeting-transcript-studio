@@ -107,6 +107,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/audio":
+            self._serve_audio()
+            return
         if path == "/api/action-items":
             self._list_action_items(parse_qs(request_url.query, keep_blank_values=True))
             return

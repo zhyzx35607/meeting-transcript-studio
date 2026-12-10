@@ -4,3 +4,6 @@ __pycache__/
 .pytest_cache/
 .ruff_cache/
 .cache/
+.smoke-model-cache/
+.smoke-data/
+.smoke-transcription-response.json
