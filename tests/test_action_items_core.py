@@ -7,8 +7,10 @@ import pytest
 from meeting_transcript_studio.action_items import (
     create_item,
     delete_item,
+    extract_candidates,
     filter_items,
     list_items,
+    reanchor_items,
     update_item,
 )
 
@@ -34,3 +36,50 @@ def test_filter_by_owner_status_and_due_date_then_delete(tmp_path: Path) -> None
     assert [item["id"] for item in list_items(path)] == [second["id"]]
     with pytest.raises(ValueError, match="找不到该行动项"):
         delete_item(path, first["id"])
+
+
+def test_candidate_assignee_uses_commitment_speaker_and_explicit_owner() -> None:
+    candidates = extract_candidates(
+        [
+            {"text": "我来负责整理纪要。", "speaker": "李华"},
+            {"text": "我会负责整理纪要。", "speaker": "王华"},
+            {"text": "我们会负责整理纪要。", "speaker": "主持人"},
+            {"text": "由张三跟进客户。", "speaker": "主持人"},
+            {"text": "请王Tom负责确认预算。", "speaker": "主持人"},
+            {"text": "普通发言人提到要更新议程。", "speaker": "普通发言人"},
+            {"text": "我们会负责准备议程。"},
+        ]
+    )
+
+    assert [candidate["assignee"] for candidate in candidates] == [
+        "李华", "王华", "主持人", "张三", "王Tom", "", ""
+    ]
+
+
+def test_reanchor_rejects_mismatched_quote_without_partial_save(tmp_path: Path) -> None:
+    path = tmp_path / "action_items.json"
+    original = [
+        {"start": 4, "end": 8, "text": "先完成预算方案并通知项目组。", "speaker": "甲"},
+        {"start": 10, "end": 12, "text": "会后整理会议纪要。", "speaker": "乙"},
+    ]
+    first = create_item(path, original, 0, source_text="预算方案")
+    second = create_item(path, original, 1, source_text="整理会议纪要")
+    saved_before = path.read_text(encoding="utf-8")
+
+    updated_segments = [
+        {"start": 4, "end": 6, "text": "先完成预算方案", "speaker": "甲"},
+        {"start": 6, "end": 8, "text": "并通知项目组。", "speaker": "甲"},
+        original[1],
+    ]
+    with pytest.raises(ValueError, match="原文锚点必须与行动项保存的原文摘录一致"):
+        reanchor_items(
+            path,
+            updated_segments,
+            [
+                {"id": first["id"], "segment_index": 0, "char_start": 3, "char_end": 7},
+                {"id": second["id"], "segment_index": 2, "char_start": 2, "char_end": 7},
+            ],
+        )
+
+    assert path.read_text(encoding="utf-8") == saved_before
+    assert list_items(path) == [first, second]

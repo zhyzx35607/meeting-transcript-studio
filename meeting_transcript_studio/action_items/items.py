@@ -7,6 +7,7 @@ import io
 import json
 import math
 import os
+import re
 import tempfile
 import uuid
 from datetime import date, datetime, timezone
@@ -14,6 +15,117 @@ from pathlib import Path
 from typing import Any
 
 STATUSES = {"open", "done"}
+
+_ACTION_CUES = (
+    "需要", "需由", "请", "麻烦", "记得", "务必", "必须", "负责", "跟进",
+    "提交", "完成", "联系", "通知", "安排", "准备", "整理", "复核", "审核",
+    "确认", "更新", "发送", "发给", "补充", "推进", "处理", "落实", "建立",
+    "输出", "提供", "发起", "收集", "写好", "过一遍", "发布", "上线", "评估",
+    "排查", "验证", "测试", "修复", "检查", "预定", "预订", "我来", "我会",
+    "我负责", "我跟进", "我们来", "我们会",
+)
+_ENGLISH_ACTION = re.compile(
+    r"\b(?:need(?:s)? to|should|must|please|follow up|send|submit|prepare|"
+    r"review|confirm|update|contact|schedule|organize|complete|finish|"
+    r"check|test|fix|share|draft|deliver|coordinate|track|launch)\b",
+    re.IGNORECASE,
+)
+_CHINESE_SENTENCES = re.compile(r"[^。！？!?；;.\n]+[。！？!?；;.]?|\n+")
+_DATE_IN_TEXT = re.compile(
+    r"(?<!\d)(20\d{2})(?:-(\d{1,2})-(\d{1,2})|年(\d{1,2})月(\d{1,2})日?)"
+)
+_OWNER_NAME = (
+    r"(?:[\u4e00-\u9fff]{2,4}|"
+    r"[A-Z][A-Za-z0-9_.-]*(?:\s+[A-Z][A-Za-z0-9_.-]*)?|"
+    r"(?=[\u4e00-\u9fffA-Za-z0-9_.-]{2,20}(?:来|会|将)?(?:负责|跟进|推进|处理|联系|通知|整理|复核|审核|确认|更新|发送|准备|提交|完成|安排|验证|测试|修复|检查|预定|预订|收集|补充|输出|提供|建立|发布|上线|评估|排查|协调|跟踪))"
+    r"(?=[\u4e00-\u9fffA-Za-z0-9_.-]*[\u4e00-\u9fff])"
+    r"(?=[\u4e00-\u9fffA-Za-z0-9_.-]*[A-Za-z])"
+    r"[\u4e00-\u9fffA-Za-z0-9_.-]{2,20}?)"
+)
+_OWNER_ACTION = (
+    r"负责|跟进|推进|处理|联系|通知|整理|复核|审核|确认|更新|发送|准备|提交|"
+    r"完成|安排|验证|测试|修复|检查|预定|预订|收集|补充|输出|提供|建立|发布|"
+    r"上线|评估|排查|协调|跟踪"
+)
+_OWNER_ASSIGNMENT = re.compile(
+    rf"(?:(?:由|请|麻烦|让|交给)\s*(?P<assigned>{_OWNER_NAME})|"
+    rf"(?:^|[，,；;]\s*)(?P<direct>{_OWNER_NAME}))(?:来|会|将)?(?:{_OWNER_ACTION})"
+)
+_FIRST_PERSON_COMMITMENT = re.compile(
+    r"(?:我(?:来|会|负责|跟进)|我们(?:来|会)|I'll\b|I will\b|I can\b|"
+    r"I(?:'ll| will) (?:take|handle|own|follow up))",
+    re.IGNORECASE,
+)
+
+
+def extract_candidates(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """从明确的行动/承诺表述中提取可编辑候选，不自动写入清单。"""
+    if not isinstance(segments, list):
+        raise TypeError("转写片段必须是列表")
+
+    candidates: list[dict[str, Any]] = []
+    seen: set[tuple[int, str]] = set()
+    for segment_index, segment in enumerate(segments):
+        if not isinstance(segment, dict):
+            continue
+        segment_text = segment.get("text")
+        if not isinstance(segment_text, str) or not segment_text.strip():
+            continue
+
+        for match in _CHINESE_SENTENCES.finditer(segment_text):
+            source_text = match.group().strip()
+            if not source_text or not _is_action_candidate(source_text):
+                continue
+            key = (segment_index, source_text)
+            if key in seen:
+                continue
+            seen.add(key)
+            candidates.append(
+                {
+                    "segment_index": segment_index,
+                    "text": source_text,
+                    "source_text": source_text,
+                    "assignee": _candidate_assignee(source_text, segment),
+                    "due_date": _candidate_due_date(source_text),
+                }
+            )
+    return candidates
+
+
+def _is_action_candidate(text: str) -> bool:
+    if text.lstrip().startswith("请问"):
+        return False
+    if not any(cue in text for cue in _ACTION_CUES) and not _ENGLISH_ACTION.search(text):
+        return False
+    if re.search(r"(?:已经|已)(?:完成|提交|通知|处理|发送)|(?:完成|提交|通知|处理|发送)了", text):
+        return bool(re.search(r"(?:还需要|仍需|接下来|之后需要|还要)", text))
+    return True
+
+
+def _candidate_due_date(text: str) -> str:
+    match = _DATE_IN_TEXT.search(text)
+    if not match:
+        return ""
+    year, iso_month, iso_day, chinese_month, chinese_day = match.groups()
+    try:
+        normalized = date(
+            int(year), int(iso_month or chinese_month), int(iso_day or chinese_day)
+        )
+    except (TypeError, ValueError):
+        return ""
+    return normalized.isoformat()
+
+
+def _candidate_assignee(text: str, segment: dict[str, Any]) -> str:
+    if _FIRST_PERSON_COMMITMENT.search(text):
+        speaker = segment.get("speaker")
+        if isinstance(speaker, str) and speaker.strip():
+            return speaker.strip()
+        return ""
+    explicit = _OWNER_ASSIGNMENT.search(text)
+    if explicit:
+        return explicit.group("assigned") or explicit.group("direct")
+    return ""
 
 
 def list_items(path: Path) -> list[dict[str, Any]]:
@@ -159,6 +271,9 @@ def reanchor_items(
             raise ValueError("所选原文没有可用文字")
         if char_start < 0 or char_end <= char_start or char_end > len(segment_text):
             raise ValueError("原文字符位置已失效，请刷新后重试")
+        source_text = segment_text[char_start:char_end]
+        if source_text != by_id[item_id].get("source_text"):
+            raise ValueError("原文锚点必须与行动项保存的原文摘录一致")
         start = _timestamp(segment.get("start", 0), "开始时间")
         end = _timestamp(segment.get("end", start), "结束时间")
         if end < start:
@@ -167,7 +282,7 @@ def reanchor_items(
             "segment_index": segment_index,
             "char_start": char_start,
             "char_end": char_end,
-            "source_text": segment_text[char_start:char_end],
+            "source_text": source_text,
             "segment_text": segment_text,
             "speaker": _text(segment.get("speaker") or "", "发言人", limit=100),
             "start": start,

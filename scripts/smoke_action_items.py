@@ -1,6 +1,6 @@
-"""在真实浏览器中验证会议行动项的创建、筛选、回听、导出和持久化。
+"""通过真实浏览器验证转写生成行动项、修改负责人、回听和 Markdown 导出。
 
-脚本上传原创 WAV 录音并调用真实转写模型，不使用预置转写文本或模拟接口。
+脚本会上传原创 WAV 录音并调用真实转写模型，不使用预置转写稿或模拟接口。
 运行前安装浏览器冒烟依赖并准备 Chromium：
     uv sync --extra browser-smoke
     uv run playwright install chromium
@@ -9,10 +9,8 @@
 
 from __future__ import annotations
 
-import atexit
 import json
 import os
-import shutil
 import socket
 import subprocess
 import sys
@@ -28,20 +26,9 @@ if TYPE_CHECKING:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-TEMP_ROOT = ROOT / ".smoke-model-cache"
 RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
-TASKS = (
-    {
-        "text": "整理 Orion 发布安排并同步团队。",
-        "assignee": "项目组",
-        "due_date": "2027-01-15",
-    },
-    {
-        "text": "确认 Orion 上线时间。",
-        "assignee": "运营组",
-        "due_date": "2027-02-01",
-    },
-)
+SMOKE_ASSIGNEE = "行动项冒烟负责人"
+EDITED_ASSIGNEE = "会议行动项验证人"
 
 
 def unused_port() -> int:
@@ -114,69 +101,59 @@ def wait_for_transcription(page: Page) -> None:
     )
 
 
-def create_from_segment(page: Page, index: int, task: dict[str, str], expected_count: int) -> None:
-    row = page.locator(f'.segment[data-index="{index}"]')
-    row.locator('[data-action="add-action-item"]').click()
-    form = page.locator(f'.segment[data-index="{index}"] .action-item-form')
-    form.locator('[name="text"]').fill(task["text"])
-    form.locator('[name="assignee"]').fill(task["assignee"])
-    form.locator('[name="due_date"]').fill(task["due_date"])
-    form.locator('[data-action="save-action-item"]').click()
+def add_generated_candidate(page: Page, base_url: str) -> dict[str, object]:
+    page.locator("#action-items-suggest").click()
     page.wait_for_function(
-        "document.querySelectorAll('#action-items-list .action-item').length === "
-        f"{expected_count}",
+        "document.querySelectorAll('#action-item-candidates-list .action-item-candidate').length > 0",
+        timeout=30_000,
+    )
+    candidates = page.locator("#action-item-candidates-list .action-item-candidate")
+    for index in range(1, candidates.count()):
+        candidates.nth(index).locator("[data-candidate-selected]").uncheck()
+
+    chosen = candidates.first
+    task_text = chosen.locator('[name="text"]').input_value().strip()
+    assert task_text, "生成的行动项候选没有内容。"
+    chosen.locator('[name="assignee"]').fill(SMOKE_ASSIGNEE)
+    chosen.locator("[data-candidate-selected]").check()
+    candidate_source = chosen.locator(".action-item-candidate-source").inner_text()
+    page.locator("#action-item-candidates-add").click()
+    page.wait_for_function(
+        "document.querySelectorAll('#action-items-list .action-item').length === 1",
         timeout=30_000,
     )
 
+    created = action_items(base_url)
+    assert len(created) == 1, f"应只添加选中的候选，实际为 {len(created)} 条。"
+    item = created[0]
+    assert item["text"] == task_text
+    assert item["assignee"] == SMOKE_ASSIGNEE
+    assert item["source_text"]
+    assert str(item["source_text"]) in candidate_source
+    return item
 
-def split_segment(page: Page, index: int, text: str, expected_count: int) -> None:
-    row = page.locator(f'.segment[data-index="{index}"]')
-    row.locator('[data-action="edit"]').click()
-    editor = page.locator(f'.segment[data-index="{index}"] .segment-editor')
-    split_at = text.find(" ", len(text) // 2)
-    if split_at <= 0 or split_at >= len(text) - 1:
-        split_at = text.rfind(" ", 1, len(text) - 1)
-    assert 0 < split_at < len(text) - 1, f"无法拆分过短的原文片段：{text!r}"
-    editor.evaluate("(textarea, offset) => textarea.setSelectionRange(offset, offset)", split_at)
-    row.locator('[data-action="split"]').click()
-    page.wait_for_function(
-        "document.querySelectorAll('#segment-list .segment').length === "
-        f"{expected_count}",
-        timeout=30_000,
-    )
+
+def edit_saved_assignee(page: Page, base_url: str, item: dict[str, object]) -> dict[str, object]:
+    row = page.locator("#action-items-list .action-item").filter(has_text=str(item["text"]))
+    row.locator('[name="assignee"]').fill(EDITED_ASSIGNEE)
+    row.locator("[data-action-item-save]").click()
     page.wait_for_function(
         """async expected => {
-          const response = await fetch('/api/transcript');
-          const record = await response.json();
-          return record.segments.length === expected;
+          const response = await fetch('/api/action-items?status=all');
+          const data = await response.json();
+          return data.items.length === 1 && data.items[0].assignee === expected;
         }""",
-        expected_count,
+        EDITED_ASSIGNEE,
         timeout=30_000,
     )
-
-
-def verify_filtering(page: Page, first_item: dict[str, object], second_item: dict[str, object]) -> None:
-    rows = page.locator("#action-items-list .action-item")
-    page.locator("#action-items-assignee-filter").select_option(label=str(first_item["assignee"]))
-    page.wait_for_function("document.querySelectorAll('#action-items-list .action-item').length === 1")
-    assert str(first_item["text"]) in rows.first.inner_text()
-    assert str(first_item["source_text"]) in rows.first.locator(".action-item-source").inner_text()
-
-    page.locator("#action-items-assignee-filter").select_option("all")
-    page.locator("#action-items-due-date-filter").fill(str(second_item["due_date"]))
-    page.locator("#action-items-due-date-filter").dispatch_event("change")
-    page.wait_for_function("document.querySelectorAll('#action-items-list .action-item').length === 1")
-    assert str(second_item["text"]) in rows.first.inner_text()
-    assert str(second_item["source_text"]) in rows.first.locator(".action-item-source").inner_text()
-
-    page.locator("#action-items-due-date-filter").fill("")
-    page.locator("#action-items-due-date-filter").dispatch_event("change")
-    page.wait_for_function("document.querySelectorAll('#action-items-list .action-item').length === 2")
+    edited = action_items(base_url)[0]
+    assert edited["assignee"] == EDITED_ASSIGNEE
+    return edited
 
 
 def click_source_and_verify_audio(page: Page, item: dict[str, object]) -> None:
-    item_row = page.locator(".action-item").filter(has_text=str(item["text"]))
-    item_row.locator("[data-action-item-seek]").click()
+    row = page.locator("#action-items-list .action-item").filter(has_text=str(item["text"]))
+    row.locator("[data-action-item-seek]").click()
     page.wait_for_function(
         """expected => {
           const player = document.querySelector('#audio-player');
@@ -194,39 +171,22 @@ def click_source_and_verify_audio(page: Page, item: dict[str, object]) -> None:
     assert page.locator("#playback-location-text").inner_text() == item["source_text"]
 
 
-def verify_exports(page: Page, download_dir: Path, expected_items: list[dict[str, object]]) -> None:
-    page.locator("#action-items-assignee-filter").select_option("all")
-    page.locator("#action-items-due-date-filter").fill("")
-    page.locator("#action-items-due-date-filter").dispatch_event("change")
-    page.wait_for_function("document.querySelectorAll('#action-items-list .action-item').length === 2")
-
+def verify_markdown_export(page: Page, download_dir: Path, item: dict[str, object]) -> None:
     with page.expect_download(timeout=30_000) as event:
         page.locator("#action-items-export-markdown").click()
     markdown_path = download_dir / "meeting-action-items.md"
     event.value.save_as(markdown_path)
     markdown = markdown_path.read_text(encoding="utf-8")
-    for item in expected_items:
-        assert str(item["text"]) in markdown
-        assert str(item["source_text"]) in markdown
-        assert str(item["assignee"]) in markdown
-
-    with page.expect_download(timeout=30_000) as event:
-        page.locator("#action-items-export-csv").click()
-    csv_path = download_dir / "meeting-action-items.csv"
-    event.value.save_as(csv_path)
-    csv_content = csv_path.read_text(encoding="utf-8-sig")
-    assert "原文片段" in csv_content and "项目组" in csv_content and "运营组" in csv_content
-    for item in expected_items:
-        assert str(item["source_text"]) in csv_content
+    assert str(item["text"]) in markdown
+    assert f"负责人：{EDITED_ASSIGNEE}" in markdown
+    assert str(item["source_text"]) in markdown
+    total_seconds = round(float(item["start"]))
+    hours, remainder = divmod(total_seconds, 3_600)
+    minutes, seconds = divmod(remainder, 60)
+    assert f"{hours:02}:{minutes:02}:{seconds:02}" in markdown
 
 
 def run() -> None:
-    TEMP_ROOT.mkdir(exist_ok=True)
-    atexit.register(shutil.rmtree, TEMP_ROOT, ignore_errors=True)
-    # Keep app uploads, browser profiles, model files and downloaded browsers in this workspace.
-    os.environ["TMPDIR"] = str(TEMP_ROOT)
-    tempfile.tempdir = str(TEMP_ROOT)
-    os.environ["PLAYWRIGHT_BROWSERS_PATH"] = str(TEMP_ROOT / "playwright-browsers")
     if not RECORDING.is_file():
         raise FileNotFoundError(f"找不到原创冒烟录音：{RECORDING}")
     try:
@@ -236,16 +196,16 @@ def run() -> None:
             "缺少 Playwright，请运行 `uv sync --extra browser-smoke` 并执行 `uv run playwright install chromium`。"
         ) from error
 
-    environment = os.environ.copy()
-    environment["MTS_LANGUAGE"] = "en"
-    environment["MTS_MODEL"] = environment.get("MTS_MODEL", "tiny.en")
-    port = unused_port()
-    base_url = f"http://127.0.0.1:{port}"
-
-    with tempfile.TemporaryDirectory(prefix="meeting-action-items-smoke-", dir=TEMP_ROOT) as temporary:
+    with tempfile.TemporaryDirectory(prefix="meeting-action-items-smoke-") as temporary:
         temp_dir = Path(temporary)
+        environment = os.environ.copy()
+        environment["TMPDIR"] = str(temp_dir)
         environment["MTS_DATA_DIR"] = str(temp_dir / "meeting-data")
-        environment["MTS_MODEL_CACHE"] = str(TEMP_ROOT / "meeting-action-items-models")
+        environment["MTS_MODEL_CACHE"] = str(temp_dir / "models")
+        environment["MTS_LANGUAGE"] = "en"
+        environment["MTS_MODEL"] = environment.get("MTS_MODEL", "tiny.en")
+        port = unused_port()
+        base_url = f"http://127.0.0.1:{port}"
         log_path = temp_dir / "server.log"
         downloads = temp_dir / "downloads"
         downloads.mkdir()
@@ -264,113 +224,21 @@ def run() -> None:
 
                 record = transcript_record(base_url)
                 segments = record["segments"]
-                assert len(segments) >= 2, "真实转写至少需要两段才能验证不同片段的行动项关联"
                 recognized = " ".join(str(segment["text"]) for segment in segments)
-                assert recognized.casefold().count("orion") == 2, (
-                    f"未得到预期的真实转写稿：{recognized}"
+                assert "Orion will launch in April".casefold() in recognized.casefold(), (
+                    f"真实转写未包含预期原话：{recognized}"
                 )
-                # 两条行动项都先关联第二段；稍后拆分第一段，验证锚点随片段索引变化。
-                anchor_index = 1
-                for count, task in enumerate(TASKS, start=1):
-                    create_from_segment(page, anchor_index, task, count)
 
-                created = action_items(base_url)
-                assert len(created) == 2
-                created_by_text = {str(item["text"]): item for item in created}
-                assert set(created_by_text) == {task["text"] for task in TASKS}
-                original_anchor = segments[anchor_index]
-                for task in TASKS:
-                    item = created_by_text[task["text"]]
-                    assert item["assignee"] == task["assignee"]
-                    assert item["due_date"] == task["due_date"]
-                    assert item["segment_index"] == anchor_index
-                    assert item["source_text"] == original_anchor["text"]
-                    assert item["start"] == original_anchor["start"]
-                    assert item["end"] == original_anchor["end"]
+                item = add_generated_candidate(page, base_url)
+                assert 0 <= int(item["segment_index"]) < len(segments)
+                source_segment = segments[int(item["segment_index"])]
+                assert item["source_text"] in source_segment["text"]
+                assert item["start"] == source_segment["start"]
+                assert item["end"] == source_segment["end"]
 
-                split_segment(page, 0, str(segments[0]["text"]), len(segments) + 1)
-                shifted_segments = transcript_record(base_url)["segments"]
-                assert len(shifted_segments) == len(segments) + 1
-                assert " ".join(
-                    [str(shifted_segments[0]["text"]), str(shifted_segments[1]["text"])]
-                ) == str(segments[0]["text"])
-                assert shifted_segments[2]["text"] == original_anchor["text"]
-                # Wait for the editor's queued save and anchor update to finish.
-                page.wait_for_function(
-                    """async expected => {
-                      const response = await fetch('/api/action-items?status=all');
-                      const data = await response.json();
-                      return data.items.length === 2
-                        && data.items.every(item => item.segment_index === expected);
-                    }""",
-                    anchor_index + 1,
-                    timeout=30_000,
-                )
-                created = action_items(base_url)
-                created_by_text = {str(item["text"]): item for item in created}
-                for task in TASKS:
-                    item = created_by_text[task["text"]]
-                    assert item["segment_index"] == anchor_index + 1
-                    assert item["source_text"] == original_anchor["text"]
-                    assert item["segment_text"] == original_anchor["text"]
-                    assert item["start"] == original_anchor["start"]
-                    assert item["end"] == original_anchor["end"]
-
-                first_item = created_by_text[TASKS[0]["text"]]
-                second_item = created_by_text[TASKS[1]["text"]]
-                verify_filtering(page, first_item, second_item)
-                click_source_and_verify_audio(page, first_item)
-
-                first_row = page.locator(".action-item").filter(has_text=TASKS[0]["text"])
-                first_row.locator("[data-action-item-status]").check()
-                page.wait_for_function(
-                    """async () => {
-                      const response = await fetch('/api/action-items?status=done');
-                      const data = await response.json();
-                      return data.items.length === 1
-                        && data.items[0].text === '整理 Orion 发布安排并同步团队。';
-                    }""",
-                    timeout=30_000,
-                )
-                completed = next(
-                    item for item in action_items(base_url)
-                    if item["text"] == TASKS[0]["text"]
-                )
-                assert completed["status"] == "done"
-
-                done_filter = page.locator("#action-items-filter")
-                done_filter.select_option("done")
-                page.wait_for_function("document.querySelectorAll('#action-items-list .action-item').length === 1")
-                done_row = page.locator("#action-items-list .action-item").first
-                assert TASKS[0]["text"] in done_row.inner_text()
-                assert str(first_item["source_text"]) in done_row.locator(
-                    ".action-item-source"
-                ).inner_text()
-                done_filter.select_option("open")
-                page.wait_for_function("document.querySelectorAll('#action-items-list .action-item').length === 1")
-                open_row = page.locator("#action-items-list .action-item").first
-                assert TASKS[1]["text"] in open_row.inner_text()
-                assert str(second_item["source_text"]) in open_row.locator(
-                    ".action-item-source"
-                ).inner_text()
-                done_filter.select_option("all")
-
-                # Reload the page after saving to verify the task remains attached to its segment.
-                page.reload(wait_until="networkidle")
-                page.wait_for_function("document.querySelectorAll('#action-items-list .action-item').length === 2")
-                persisted = action_items(base_url)
-                persisted_by_text = {str(item["text"]): item for item in persisted}
-                assert set(persisted_by_text) == {task["text"] for task in TASKS}
-                for task in TASKS:
-                    item = persisted_by_text[task["text"]]
-                    assert item["segment_index"] == anchor_index + 1
-                    assert item["source_text"] == original_anchor["text"]
-                    assert item["segment_text"] == original_anchor["text"]
-                    assert item["start"] == original_anchor["start"]
-                    assert item["end"] == original_anchor["end"]
-                assert persisted_by_text[TASKS[0]["text"]]["status"] == "done"
-                click_source_and_verify_audio(page, persisted_by_text[TASKS[1]["text"]])
-                verify_exports(page, downloads, persisted)
+                item = edit_saved_assignee(page, base_url, item)
+                click_source_and_verify_audio(page, item)
+                verify_markdown_export(page, downloads, item)
             finally:
                 if app.poll() is None:
                     stop_app(app)
@@ -381,7 +249,7 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：真实录音转写、片段行动项创建、负责人和日期筛选、原声定位、状态更新、刷新持久化及 Markdown/CSV 导出。")
+    print("通过：真实录音转写、生成候选、修改负责人、回听来源片段及 Markdown 导出。")
 
 
 if __name__ == "__main__":

@@ -159,6 +159,38 @@ def test_action_items_survive_restart_and_export_markdown_and_csv(tmp_path: Path
         assert remaining["items"] == []
 
 
+def test_suggest_action_items_uses_saved_transcript_and_keeps_candidates_editable(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "data" / "transcript.json"
+    segments = [
+        {
+            "start": 14.5,
+            "end": 18.0,
+            "text": "王敏负责在2026年12月20日前提交预算方案。",
+            "speaker": "主持人",
+        },
+        {"start": 19.0, "end": 21.0, "text": "这个预算为什么超了？", "speaker": "主持人"},
+    ]
+
+    with _serve_record(transcript_path) as base_url:
+        _request(f"{base_url}/api/transcript/save", {"segments": segments})
+        suggested, _, _ = _request(f"{base_url}/api/action-items/suggest", {})
+        assert suggested is not None
+        assert suggested["candidates"] == [
+            {
+                "segment_index": 0,
+                "text": segments[0]["text"],
+                "source_text": segments[0]["text"],
+                "assignee": "王敏",
+                "due_date": "2026-12-20",
+            }
+        ]
+
+        saved, _, _ = _request(f"{base_url}/api/action-items?status=all")
+        assert saved["items"] == []
+
+
 def test_action_item_anchors_follow_split_and_survive_restart(tmp_path: Path) -> None:
     transcript_path = tmp_path / "data" / "transcript.json"
     original = [
@@ -169,7 +201,7 @@ def test_action_item_anchors_follow_split_and_survive_restart(tmp_path: Path) ->
         _request(f"{base_url}/api/transcript/save", {"segments": original})
         left_item, _, _ = _request(
             f"{base_url}/api/action-items",
-            {"segment_index": 0, "text": "完成并通知", "source_text": "预算方案并通知"},
+            {"segment_index": 0, "text": "完成并通知", "source_text": "预算方案"},
         )
         shifted_item, _, _ = _request(
             f"{base_url}/api/action-items",

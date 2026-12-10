@@ -172,6 +172,7 @@
               <p>从转写中划选一句后点击“添加行动项”，也可以直接添加整段。</p>
             </div>
             <div class="action-items-tools">
+              <button class="button button-dark" id="action-items-suggest" type="button">从转写生成候选</button>
               <label for="action-items-filter">状态</label>
               <select id="action-items-filter" aria-label="按完成状态筛选行动项">
                 <option value="all">全部</option>
@@ -188,6 +189,16 @@
               <a class="button button-outline" id="action-items-export-markdown" href="/api/action-items/export?format=markdown" download>导出 Markdown</a>
               <a class="button button-outline" id="action-items-export-csv" href="/api/action-items/export?format=csv" download>导出 CSV</a>
             </div>
+          </div>
+          <div class="action-item-candidates" id="action-item-candidates" hidden>
+            <div class="action-item-candidates-heading">
+              <p id="action-item-candidates-status" aria-live="polite">请核对事项、负责人和截止日期，再添加到清单。</p>
+              <div>
+                <button class="button button-outline" id="action-item-candidates-add" type="button">添加所选</button>
+                <button class="button button-outline" id="action-item-candidates-clear" type="button">清除候选</button>
+              </div>
+            </div>
+            <div class="action-item-candidates-list" id="action-item-candidates-list"></div>
           </div>
           <div class="action-items-list" id="action-items-list" aria-live="polite"></div>
         </section>

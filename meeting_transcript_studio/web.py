@@ -24,6 +24,7 @@ from .action_items import (
     clear_items,
     create_item,
     delete_item,
+    extract_candidates,
     filter_items,
     list_items,
     reanchor_items,
@@ -287,6 +288,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._audio_quote()
         elif path == "/api/action-items":
             self._create_action_item()
+        elif path == "/api/action-items/suggest":
+            self._suggest_action_items()
         elif path == "/api/action-items/reanchor":
             self._reanchor_action_items()
         else:
@@ -349,6 +352,17 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, f"创建行动项失败：{error}")
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存行动项失败：{error}")
+
+    def _suggest_action_items(self) -> None:
+        try:
+            with self.server.transcript_lock:
+                record = self._load_record()
+                candidates = extract_candidates(record["segments"])
+            self._send_json(HTTPStatus.OK, {"candidates": candidates})
+        except (TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"生成行动项候选失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"生成行动项候选失败：{error}")
 
     def _update_action_item(self, item_id: str) -> None:
         try:

@@ -59,6 +59,12 @@ const quoteDownloadButton = document.querySelector('#download-quote');
 const quoteNoteButton = document.querySelector('#download-quote-note');
 const quoteStatus = document.querySelector('#quote-status');
 const quotePreviewAudio = document.querySelector('#quote-preview-audio');
+const actionItemsSuggestButton = document.querySelector('#action-items-suggest');
+const actionItemCandidatesPanel = document.querySelector('#action-item-candidates');
+const actionItemCandidatesStatus = document.querySelector('#action-item-candidates-status');
+const actionItemCandidatesList = document.querySelector('#action-item-candidates-list');
+const actionItemCandidatesAddButton = document.querySelector('#action-item-candidates-add');
+const actionItemCandidatesClearButton = document.querySelector('#action-item-candidates-clear');
 const actionItemsList = document.querySelector('#action-items-list');
 const actionItemsFilter = document.querySelector('#action-items-filter');
 const actionItemsAssigneeFilter = document.querySelector('#action-items-assignee-filter');
@@ -74,6 +80,8 @@ const speakerColors = {};
 let speakerStats = null;
 const speakerColorPalette = ['#C96F57', '#4F7C91', '#8B6EAD', '#7B8E46', '#B2783D', '#4D8A78', '#B15F82', '#6B75A8'];
 let actionItems = [];
+let actionItemCandidates = [];
+let actionItemCandidateRevision = null;
 let mediaUrl = null;
 let quotePreview = null;
 let activePlayer = audioPlayer;
@@ -1145,6 +1153,32 @@ segmentList.addEventListener('click', async (event) => {
 for (const filter of [actionItemsFilter, actionItemsAssigneeFilter, actionItemsDueDateFilter]) {
   filter.addEventListener('change', () => refreshActionItems());
 }
+actionItemsSuggestButton.addEventListener('click', generateActionItemCandidates);
+actionItemCandidatesAddButton.addEventListener('click', addSelectedActionItemCandidates);
+actionItemCandidatesClearButton.addEventListener('click', () => {
+  actionItemCandidates = [];
+  actionItemCandidateRevision = null;
+  actionItemCandidatesPanel.hidden = true;
+  actionItemCandidatesList.replaceChildren();
+  actionItemsSuggestButton.disabled = false;
+});
+actionItemCandidatesList.addEventListener('click', (event) => {
+  const sourceButton = event.target.closest('[data-action-item-candidate-seek]');
+  if (!sourceButton) return;
+  const candidate = actionItemCandidates.find(
+    ({ candidate_index }) => String(candidate_index) === sourceButton.dataset.actionItemCandidateSeek,
+  );
+  if (!candidate) return;
+  if (actionItemCandidateRevision !== transcriptRevision) {
+    actionItemCandidatesStatus.textContent = '转写已更改，请清除候选并重新生成，以保持原文位置准确。';
+    return;
+  }
+  const segment = segments[candidate.segment_index];
+  if (!segment) return;
+  segmentList.querySelector(`[data-index="${candidate.segment_index}"]`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  seekTo(segment.start);
+});
 for (const [link, format] of [[actionItemsExportMarkdown, 'markdown'], [actionItemsExportCsv, 'csv']]) {
   link.addEventListener('click', () => {
     link.href = actionItemsExportUrl(format);
@@ -1207,6 +1241,199 @@ actionItemsList.addEventListener('change', async (event) => {
     setStatus(error.message || '更新行动项状态失败，请重试。', true);
   }
 });
+
+async function generateActionItemCandidates() {
+  if (actionItemCandidates.length) {
+    setStatus('请先添加或清除当前候选，再重新生成。', true);
+    return;
+  }
+  if (!segments.length) {
+    setStatus('请先导入并转写会议音频。', true);
+    return;
+  }
+
+  actionItemsSuggestButton.disabled = true;
+  actionItemsSuggestButton.textContent = '正在生成…';
+  try {
+    await saveCurrentTranscript();
+    const requestedRevision = transcriptRevision;
+    const { candidates } = await postJson('/api/action-items/suggest', {});
+    if (requestedRevision !== transcriptRevision) {
+      throw new Error('转写已更改，请重新生成行动项候选。');
+    }
+    actionItemCandidates = (Array.isArray(candidates) ? candidates : []).map(
+      (candidate, candidate_index) => ({ ...candidate, candidate_index }),
+    );
+    actionItemCandidateRevision = requestedRevision;
+    actionItemCandidatesPanel.hidden = false;
+    actionItemCandidatesStatus.textContent = actionItemCandidates.length
+      ? `已生成 ${actionItemCandidates.length} 条候选，请核对后添加。`
+      : '没有发现明确的待办表述。你可以从某段转写旁手动添加。';
+    renderActionItemCandidates();
+    setStatus(actionItemCandidates.length
+      ? `已生成 ${actionItemCandidates.length} 条行动项候选。`
+      : '没有发现明确的行动项候选。');
+  } catch (error) {
+    setStatus(error.message || '生成行动项候选失败，请重试。', true);
+  } finally {
+    actionItemsSuggestButton.disabled = actionItemCandidates.length > 0;
+    actionItemsSuggestButton.textContent = '从转写生成候选';
+  }
+}
+
+function readActionItemCandidateInputs() {
+  for (const card of actionItemCandidatesList.querySelectorAll('[data-candidate-index]')) {
+    const candidate = actionItemCandidates.find(
+      ({ candidate_index }) => candidate_index === Number(card.dataset.candidateIndex),
+    );
+    if (!candidate) continue;
+    candidate.selected = card.querySelector('[data-candidate-selected]').checked;
+    candidate.text = card.querySelector('[name="text"]').value.trim();
+    candidate.assignee = card.querySelector('[name="assignee"]').value.trim();
+    candidate.due_date = card.querySelector('[name="due_date"]').value;
+  }
+}
+
+async function addSelectedActionItemCandidates() {
+  readActionItemCandidateInputs();
+  const selected = actionItemCandidates.filter(({ selected }) => selected);
+  if (!selected.length) {
+    actionItemCandidatesStatus.textContent = '请先勾选要添加的候选。';
+    return;
+  }
+  if (actionItemCandidateRevision !== transcriptRevision) {
+    actionItemCandidatesStatus.textContent = '转写已更改，请清除候选并重新生成，以保持原文位置准确。';
+    return;
+  }
+  const invalidCandidate = selected.find(({ text, assignee }) => (
+    !text || text.length > 1000 || assignee.length > 100
+  ));
+  if (invalidCandidate) {
+    actionItemCandidatesStatus.textContent = '请填写行动项内容，并确保内容不超过 1000 字、负责人不超过 100 字。';
+    return;
+  }
+
+  actionItemCandidatesAddButton.disabled = true;
+  actionItemCandidatesClearButton.disabled = true;
+  let added = 0;
+  const addedCandidateIndexes = new Set();
+  try {
+    await saveCurrentTranscript();
+    if (actionItemCandidateRevision !== transcriptRevision) {
+      throw new Error('转写已更改，请清除候选并重新生成，以保持原文位置准确。');
+    }
+    for (const candidate of selected) {
+      if (actionItemCandidateRevision !== transcriptRevision) {
+        throw new Error('转写已更改，请清除候选并重新生成，以保持原文位置准确。');
+      }
+      await postJson('/api/action-items', {
+        segment_index: candidate.segment_index,
+        text: candidate.text,
+        source_text: candidate.source_text,
+        assignee: candidate.assignee,
+        due_date: candidate.due_date,
+      });
+      added += 1;
+      addedCandidateIndexes.add(candidate.candidate_index);
+      if (actionItemCandidateRevision !== transcriptRevision) {
+        throw new Error('转写已更改，已停止添加剩余候选。请清除候选并重新生成，以保持原文位置准确。');
+      }
+    }
+    actionItemCandidates = actionItemCandidates.filter(
+      ({ candidate_index }) => !addedCandidateIndexes.has(candidate_index),
+    );
+    if (!actionItemCandidates.length) {
+      actionItemCandidatesPanel.hidden = true;
+      actionItemCandidateRevision = null;
+    } else {
+      renderActionItemCandidates();
+    }
+    await refreshActionItems({ refreshAssignees: true });
+    setStatus(`已添加 ${added} 条行动项。`);
+  } catch (error) {
+    actionItemCandidates = actionItemCandidates.filter(
+      ({ candidate_index }) => !addedCandidateIndexes.has(candidate_index),
+    );
+    if (!actionItemCandidates.length) {
+      actionItemCandidatesPanel.hidden = true;
+      actionItemCandidateRevision = null;
+    } else {
+      actionItemCandidatesStatus.textContent = `已添加 ${added} 条，剩余候选仍可编辑。${error.message || '保存失败，请重试。'}`;
+      renderActionItemCandidates();
+    }
+    await refreshActionItems({ refreshAssignees: true });
+    setStatus(error.message || `已添加 ${added} 条，其余候选保存失败。`, true);
+  } finally {
+    actionItemCandidatesAddButton.disabled = false;
+    actionItemCandidatesClearButton.disabled = false;
+    actionItemsSuggestButton.disabled = actionItemCandidates.length > 0;
+  }
+}
+
+function renderActionItemCandidates() {
+  actionItemCandidatesList.replaceChildren();
+  actionItemsSuggestButton.disabled = actionItemCandidates.length > 0;
+  actionItemCandidatesAddButton.disabled = !actionItemCandidates.length;
+  actionItemCandidatesClearButton.disabled = !actionItemCandidates.length;
+  if (!actionItemCandidates.length) {
+    const empty = document.createElement('p');
+    empty.className = 'action-item-empty';
+    empty.textContent = '没有待确认的候选。';
+    actionItemCandidatesList.append(empty);
+    return;
+  }
+
+  for (const candidate of actionItemCandidates) {
+    const card = document.createElement('article');
+    card.className = 'action-item-candidate';
+    card.dataset.candidateIndex = String(candidate.candidate_index);
+
+    const source = document.createElement('div');
+    source.className = 'action-item-candidate-source';
+    const selectLabel = document.createElement('label');
+    const selected = document.createElement('input');
+    selected.type = 'checkbox';
+    selected.checked = candidate.selected !== false;
+    selected.dataset.candidateSelected = '';
+    selectLabel.append(selected, document.createTextNode('添加'));
+    const sourceButton = document.createElement('button');
+    sourceButton.type = 'button';
+    sourceButton.dataset.actionItemCandidateSeek = String(candidate.candidate_index);
+    const sourceSegment = segments[candidate.segment_index];
+    const location = sourceSegment
+      ? [sourceSegment.speaker, formatTimestamp(sourceSegment.start)].filter(Boolean).join(' · ')
+      : '';
+    sourceButton.textContent = `${location ? `${location} · ` : ''}原文：${candidate.source_text}`;
+    source.append(selectLabel, sourceButton);
+
+    const editor = document.createElement('div');
+    editor.className = 'action-item-candidate-editor';
+    const taskLabel = document.createElement('label');
+    taskLabel.textContent = '行动项内容';
+    const taskText = document.createElement('textarea');
+    taskText.name = 'text';
+    taskText.maxLength = 1000;
+    taskText.value = candidate.text || '';
+    taskLabel.append(taskText);
+    const ownerLabel = document.createElement('label');
+    ownerLabel.textContent = '负责人';
+    const owner = document.createElement('input');
+    owner.name = 'assignee';
+    owner.maxLength = 100;
+    owner.value = candidate.assignee || '';
+    ownerLabel.append(owner);
+    const dueDateLabel = document.createElement('label');
+    dueDateLabel.textContent = '截止日期';
+    const dueDate = document.createElement('input');
+    dueDate.type = 'date';
+    dueDate.name = 'due_date';
+    dueDate.value = candidate.due_date || '';
+    dueDateLabel.append(dueDate);
+    editor.append(taskLabel, ownerLabel, dueDateLabel);
+    card.append(source, editor);
+    actionItemCandidatesList.append(card);
+  }
+}
 
 async function refreshActionItems({ refreshAssignees = false } = {}) {
   try {
@@ -1583,22 +1810,23 @@ async function splitSegment(index, editor) {
             char_end: codePointLength(oldText.slice(0, sourceEnd)),
           };
         }
-
-        const leftOverlap = Math.max(0, Math.min(sourceEnd, firstEnd) - Math.max(sourceStart, firstStart));
-        const rightOverlap = Math.max(0, Math.min(sourceEnd, secondEnd) - Math.max(sourceStart, secondStart));
-        if (leftOverlap === 0 && rightOverlap === 0) {
-          throw new Error('行动项关联的原文与当前片段不匹配，请先更新行动项原文再拆分。');
+        if (editor.value.slice(sourceStart, sourceEnd) !== item.source_text) {
+          throw new Error('请先保存原文修改，再调整行动项关联位置。');
         }
-        const useLeft = leftOverlap >= rightOverlap;
+
+        const fitsLeft = sourceStart >= firstStart && sourceEnd <= firstEnd;
+        const fitsRight = sourceStart >= secondStart && sourceEnd <= secondEnd;
+        if (!fitsLeft && !fitsRight) {
+          throw new Error('拆分位置切开了行动项关联的原文，请将光标移到引用范围之外。');
+        }
+        const useLeft = fitsLeft;
         const segmentStart = useLeft ? firstStart : secondStart;
         const targetIndex = useLeft ? index : index + 1;
-        const clippedStart = Math.max(sourceStart, segmentStart);
-        const clippedEnd = Math.min(sourceEnd, useLeft ? firstEnd : secondEnd);
         return {
           id: item.id,
           segment_index: targetIndex,
-          char_start: codePointLength(editor.value.slice(segmentStart, clippedStart)),
-          char_end: codePointLength(editor.value.slice(segmentStart, clippedEnd)),
+          char_start: codePointLength(editor.value.slice(segmentStart, sourceStart)),
+          char_end: codePointLength(editor.value.slice(segmentStart, sourceEnd)),
         };
       });
   } catch (error) {
