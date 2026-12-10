@@ -1228,6 +1228,7 @@ async function applyReplacements() {
 
 async function undoReplacements() {
   try {
+    await saveCurrentTranscript();
     const result = await postJson('/api/undo', {});
     if (!result.undone || !Array.isArray(result.segments)) {
       undoButton.disabled = true;

@@ -11,6 +11,7 @@ import shutil
 import tempfile
 import threading
 import uuid
+from difflib import SequenceMatcher
 from email.message import Message
 from email.parser import BytesParser
 from email.policy import default
@@ -70,6 +71,110 @@ def _finite_number(value: object) -> float | None:
     except OverflowError:
         return None
     return number if math.isfinite(number) else None
+
+
+def _validated_undo_patches(
+    value: object, undo_segments: list[dict[str, object]] | None
+) -> list[dict[str, object]] | None:
+    if value is None:
+        return None
+    if not isinstance(value, list) or undo_segments is None:
+        raise TypeError("批量修正撤销记录格式无效")
+
+    patches: list[dict[str, object]] = []
+    for group in value:
+        if not isinstance(group, dict):
+            raise TypeError("批量修正撤销记录格式无效")
+        segment_index = group.get("segment_index")
+        after_text = group.get("after_text")
+        items = group.get("patches")
+        if (
+            not isinstance(segment_index, int)
+            or isinstance(segment_index, bool)
+            or not 0 <= segment_index < len(undo_segments)
+            or not isinstance(after_text, str)
+            or not isinstance(items, list)
+        ):
+            raise TypeError("批量修正撤销记录格式无效")
+
+        source_text = str(undo_segments[segment_index].get("text") or "")
+        validated_items: list[dict[str, object]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise TypeError("批量修正撤销记录格式无效")
+            after_start = item.get("after_start")
+            after_end = item.get("after_end")
+            source_start = item.get("source_start")
+            before = item.get("before")
+            if (
+                not isinstance(after_start, int)
+                or isinstance(after_start, bool)
+                or not isinstance(after_end, int)
+                or isinstance(after_end, bool)
+                or not isinstance(source_start, int)
+                or isinstance(source_start, bool)
+                or not 0 <= after_start <= after_end <= len(after_text)
+                or source_start < 0
+                or not isinstance(before, str)
+                or source_start + len(before) > len(source_text)
+            ):
+                raise TypeError("批量修正撤销记录格式无效")
+            validated_items.append(
+                {
+                    "after_start": after_start,
+                    "after_end": after_end,
+                    "source_start": source_start,
+                    "before": before,
+                }
+            )
+        patches.append(
+            {
+                "segment_index": segment_index,
+                "after_text": after_text,
+                "patches": validated_items,
+            }
+        )
+    return patches
+
+
+def _map_unchanged_span(source: str, target: str, start: int, end: int) -> tuple[int, int] | None:
+    """把未被后续编辑改动的源文本区间映射到当前文本。"""
+    matcher = SequenceMatcher(a=source, b=target, autojunk=False)
+    positions: list[tuple[int, int]] = []
+    for source_start, target_start, size in matcher.get_matching_blocks():
+        source_end = source_start + size
+        if start == end:
+            if size and source_start <= start <= source_end:
+                position = target_start + start - source_start
+                positions.append((position, position))
+        elif source_start <= start and end <= source_end:
+            offset = target_start - source_start
+            return start + offset, end + offset
+    if positions:
+        return positions[0]
+    if start == end and not source and not target:
+        return 0, 0
+    return None
+
+
+def _undo_text_patches(
+    current_text: str, after_text: str, patches: list[dict[str, object]]
+) -> str:
+    mapped: list[tuple[int, int, int, str]] = []
+    for patch in patches:
+        span = _map_unchanged_span(
+            after_text,
+            current_text,
+            int(patch["after_start"]),
+            int(patch["after_end"]),
+        )
+        if span is not None:
+            mapped.append((span[0], span[1], int(patch["source_start"]), str(patch["before"])))
+
+    result = current_text
+    for start, end, source_start, before in sorted(mapped, reverse=True):
+        result = f"{result[:start]}{before}{result[end:]}"
+    return result
 
 
 class TranscriptRequestHandler(BaseHTTPRequestHandler):
@@ -256,6 +361,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "segments": segments,
                     "speakers": list_speakers(segments),
                     "undo_segments": None,
+                    "undo_patches": None,
                     "audio_source": source_name,
                     "audio_duration": duration,
                     "meeting_name": meeting_name,
@@ -354,7 +460,46 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     record["segments"], find_text, replacement_text, selected_ids
                 )
                 if selected_ids:
+                    selected = set(selected_ids)
+                    patches_by_segment: dict[int, list[dict[str, object]]] = {}
+                    for match in matches:
+                        if match["id"] not in selected:
+                            continue
+                        segment_index = int(match["segment_index"])
+                        patches_by_segment.setdefault(segment_index, []).append(
+                            {
+                                "source_start": int(match["match_start"]),
+                                "source_end": int(match["match_end"]),
+                            }
+                        )
+
+                    undo_patches: list[dict[str, object]] = []
+                    for segment_index, spans in sorted(patches_by_segment.items()):
+                        source_text = str(record["segments"][segment_index].get("text") or "")
+                        adjusted: list[dict[str, object]] = []
+                        offset = 0
+                        for span in sorted(spans, key=lambda item: int(item["source_start"])):
+                            source_start = int(span["source_start"])
+                            source_end = int(span["source_end"])
+                            after_start = source_start + offset
+                            adjusted.append(
+                                {
+                                    "after_start": after_start,
+                                    "after_end": after_start + len(replacement_text),
+                                    "source_start": source_start,
+                                    "before": source_text[source_start:source_end],
+                                }
+                            )
+                            offset += len(replacement_text) - (source_end - source_start)
+                        undo_patches.append(
+                            {
+                                "segment_index": segment_index,
+                                "after_text": updated[segment_index]["text"],
+                                "patches": adjusted,
+                            }
+                        )
                     record["undo_segments"] = record["segments"]
+                    record["undo_patches"] = undo_patches
                     record["segments"] = updated
                     self._save_record(record)
             self._send_json(
@@ -363,24 +508,58 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             )
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"应用修正失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"应用修正失败：{error}")
 
     def _undo(self) -> None:
-        with self.server.transcript_lock:
-            record = self._load_record()
-            previous = record.get("undo_segments")
-            if previous is None:
-                self._send_json(
-                    HTTPStatus.OK,
-                    {"segments": record["segments"], "undone": False},
-                )
-                return
-            record["segments"] = previous
-            record["undo_segments"] = None
-            self._save_record(record)
-        self._send_json(
-            HTTPStatus.OK,
-            {"segments": record["segments"], "undone": True},
-        )
+        try:
+            with self.server.transcript_lock:
+                record = self._load_record()
+                previous = record.get("undo_segments")
+                if previous is None:
+                    self._send_json(
+                        HTTPStatus.OK,
+                        {"segments": record["segments"], "undone": False},
+                    )
+                    return
+
+                patches = record.get("undo_patches")
+                if patches is None:
+                    # 兼容只保存了旧版整片段撤销快照的转写记录。
+                    record["segments"] = previous
+                else:
+                    segments = [dict(segment) for segment in record["segments"]]
+                    for group in patches:
+                        segment_index = int(group["segment_index"])
+                        if segment_index >= len(segments) or segment_index >= len(previous):
+                            continue
+                        current = segments[segment_index]
+                        source = previous[segment_index]
+                        if (
+                            current.get("start") != source.get("start")
+                            or current.get("end") != source.get("end")
+                            or str(current.get("speaker") or "")
+                            != str(source.get("speaker") or "")
+                        ):
+                            continue
+                        current["text"] = _undo_text_patches(
+                            str(current.get("text") or ""),
+                            str(group["after_text"]),
+                            group["patches"],
+                        )
+                    record["segments"] = segments
+
+                record["undo_segments"] = None
+                record["undo_patches"] = None
+                self._save_record(record)
+            self._send_json(
+                HTTPStatus.OK,
+                {"segments": record["segments"], "undone": True},
+            )
+        except (TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"撤销修正失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"撤销修正失败：{error}")
 
     def _export(self) -> None:
         try:
@@ -643,6 +822,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "segments": [],
                     "speakers": [],
                     "undo_segments": None,
+                    "undo_patches": None,
                     "audio_source": None,
                     "audio_duration": None,
                     "meeting_name": "未命名会议",
@@ -653,6 +833,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "segments": segments,
                     "speakers": list_speakers(segments),
                     "undo_segments": None,
+                    "undo_patches": None,
                     "audio_source": None,
                     "audio_duration": None,
                     "meeting_name": "未命名会议",
@@ -662,11 +843,15 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             segments = self._validated_segments(record.get("segments", []))
             speakers = self._validated_speakers(record.get("speakers", []))
             undo_segments = record.get("undo_segments")
+            validated_undo_segments = (
+                self._validated_segments(undo_segments) if undo_segments is not None else None
+            )
             return {
                 "segments": segments,
                 "speakers": list_speakers(segments, speakers),
-                "undo_segments": (
-                    self._validated_segments(undo_segments) if undo_segments is not None else None
+                "undo_segments": validated_undo_segments,
+                "undo_patches": _validated_undo_patches(
+                    record.get("undo_patches"), validated_undo_segments
                 ),
                 "audio_source": record.get("audio_source"),
                 "audio_duration": record.get("audio_duration"),
