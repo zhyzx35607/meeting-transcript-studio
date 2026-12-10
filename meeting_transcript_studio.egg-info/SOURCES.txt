@@ -29,6 +29,7 @@ meeting_transcript_studio/transcript_search/__init__.py
 meeting_transcript_studio/transcript_search/search.py
 meeting_transcript_studio/transcript_translation/__init__.py
 meeting_transcript_studio/transcript_translation/translation.py
+tests/test_action_items_core.py
 tests/test_action_items_transcription.py
 tests/test_action_items_web.py
 tests/test_audio_quote_web.py
