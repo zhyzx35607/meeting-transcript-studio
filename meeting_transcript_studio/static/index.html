@@ -18,7 +18,7 @@
 
     <main class="workspace">
       <section class="intro">
-        <div class="eyebrow">MEETING TRANSCRIPT STUDIO</div>
+        <div class="eyebrow">会议转写工作台</div>
         <h1>让每场会议，<em>言之有记</em></h1>
         <p>导入录音，整理对话，再把重要内容带走。</p>
       </section>
@@ -156,6 +156,10 @@
             <button class="button button-outline" id="add-speaker" type="button">添加发言人</button>
           </div>
           <div class="speaker-list" id="speaker-list" aria-label="发言人姓名"></div>
+          <div class="speaker-rename-tools">
+            <span>可同时修改多位发言人的姓名，并同步整场会议。</span>
+            <button class="button button-outline" id="apply-speaker-renames" type="button" disabled>保存姓名并同步</button>
+          </div>
           <div class="bulk-speaker-tools">
             <span id="speaker-selection-count" aria-live="polite">已选择 0 段</span>
             <label for="bulk-speaker">标注为</label>

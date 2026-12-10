@@ -28,6 +28,7 @@ from .action_items import (
     filter_items,
     list_items,
     reanchor_items,
+    rename_speaker_references,
     render_csv,
     render_markdown,
     update_item,
@@ -49,6 +50,7 @@ from .selected_audio_clips import (
 )
 from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
+from .speaker_names import rename_speaker_segments, rename_speakers
 from .speaker_stats import summarize_speaker_stats
 from .term_corrections import apply_selected_replacements, preview_replacements
 from .transcript_search import search_transcript
@@ -84,6 +86,23 @@ def _finite_number(value: object) -> float | None:
     except OverflowError:
         return None
     return number if math.isfinite(number) else None
+
+
+def _restore_file(path: Path, contents: bytes | None) -> None:
+    if contents is None:
+        path.unlink(missing_ok=True)
+        return
+    path.parent.mkdir(parents=True, exist_ok=True)
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="wb", dir=path.parent, delete=False) as temporary:
+            temporary_path = Path(temporary.name)
+            temporary.write(contents)
+        os.replace(temporary_path, path)
+    except OSError:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        raise
 
 
 def _validated_undo_patches(
@@ -275,6 +294,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._transcribe()
         elif path == "/api/transcript/save":
             self._save_transcript()
+        elif path == "/api/speakers/rename":
+            self._rename_speakers()
         elif path == "/api/topic-chapters":
             self._save_topic_chapters()
         elif path == "/api/search":
@@ -532,6 +553,62 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, f"保存请求无效：{error}")
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存失败：{error}")
+
+    def _rename_speakers(self) -> None:
+        try:
+            request = self._read_json_request()
+            renames = self._validated_speaker_renames(request.get("renames"))
+            with self.server.transcript_lock:
+                record = self._load_record()
+                segments, speakers = rename_speakers(
+                    record["segments"], record["speakers"], renames
+                )
+                original_transcript = (
+                    self.server.transcript_path.read_bytes()
+                    if self.server.transcript_path.exists()
+                    else None
+                )
+                action_items_path = self._action_items_path()
+                original_action_items = (
+                    action_items_path.read_bytes() if action_items_path.exists() else None
+                )
+
+                record["segments"] = segments
+                record["speakers"] = speakers
+                if record["undo_segments"] is not None:
+                    record["undo_segments"] = rename_speaker_segments(
+                        record["undo_segments"], renames
+                    )
+                record["speaker_colors"] = normalize_speaker_colors(
+                    {
+                        renames.get(name, name): color
+                        for name, color in record["speaker_colors"].items()
+                    },
+                    speakers,
+                )
+                try:
+                    items = rename_speaker_references(action_items_path, renames)
+                    self._save_record(record)
+                except OSError:
+                    _restore_file(self.server.transcript_path, original_transcript)
+                    _restore_file(action_items_path, original_action_items)
+                    raise
+
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "segments": segments,
+                    "speakers": speakers,
+                    "speaker_colors": record["speaker_colors"],
+                    "speaker_summary": summarize_speakers(segments, speakers),
+                    "speaker_stats": summarize_speaker_stats(segments, speakers),
+                    "action_items": items,
+                },
+            )
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"发言人改名失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存发言人改名失败：{error}")
 
     def _topic_chapters(self) -> None:
         try:
@@ -1113,6 +1190,27 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         if not isinstance(value, list) or not all(isinstance(name, str) for name in value):
             raise TypeError("发言人姓名必须是列表")
         return [name.strip() for name in value if name.strip()]
+
+    @staticmethod
+    def _validated_speaker_renames(value: object) -> dict[str, str]:
+        if not isinstance(value, list) or not value:
+            raise TypeError("发言人改名必须是非空列表")
+        renames: dict[str, str] = {}
+        for entry in value:
+            if not isinstance(entry, dict):
+                raise TypeError("发言人改名格式无效")
+            old_name = entry.get("from")
+            new_name = entry.get("to")
+            if not isinstance(old_name, str) or not isinstance(new_name, str):
+                raise TypeError("发言人姓名必须是文字")
+            old_name = old_name.strip()
+            new_name = new_name.strip()
+            if not old_name:
+                raise ValueError("原发言人姓名不能为空")
+            if old_name in renames:
+                raise ValueError(f"重复指定发言人：{old_name}")
+            renames[old_name] = new_name
+        return renames
 
     @staticmethod
     def _replacement_terms(request: dict[str, object]) -> tuple[str, str]:

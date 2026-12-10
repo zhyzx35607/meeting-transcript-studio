@@ -20,6 +20,8 @@ meeting_transcript_studio/speaker_colors/__init__.py
 meeting_transcript_studio/speaker_colors/colors.py
 meeting_transcript_studio/speaker_labels/__init__.py
 meeting_transcript_studio/speaker_labels/labels.py
+meeting_transcript_studio/speaker_names/__init__.py
+meeting_transcript_studio/speaker_names/names.py
 meeting_transcript_studio/speaker_stats/__init__.py
 meeting_transcript_studio/speaker_stats/stats.py
 meeting_transcript_studio/static/app.js
@@ -44,6 +46,7 @@ tests/test_selected_audio_clips_audio.py
 tests/test_selected_audio_clips_web.py
 tests/test_speaker_colors_web.py
 tests/test_speaker_labels_web.py
+tests/test_speaker_renaming_web.py
 tests/test_speaker_stats.py
 tests/test_speaker_stats_web.py
 tests/test_terminology_correction_web.py

@@ -10,6 +10,7 @@ import os
 import re
 import tempfile
 import uuid
+from collections.abc import Mapping
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -230,6 +231,25 @@ def update_item(path: Path, item_id: str, fields: dict[str, Any]) -> dict[str, A
         item["status"] = status
     _save(path, items)
     return item
+
+
+def rename_speaker_references(
+    path: Path, renames: Mapping[str, str]
+) -> list[dict[str, Any]]:
+    """同步已保存行动项中的发言人引用和同名负责人。"""
+    items = list_items(path)
+    changed = False
+    for item in items:
+        for field in ("speaker", "assignee"):
+            value = item.get(field)
+            if isinstance(value, str) and value in renames:
+                new_name = renames[value]
+                if new_name != value:
+                    item[field] = new_name
+                    changed = True
+    if changed:
+        _save(path, items)
+    return items
 
 
 def reanchor_items(

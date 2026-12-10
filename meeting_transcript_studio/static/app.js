@@ -47,6 +47,7 @@ const speakerSummary = document.querySelector('#speaker-summary');
 const speakerNameInput = document.querySelector('#new-speaker-name');
 const addSpeakerButton = document.querySelector('#add-speaker');
 const speakerList = document.querySelector('#speaker-list');
+const applySpeakerRenamesButton = document.querySelector('#apply-speaker-renames');
 const bulkSpeaker = document.querySelector('#bulk-speaker');
 const applySpeakerButton = document.querySelector('#apply-speaker');
 const speakerSelectionCount = document.querySelector('#speaker-selection-count');
@@ -700,6 +701,8 @@ function restoreSpeakerColors(value) {
 function renderSpeakerControls() {
   const previousFilter = speakerFilter.value || 'all';
   const previousBulkSpeaker = bulkSpeaker.value;
+  const renameDrafts = new Map([...speakerList.querySelectorAll('[data-original-speaker]')]
+    .map((input) => [input.dataset.originalSpeaker, input.value]));
   speakerFilter.replaceChildren(
     speakerOption('all', '全部发言人'),
     speakerOption('unlabeled', '未标注'),
@@ -716,7 +719,7 @@ function renderSpeakerControls() {
     const input = document.createElement('input');
     input.type = 'text';
     input.maxLength = 40;
-    input.value = name;
+    input.value = renameDrafts.get(name) ?? name;
     input.dataset.originalSpeaker = name;
     input.setAttribute('aria-label', `修改发言人姓名：${name}`);
     const colorLabel = document.createElement('label');
@@ -729,12 +732,7 @@ function renderSpeakerControls() {
     color.dataset.speakerColor = name;
     color.setAttribute('aria-label', `设置发言人“${name}”的颜色`);
     colorLabel.append(color);
-    const rename = document.createElement('button');
-    rename.type = 'button';
-    rename.className = 'quiet-button';
-    rename.dataset.action = 'rename-speaker';
-    rename.textContent = '改名';
-    row.append(colorLabel, input, rename);
+    row.append(colorLabel, input);
     speakerList.append(row);
   });
 
@@ -748,6 +746,7 @@ function renderSpeakerControls() {
   if (speakers.includes(previousBulkSpeaker)) bulkSpeaker.value = previousBulkSpeaker;
   applySpeakerButton.disabled = !speakers.length || !bulkSpeaker.value || !selectedSpeakerSegments.size;
   renderSpeakerSummary();
+  updateSpeakerRenameButton();
 }
 
 function renderSpeakerSummary() {
@@ -855,6 +854,11 @@ function updateSpeakerSelectionUI() {
   applySpeakerButton.disabled = !speakers.length || !bulkSpeaker.value || !selectedSpeakerSegments.size;
 }
 
+function updateSpeakerRenameButton() {
+  applySpeakerRenamesButton.disabled = ![...speakerList.querySelectorAll('[data-original-speaker]')]
+    .some((input) => input.value.trim() !== input.dataset.originalSpeaker);
+}
+
 function formatDuration(seconds) {
   const safeSeconds = Math.max(0, Number.isFinite(seconds) ? seconds : 0);
   const minutes = Math.floor(safeSeconds / 60);
@@ -863,6 +867,8 @@ function formatDuration(seconds) {
 }
 
 addSpeakerButton.addEventListener('click', addSpeaker);
+speakerList.addEventListener('input', updateSpeakerRenameButton);
+applySpeakerRenamesButton.addEventListener('click', renameSpeakers);
 speakerNameInput.addEventListener('keydown', (event) => {
   if (event.key === 'Enter') addSpeaker();
 });
@@ -887,41 +893,50 @@ function addSpeaker() {
   setStatus(`已添加发言人“${name}”。`);
 }
 
-speakerList.addEventListener('click', (event) => {
-  const button = event.target.closest('[data-action="rename-speaker"]');
-  if (!button) return;
-  const row = button.closest('.speaker-name-row');
-  const input = row.querySelector('input[type="text"]');
-  const previous = input.dataset.originalSpeaker;
-  const next = input.value.trim();
-  if (!next) {
-    setStatus('发言人姓名不能为空。', true);
-    input.focus();
-    return;
-  }
-  if (next !== previous && speakers.includes(next)) {
-    setStatus('这个发言人姓名已存在。', true);
-    input.focus();
-    return;
-  }
-  if (next === previous) return;
+async function renameSpeakers() {
+  const inputs = [...speakerList.querySelectorAll('[data-original-speaker]')];
+  const renames = inputs.map((input) => ({
+    from: input.dataset.originalSpeaker,
+    to: input.value.trim(),
+  })).filter(({ from, to }) => from !== to);
+  if (!renames.length) return;
 
-  const speakerIndex = speakers.indexOf(previous);
-  if (speakerIndex >= 0) speakers[speakerIndex] = next;
-  const color = speakerColors[previous];
-  delete speakerColors[previous];
-  if (color) speakerColors[next] = color;
-  segments.forEach((segment) => {
-    if (segment.speaker === previous) segment.speaker = next;
-  });
-  invalidateSpeakerStats();
-  if (speakerFilter.value === `speaker:${previous}`) speakerFilter.value = `speaker:${next}`;
-  if (bulkSpeaker.value === previous) bulkSpeaker.value = next;
-  renderSegments();
-  scheduleSave();
-  updatePlaybackLocation();
-  setStatus(`已将“${previous}”改名为“${next}”，相关片段也已更新。`);
-});
+  const changedInputs = new Map(inputs.map((input) => [input.dataset.originalSpeaker, input]));
+  const finalNames = speakers.map((name) => changedInputs.get(name)?.value.trim() || name);
+  if (renames.some(({ to }) => !to)) {
+    const invalidInput = renames.map(({ from }) => changedInputs.get(from)).find((input) => !input.value.trim());
+    setStatus('发言人姓名不能为空。', true);
+    invalidInput?.focus();
+    return;
+  }
+  if (new Set(finalNames).size !== finalNames.length) {
+    const duplicatedName = finalNames.find((name, index) => finalNames.indexOf(name) !== index);
+    const invalidInput = renames.map(({ from, to }) => to === duplicatedName ? changedInputs.get(from) : null).find(Boolean);
+    setStatus('发言人姓名不能重复。', true);
+    invalidInput?.focus();
+    return;
+  }
+
+  applySpeakerRenamesButton.disabled = true;
+  applySpeakerRenamesButton.textContent = '正在同步…';
+  try {
+    await saveCurrentTranscript();
+    const result = await postJson('/api/speakers/rename', { renames });
+    restoreSpeakerColors(result.speaker_colors);
+    speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : finalNames));
+    if (Array.isArray(result.segments)) replaceCurrentSegments(result.segments);
+    speakerStats = Array.isArray(result.speaker_stats) ? result.speaker_stats : null;
+    renderSegments();
+    updatePlaybackLocation();
+    await refreshActionItems({ refreshAssignees: true });
+    setStatus(`已统一更新 ${renames.length} 位发言人的姓名。`);
+  } catch (error) {
+    setStatus(error.message || '批量更新发言人姓名失败，请重试。', true);
+  } finally {
+    applySpeakerRenamesButton.textContent = '保存姓名并同步';
+    updateSpeakerRenameButton();
+  }
+}
 
 speakerList.addEventListener('change', (event) => {
   const colorInput = event.target.closest('[data-speaker-color]');

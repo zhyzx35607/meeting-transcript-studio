@@ -11,6 +11,7 @@ from meeting_transcript_studio.action_items import (
     filter_items,
     list_items,
     reanchor_items,
+    rename_speaker_references,
     update_item,
 )
 
@@ -54,6 +55,25 @@ def test_candidate_assignee_uses_commitment_speaker_and_explicit_owner() -> None
     assert [candidate["assignee"] for candidate in candidates] == [
         "李华", "王华", "主持人", "张三", "王Tom", "", ""
     ]
+
+
+def test_rename_speaker_references_updates_saved_action_items(tmp_path: Path) -> None:
+    path = tmp_path / "action_items.json"
+    segments = [
+        {"start": 1, "end": 2, "text": "我来整理纪要。", "speaker": "说话人 1"},
+        {"start": 3, "end": 4, "text": "小王负责跟进。", "speaker": "说话人 2"},
+    ]
+    first = create_item(path, segments, 0, assignee="说话人 1")
+    second = create_item(path, segments, 1, assignee="小王")
+
+    renamed = rename_speaker_references(path, {"说话人 1": "李华", "说话人 2": "主持人"})
+
+    assert renamed[0]["speaker"] == renamed[0]["assignee"] == "李华"
+    assert renamed[1]["speaker"] == "主持人"
+    assert renamed[1]["assignee"] == "小王"
+    assert list_items(path) == renamed
+    assert list_items(path)[0]["id"] == first["id"]
+    assert list_items(path)[1]["id"] == second["id"]
 
 
 def test_reanchor_rejects_mismatched_quote_without_partial_save(tmp_path: Path) -> None:

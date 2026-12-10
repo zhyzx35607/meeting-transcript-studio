@@ -1,0 +1,18 @@
+[
+  {
+    "id": "dae290a9a181426b8fd42751603364b3",
+    "text": "this is just what we're gonna be doing over the next twenty five minutes.",
+    "assignee": "Laura",
+    "due_date": "",
+    "status": "open",
+    "segment_index": 0,
+    "source_text": "this is just what we're gonna be doing over the next twenty five minutes.",
+    "segment_text": "this is just what we're gonna be doing over the next twenty five minutes.",
+    "speaker": "Laura",
+    "start": 0.0,
+    "end": 3.39,
+    "char_start": 0,
+    "char_end": 73,
+    "created_at": "2026-12-10T17:19:47+00:00"
+  }
+]

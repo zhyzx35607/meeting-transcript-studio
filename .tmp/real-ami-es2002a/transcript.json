@@ -1,0 +1,57 @@
+{
+  "segments": [
+    {
+      "start": 0,
+      "end": 3.39,
+      "text": "this is just what we're gonna be doing over the next twenty five minutes.",
+      "speaker": "Laura",
+      "translation": "",
+      "translation_language": ""
+    },
+    {
+      "start": 5.69,
+      "end": 10.26,
+      "text": "just to kind of make sure that we all know each other, I'm Laura and I'm the project manager.",
+      "speaker": "Laura",
+      "translation": "",
+      "translation_language": ""
+    },
+    {
+      "start": 10.26,
+      "end": 13.69,
+      "text": "Hi, I'm David and I'm supposed to be an industrial designer.",
+      "speaker": "David",
+      "translation": "",
+      "translation_language": ""
+    },
+    {
+      "start": 13.63,
+      "end": 14.08,
+      "text": "Okay.",
+      "speaker": "Laura",
+      "translation": "",
+      "translation_language": ""
+    }
+  ],
+  "speakers": [
+    "Laura",
+    "David"
+  ],
+  "speaker_colors": {
+    "Laura": "#3977D5",
+    "David": "#B66AE0"
+  },
+  "undo_segments": null,
+  "undo_patches": null,
+  "audio_source": "audio-0123456789abcdef0123456789abcdef.wav",
+  "audio_duration": 14.08,
+  "meeting_name": "AMI ES2002a 说话人改名冒烟样本",
+  "topic_chapters": [
+    {
+      "title": "this is just what we're gonna be do…",
+      "start": 0.0,
+      "end": 14.08
+    }
+  ],
+  "topic_chapters_generated": true
+}
