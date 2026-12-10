@@ -78,6 +78,18 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run meeting-transcript-
 
 在工作台打开一场已有转写、且至少有两位发言人的会议。记下转写片段、发言统计和行动项中的原发言人名称，在发言人列表中把两位发言人分别改为真实姓名或角色并保存。刷新会议页面后，检查所有对应转写片段、统计行和行动项发言人引用都显示新名称；播放原片段，确认音频定位仍可用。导出 SRT 并核对字幕中的发言人名称已更新，字幕时间轴与修改前一致。
 
+### 章节标记浏览器冒烟
+
+安装 `browser-smoke` 依赖并准备 Chromium 后，运行：
+
+```bash
+uv sync --extra browser-smoke
+uv run playwright install chromium
+uv run python scripts/smoke_chapter_markers.py
+```
+
+该流程使用真实 Chromium、本地工作台和 `tests/fixtures/short.wav`，验证点击转写定位、章节新增/改名/调时/删除、刷新持久化、章节跳转及 Markdown 下载；它预置转写数据，不需要下载或运行语音识别模型。脚本使用并自动清理独立临时目录。
+
 仓库也提供了使用脱敏原创录音和真实 faster-whisper 转写模型的浏览器端冒烟脚本。首次运行前安装可选依赖并准备 Chromium：
 
 ```bash
