@@ -92,9 +92,13 @@ def action_items(base_url: str) -> list[dict[str, object]]:
 
 def wait_for_transcription(page: Page) -> None:
     page.wait_for_function(
-        "document.querySelectorAll('#segment-list .segment').length > 0",
+        """() => document.querySelectorAll('#segment-list .segment').length > 0
+          || document.querySelector('#status').classList.contains('error')""",
         timeout=900_000,
     )
+    status = page.locator("#status")
+    if status.evaluate("element => element.classList.contains('error')"):
+        raise RuntimeError(f"真实音频转写失败：{status.inner_text()}")
     page.wait_for_function(
         "document.querySelector('#audio-player').readyState >= 1",
         timeout=30_000,
@@ -143,7 +147,7 @@ def edit_saved_assignee(page: Page, base_url: str, item: dict[str, object]) -> d
           const data = await response.json();
           return data.items.length === 1 && data.items[0].assignee === expected;
         }""",
-        EDITED_ASSIGNEE,
+        arg=EDITED_ASSIGNEE,
         timeout=30_000,
     )
     edited = action_items(base_url)[0]
@@ -161,7 +165,7 @@ def click_source_and_verify_audio(page: Page, item: dict[str, object]) -> None:
             && !player.paused
             && !document.querySelector('#playback-location').hidden;
         }""",
-        float(item["start"]),
+        arg=float(item["start"]),
         timeout=15_000,
     )
     actual = page.locator("#audio-player").evaluate("player => player.currentTime")
@@ -201,7 +205,7 @@ def run() -> None:
         environment = os.environ.copy()
         environment["TMPDIR"] = str(temp_dir)
         environment["MTS_DATA_DIR"] = str(temp_dir / "meeting-data")
-        environment["MTS_MODEL_CACHE"] = str(temp_dir / "models")
+        environment.setdefault("MTS_MODEL_CACHE", str(temp_dir / "models"))
         environment["MTS_LANGUAGE"] = "en"
         environment["MTS_MODEL"] = environment.get("MTS_MODEL", "tiny.en")
         port = unused_port()
