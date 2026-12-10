@@ -182,6 +182,24 @@ def _undo_text_patches(
     return result
 
 
+def _invalidate_generated_topic_chapters(
+    record: dict[str, object], segments: list[dict[str, object]]
+) -> bool:
+    previous_segments = record["segments"]
+    previous_input = [
+        (segment["start"], segment["end"], segment["text"])
+        for segment in previous_segments
+    ]
+    current_input = [
+        (segment["start"], segment["end"], segment["text"])
+        for segment in segments
+    ]
+    invalidated = record["topic_chapters_generated"] and previous_input != current_input
+    if invalidated:
+        record["topic_chapters"] = None
+    return bool(invalidated)
+
+
 class TranscriptRequestHandler(BaseHTTPRequestHandler):
     """Serve the app and its two JSON endpoints."""
 
@@ -423,6 +441,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 record = {
                     "segments": segments,
                     "topic_chapters": None,
+                    "topic_chapters_generated": True,
                     "speakers": list_speakers(segments),
                     "speaker_colors": {},
                     "undo_segments": None,
@@ -467,6 +486,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             speakers = list_speakers(segments, speakers)
             with self.server.transcript_lock:
                 record = self._load_record()
+                topic_chapters_invalidated = _invalidate_generated_topic_chapters(
+                    record, segments
+                )
                 speaker_colors = normalize_speaker_colors(
                     request.get("speaker_colors", record["speaker_colors"]), speakers
                 )
@@ -482,6 +504,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "speaker_colors": speaker_colors,
                     "speaker_summary": summarize_speakers(segments, speakers),
                     "speaker_stats": summarize_speaker_stats(segments, speakers),
+                    "topic_chapters_invalidated": topic_chapters_invalidated,
                 },
             )
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
@@ -501,6 +524,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         generate_chapters(record["segments"]), record
                     )
                     record["topic_chapters"] = chapters
+                    record["topic_chapters_generated"] = True
                     self._save_record(record)
                 if chapters is None:
                     chapters = []
@@ -517,6 +541,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 record = self._load_record()
                 chapters = self._validated_topic_chapters(request.get("chapters"), record)
                 record["topic_chapters"] = chapters
+                record["topic_chapters_generated"] = False
                 self._save_record(record)
             self._send_json(HTTPStatus.OK, {"chapters": chapters})
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
@@ -637,11 +662,20 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         )
                     record["undo_segments"] = record["segments"]
                     record["undo_patches"] = undo_patches
+                    topic_chapters_invalidated = _invalidate_generated_topic_chapters(
+                        record, updated
+                    )
                     record["segments"] = updated
                     self._save_record(record)
+                else:
+                    topic_chapters_invalidated = False
             self._send_json(
                 HTTPStatus.OK,
-                {"segments": updated, "replaced": len(selected_ids)},
+                {
+                    "segments": updated,
+                    "replaced": len(selected_ids),
+                    "topic_chapters_invalidated": topic_chapters_invalidated,
+                },
             )
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"应用修正失败：{error}")
@@ -663,7 +697,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 patches = record.get("undo_patches")
                 if patches is None:
                     # 兼容只保存了旧版整片段撤销快照的转写记录。
-                    record["segments"] = previous
+                    updated_segments = previous
                 else:
                     segments = [dict(segment) for segment in record["segments"]]
                     for group in patches:
@@ -684,14 +718,23 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                             str(group["after_text"]),
                             group["patches"],
                         )
-                    record["segments"] = segments
+                    updated_segments = segments
+
+                topic_chapters_invalidated = _invalidate_generated_topic_chapters(
+                    record, updated_segments
+                )
+                record["segments"] = updated_segments
 
                 record["undo_segments"] = None
                 record["undo_patches"] = None
                 self._save_record(record)
             self._send_json(
                 HTTPStatus.OK,
-                {"segments": record["segments"], "undone": True},
+                {
+                    "segments": record["segments"],
+                    "undone": True,
+                    "topic_chapters_invalidated": topic_chapters_invalidated,
+                },
             )
         except (TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"撤销修正失败：{error}")
@@ -1009,6 +1052,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "audio_duration": None,
                     "meeting_name": "未命名会议",
                     "topic_chapters": None,
+                    "topic_chapters_generated": False,
                 }
             if isinstance(record, list):
                 segments = self._validated_segments(record)
@@ -1022,6 +1066,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "audio_duration": None,
                     "meeting_name": "未命名会议",
                     "topic_chapters": None,
+                    "topic_chapters_generated": False,
                 }
             if not isinstance(record, dict):
                 raise TypeError("已保存的转写记录格式无效")
@@ -1055,6 +1100,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     if record.get("topic_chapters") is not None
                     else None
                 ),
+                "topic_chapters_generated": record.get("topic_chapters_generated") is True,
             }
 
     def _save_record(self, record: dict[str, object]) -> None:

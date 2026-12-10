@@ -324,6 +324,7 @@ function renderTopicChapters() {
 }
 
 function markChaptersChanged() {
+  chapterLoadRevision += 1;
   chaptersDirty = true;
   chapterStatus.classList.remove('is-error');
   renderTopicChapters();
@@ -335,6 +336,7 @@ chapterList.addEventListener('input', (event) => {
   const item = input.closest('[data-chapter-index]');
   const chapter = topicChapters[Number(item.dataset.chapterIndex)];
   chapter.title = input.value;
+  chapterLoadRevision += 1;
   chaptersDirty = true;
   chapterStatus.classList.remove('is-error');
   chapterStatus.classList.add('is-dirty');
@@ -1947,6 +1949,7 @@ async function applyReplacements() {
     previewStatus.textContent = `已修正 ${replaced} 处。`;
     renderSegments();
     scheduleSearch();
+    if (result.topic_chapters_invalidated && !chaptersDirty) await loadTopicChapters();
     setStatus(`已修正 ${replaced} 处，时间戳和说话人信息保持原样。`);
   } catch (error) {
     setStatus(error.message || '修正失败，请重试。', true);
@@ -1967,6 +1970,7 @@ async function undoReplacements() {
     invalidateReplacementPreview();
     renderSegments();
     scheduleSearch();
+    if (result.topic_chapters_invalidated && !chaptersDirty) await loadTopicChapters();
     setStatus('已撤销上次批量修正。');
   } catch (error) {
     setStatus(error.message || '撤销失败，请重试。', true);
@@ -2079,11 +2083,15 @@ function saveTranscript() {
   const snapshot = segments.map(({ start, end, text, speaker, translation, translation_language }) => ({
     start, end, text, speaker, translation: translation || '', translation_language: translation_language || '',
   }));
-  const request = saveQueue.catch(() => {}).then(() => postJson('/api/transcript/save', {
-    segments: snapshot,
-    speakers: [...speakers],
-    speaker_colors: { ...speakerColors },
-  }));
+  const request = saveQueue.catch(() => {}).then(async () => {
+    const result = await postJson('/api/transcript/save', {
+      segments: snapshot,
+      speakers: [...speakers],
+      speaker_colors: { ...speakerColors },
+    });
+    if (result.topic_chapters_invalidated && !chaptersDirty) await loadTopicChapters();
+    return result;
+  });
   saveQueue = request;
   return request.then(() => revision);
 }
