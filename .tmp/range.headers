@@ -1,0 +1,11 @@
+HTTP/1.1 206 Partial Content
+Date: Thu, 10 Dec 2026 16:06:17 GMT
+Server: Apache
+X-Frame-Options: SAMEORIGIN
+Last-Modified: Mon, 10 Apr 2017 09:24:42 GMT
+ETag: "15d3db9-54ccc8b8f0a80"
+Accept-Ranges: bytes
+Content-Length: 1048576
+Content-Range: bytes 0-1048575/22887865
+Content-Type: application/zip
+

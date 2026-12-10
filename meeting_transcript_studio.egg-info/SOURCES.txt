@@ -15,6 +15,7 @@ meeting_transcript_studio.egg-info/requires.txt
 meeting_transcript_studio.egg-info/top_level.txt
 meeting_transcript_studio/action_items/__init__.py
 meeting_transcript_studio/action_items/items.py
+meeting_transcript_studio/selected_audio_clips/__init__.py
 meeting_transcript_studio/speaker_colors/__init__.py
 meeting_transcript_studio/speaker_colors/colors.py
 meeting_transcript_studio/speaker_labels/__init__.py
@@ -38,9 +39,13 @@ tests/test_action_items_transcription.py
 tests/test_action_items_web.py
 tests/test_audio_quote_web.py
 tests/test_cli_smoke.py
+tests/test_selected_audio_clips.py
+tests/test_selected_audio_clips_audio.py
+tests/test_selected_audio_clips_web.py
 tests/test_speaker_colors_web.py
 tests/test_speaker_labels_web.py
 tests/test_speaker_stats.py
 tests/test_speaker_stats_web.py
 tests/test_terminology_correction_web.py
+tests/test_topic_chapters_web.py
 tests/test_transcript_translation_web.py

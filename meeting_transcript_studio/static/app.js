@@ -1579,6 +1579,63 @@ function selectedQuoteRange() {
   return selected.length ? { selected } : null;
 }
 
+function readQuoteRanges(response) {
+  const header = response.headers.get('X-Audio-Quote-Ranges');
+  if (!header) throw new Error('服务端未返回音频摘录边界。');
+  let ranges;
+  try {
+    ranges = JSON.parse(header);
+  } catch {
+    throw new Error('服务端返回的音频摘录边界无效。');
+  }
+  if (!Array.isArray(ranges) || ranges.some((range) => (
+    !Number.isInteger(range.index)
+      || !Number.isFinite(range.source_start)
+      || !Number.isFinite(range.source_end)
+      || !Number.isFinite(range.start)
+      || !Number.isFinite(range.end)
+      || range.source_start < 0
+      || range.source_end <= range.source_start
+      || range.start < 0
+      || range.end <= range.start
+  ))) {
+    throw new Error('服务端返回的音频摘录边界无效。');
+  }
+  return ranges;
+}
+
+function renderQuoteRanges(ranges) {
+  quoteRangeList.replaceChildren();
+  ranges.forEach((range, position) => {
+    const item = document.createElement('li');
+    const title = range.title || `转写第 ${range.index + 1} 段`;
+    item.textContent = `${position + 1}. ${title} · 原文 ${formatQuoteTime(range.source_start)}–${formatQuoteTime(range.source_end)} · 实际截取 ${formatQuoteTime(range.start)}–${formatQuoteTime(range.end)}`;
+    quoteRangeList.append(item);
+  });
+  quoteRanges.hidden = ranges.length === 0;
+}
+
+function quoteFilenameBase(ranges, selection) {
+  const firstRange = ranges[0];
+  const firstIndex = firstRange?.index ?? selection?.selected?.[0];
+  const title = firstRange?.title || (Number.isInteger(firstIndex) ? `发言${firstIndex + 1}` : '会议音频摘录');
+  const safeTitle = title
+    .replace(/[\u0000-\u001f<>:"/\\|?*]/g, '-')
+    .replace(/[. ]+$/g, '')
+    .trim()
+    .slice(0, 48);
+  return `${safeTitle || '会议音频摘录'}-${ranges.length || 1}段`;
+}
+
+function formatQuoteTime(seconds) {
+  const milliseconds = Math.max(0, Math.round(Number(seconds) * 1000));
+  const hours = Math.floor(milliseconds / 3_600_000);
+  const minutes = Math.floor(milliseconds % 3_600_000 / 60_000);
+  const wholeSeconds = Math.floor(milliseconds % 60_000 / 1000);
+  const fraction = milliseconds % 1000;
+  return `${String(hours).padStart(2, '0')}:${String(minutes).padStart(2, '0')}:${String(wholeSeconds).padStart(2, '0')}.${String(fraction).padStart(3, '0')}`;
+}
+
 function updateQuoteSelectionUI() {
   audioQuotePanel.hidden = !audioAvailable;
   const selection = selectedQuoteRange();
