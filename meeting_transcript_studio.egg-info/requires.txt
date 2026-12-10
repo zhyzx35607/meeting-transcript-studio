@@ -1,4 +1,0 @@
-faster-whisper<2,>=1.1
-
-[browser-smoke]
-playwright<2,>=1.50

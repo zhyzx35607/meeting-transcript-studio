@@ -1,2 +1,0 @@
-[console_scripts]
-meeting-transcript-studio = meeting_transcript_studio.cli:main

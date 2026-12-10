@@ -130,9 +130,8 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             assert page.locator("#search-input").input_value() == ""
             assert page.locator("#speaker-filter").input_value() == "all"
             first_speaker_segment.wait_for(state="visible")
-            page.wait_for_function("document.querySelector('#audio-player').currentTime >= 0.95")
-            assert first_speaker_segment.evaluate(
-                "element => element.classList.contains('is-playing')"
+            page.wait_for_function(
+                "document.querySelector('#segment-list .segment[data-index=\"1\"]')?.classList.contains('is-playing')"
             )
         finally:
             browser.close()

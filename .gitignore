@@ -7,3 +7,5 @@ __pycache__/
 .smoke-model-cache/
 .smoke-data/
 .smoke-transcription-response.json
+.tmp/
+*.egg-info/
