@@ -126,6 +126,12 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             assert page.locator("#search-input").input_value() == "不存在的会议原话"
             assert page.locator("#speaker-filter").input_value() == "speaker:甲方"
             assert not first_speaker_segment.is_visible()
+            page.evaluate("""() => {
+                const player = document.querySelector('#audio-player');
+                player.addEventListener('seeked', () => {
+                    window.speakerStatSeekTime = player.currentTime;
+                }, { once: true });
+            }""")
             statistic.click()
             assert page.locator("#search-input").input_value() == ""
             assert page.locator("#speaker-filter").input_value() == "all"
@@ -133,5 +139,8 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             page.wait_for_function(
                 "document.querySelector('#segment-list .segment[data-index=\"1\"]')?.classList.contains('is-playing')"
             )
+            page.wait_for_function("window.speakerStatSeekTime !== undefined")
+            seek_time = page.evaluate("window.speakerStatSeekTime")
+            assert abs(seek_time - 1) < 0.25
         finally:
             browser.close()
