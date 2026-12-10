@@ -103,10 +103,13 @@ def wait_for_segments(page: Page) -> None:
     )
 
 
-def transcript_segments(base_url: str) -> list[dict[str, object]]:
+def transcript_record(base_url: str) -> dict[str, object]:
     with urllib.request.urlopen(f"{base_url}/api/transcript", timeout=10) as response:
-        result = json.loads(response.read())
-    return result["segments"]
+        return json.loads(response.read())
+
+
+def transcript_segments(base_url: str) -> list[dict[str, object]]:
+    return transcript_record(base_url)["segments"]
 
 
 def timestamp(seconds: float) -> str:
@@ -223,15 +226,72 @@ def verify_speaker_labels_filter_replay_rename(page: Page, base_url: str) -> Non
 
     page.locator('.segment[data-index="0"] [data-field="speaker"]').select_option(label="甲方")
     page.locator('.segment[data-index="1"] [data-field="speaker"]').select_option(label="乙方")
+
+    colors = {"甲方": "#1A73E8", "乙方": "#D93025"}
+    for name, color in colors.items():
+        page.locator(f'.speaker-name-row input[data-speaker-color="{name}"]').evaluate(
+            """(input, value) => {
+              input.value = value;
+              input.dispatchEvent(new Event('input', { bubbles: true }));
+              input.dispatchEvent(new Event('change', { bubbles: true }));
+            }""",
+            color,
+        )
+
     page.wait_for_function(
         """async () => {
           const response = await fetch('/api/transcript');
           const record = await response.json();
           return record.segments[0]?.speaker === '甲方'
-            && record.segments[1]?.speaker === '乙方';
+            && record.segments[1]?.speaker === '乙方'
+            && record.speaker_colors?.['甲方'] === '#1A73E8'
+            && record.speaker_colors?.['乙方'] === '#D93025';
         }""",
         timeout=30_000,
     )
+
+    for index, name in enumerate(("甲方", "乙方")):
+        color = colors[name]
+        row = page.locator(f'.segment[data-index="{index}"]')
+        label = row.locator(".segment-speaker-label")
+        assert row.get_attribute("data-speaker") == name
+        assert row.evaluate("row => row.style.getPropertyValue('--speaker-color')") == color
+        assert label.inner_text() == name
+
+        page.locator("#audio-player").evaluate("player => player.pause()")
+        page.locator(f'.segment[data-index="{index}"] .segment-time').click()
+        page.wait_for_function(
+            """({ speaker, text }) => {
+              const player = document.querySelector('#audio-player');
+              const location = document.querySelector('#playback-location');
+              return !player.paused && !location.hidden
+                && document.querySelector('#playback-speaker-name').textContent === speaker
+                && document.querySelector('#playback-location-text').textContent === text;
+            }""",
+            {"speaker": name, "text": str(original[index]["text"])},
+            timeout=15_000,
+        )
+        assert abs(
+            page.locator("#audio-player").evaluate("player => player.currentTime")
+            - float(original[index]["start"])
+        ) < 1.0, f"{name}片段未从对应录音位置开始播放"
+        assert page.locator("#playback-location").evaluate(
+            "element => element.style.getPropertyValue('--speaker-color')"
+        ) == color
+        assert page.locator("#playback-speaker").evaluate(
+            "element => element.style.getPropertyValue('--speaker-color')"
+        ) == color
+        label_background = label.evaluate("element => getComputedStyle(element).backgroundColor")
+        speaker_dot_background = page.locator(".playback-speaker-dot").evaluate(
+            "element => getComputedStyle(element).backgroundColor"
+        )
+        assert label_background == speaker_dot_background, f"{name}的片段标签与播放定位颜色不一致"
+        location_border_color = page.locator("#playback-location").evaluate(
+            "element => getComputedStyle(element).borderLeftColor"
+        )
+        assert location_border_color == speaker_dot_background, (
+            f"{name}的播放定位边框与发言人颜色不一致"
+        )
 
     page.locator("#speaker-filter").select_option(label="甲方")
     rows = page.locator("#segment-list .segment")
@@ -276,7 +336,9 @@ def verify_speaker_labels_filter_replay_rename(page: Page, base_url: str) -> Non
           const response = await fetch('/api/transcript');
           const record = await response.json();
           return record.segments[0]?.speaker === '李明'
-            && !record.segments.some(segment => segment.speaker === '甲方');
+            && !record.segments.some(segment => segment.speaker === '甲方')
+            && record.speaker_colors?.['李明'] === '#1A73E8'
+            && record.speaker_colors?.['乙方'] === '#D93025';
         }""",
         timeout=30_000,
     )
@@ -376,7 +438,8 @@ def run() -> None:
                 assert not page.locator("#undo-correction").is_disabled(), (
                     "重启恢复后应保留上次批量修正的撤销状态"
                 )
-                persisted = transcript_segments(base_url)
+                persisted_record = transcript_record(base_url)
+                persisted = persisted_record["segments"]
                 original_times = [
                     (segment["start"], segment["end"]) for segment in original_segments
                 ]
@@ -386,6 +449,23 @@ def run() -> None:
                 assert persisted_times == original_times, "重启恢复后片段时间戳发生变化"
                 assert persisted[0].get("speaker") == "李明"
                 assert persisted[1].get("speaker") == "乙方"
+                assert persisted_record["speaker_colors"] == {
+                    "李明": "#1A73E8",
+                    "乙方": "#D93025",
+                }
+                assert page.locator(
+                    '.speaker-name-row input[data-speaker-color="李明"]'
+                ).input_value().upper() == "#1A73E8"
+                assert page.locator(
+                    '.speaker-name-row input[data-speaker-color="乙方"]'
+                ).input_value().upper() == "#D93025"
+                assert page.locator('.segment[data-index="0"]').evaluate(
+                    "row => row.style.getPropertyValue('--speaker-color')"
+                ) == "#1A73E8"
+                assert (
+                    page.locator('.segment[data-index="0"] .segment-speaker-label').inner_text()
+                    == "李明"
+                )
                 persisted_text = " ".join(str(segment["text"]) for segment in persisted)
                 assert persisted_text.casefold().count("aurora") == 1
                 assert persisted_text.casefold().count("orion") == 1
@@ -411,7 +491,7 @@ def run() -> None:
 
     print(
         "通过：真实录音转写、搜索定位、选择性修订、撤销、发言人标注与筛选回听、"
-        "改名后 TXT/SRT 导出和重启恢复。"
+        "颜色保存与转写/播放定位一致、改名后颜色恢复、TXT/SRT 导出和重启恢复。"
     )
 
 
