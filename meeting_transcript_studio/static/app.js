@@ -67,6 +67,7 @@ const selectedQuoteSegments = new Set();
 const selectedTranslationSegments = new Set();
 const speakers = [];
 const speakerColors = {};
+let speakerStats = null;
 const speakerColorPalette = ['#C96F57', '#4F7C91', '#8B6EAD', '#7B8E46', '#B2783D', '#4D8A78', '#B15F82', '#6B75A8'];
 let actionItems = [];
 let mediaUrl = null;
@@ -152,6 +153,7 @@ async function loadFile(file) {
   segmentList.inert = false;
   selectedQuoteSegments.clear();
   audioAvailable = false;
+  speakerStats = null;
   if (transcriptionAbort) transcriptionAbort.abort();
   transcriptionAbort = new AbortController();
 
@@ -202,6 +204,9 @@ async function loadFile(file) {
       editing: false,
     }));
     audioAvailable = !Array.isArray(result) && result.audio_available === true;
+    speakerStats = !Array.isArray(result) && Array.isArray(result.speaker_stats)
+      ? result.speaker_stats
+      : null;
     mergeSpeakerNames([]);
     undoButton.disabled = true;
     renderSegments();
@@ -505,33 +510,104 @@ function renderSpeakerControls() {
 }
 
 function renderSpeakerSummary() {
-  const totals = new Map(speakers.map((name) => [name, { count: 0, duration: 0 }]));
-  const unlabeled = { count: 0, duration: 0 };
-  for (const segment of segments) {
-    const duration = Math.max(0, Number(segment.end) - Number(segment.start));
-    const total = segment.speaker ? totals.get(segment.speaker) : unlabeled;
-    if (!total) continue;
-    total.count += 1;
-    total.duration += Number.isFinite(duration) ? duration : 0;
-  }
-  const entries = [...totals.entries()].map(([name, total]) => ({ name, ...total }));
-  entries.push({ name: '未标注', ...unlabeled });
+  const entries = speakerStats || calculateSpeakerStats();
   speakerSummary.replaceChildren();
   for (const entry of entries) {
-    const item = document.createElement('span');
-    item.className = 'speaker-summary-item';
-    if (entry.name !== '未标注') {
+    const isUnlabeled = typeof entry.speaker !== 'string' || !entry.speaker;
+    const name = isUnlabeled ? '未标注' : entry.speaker;
+    const item = document.createElement('button');
+    item.className = 'speaker-stat-item';
+    item.type = 'button';
+    item.disabled = Number(entry.count) <= 0;
+    item.dataset.speakerStat = isUnlabeled ? '' : name;
+    if (isUnlabeled) item.dataset.speakerStatUnlabeled = 'true';
+    item.setAttribute('aria-label', `${name}，发言时长 ${formatDuration(Number(entry.duration_seconds))}，${entry.count} 轮，占总时长 ${formatShare(entry.duration_share)}，占总轮次 ${formatShare(entry.count_share)}；点击定位第一段`);
+    if (!isUnlabeled) {
       const dot = document.createElement('span');
       dot.className = 'speaker-color-dot';
-      dot.style.backgroundColor = getSpeakerColor(entry.name);
+      dot.style.backgroundColor = getSpeakerColor(name);
+      item.append(dot);
+    } else {
+      const dot = document.createElement('span');
+      dot.className = 'speaker-color-dot';
+      dot.style.backgroundColor = '#a3a79d';
       item.append(dot);
     }
     const label = document.createElement('span');
-    label.textContent = `${entry.name} · ${entry.count} 段 · ${formatDuration(entry.duration)}`;
-    item.append(label);
+    label.className = 'speaker-stat-name';
+    label.textContent = name;
+    const duration = speakerStatValue(`时长 ${formatDuration(Number(entry.duration_seconds))}`);
+    const turns = speakerStatValue(`轮次 ${entry.count}`);
+    const durationShare = speakerStatValue(`时长占比 ${formatShare(entry.duration_share)}`);
+    durationShare.classList.add('speaker-stat-share');
+    const countShare = speakerStatValue(`轮次占比 ${formatShare(entry.count_share)}`);
+    countShare.classList.add('speaker-stat-share');
+    item.append(label, duration, turns, durationShare, countShare);
     speakerSummary.append(item);
   }
 }
+
+function calculateSpeakerStats() {
+  const names = [...new Set([...speakers, ...segments.map((segment) => segment.speaker).filter(Boolean)])];
+  const totals = new Map(names.map((name) => [name, { speaker: name, count: 0, duration_seconds: 0 }]));
+  totals.set(null, { speaker: null, count: 0, duration_seconds: 0 });
+  let totalCount = 0;
+  let totalDuration = 0;
+  for (const segment of segments) {
+    const name = segment.speaker || null;
+    const row = totals.get(name) || { speaker: name, count: 0, duration_seconds: 0 };
+    const duration = Math.max(0, Number(segment.end) - Number(segment.start));
+    row.count += 1;
+    row.duration_seconds += Number.isFinite(duration) ? duration : 0;
+    totals.set(name, row);
+    totalCount += 1;
+    totalDuration += Number.isFinite(duration) ? Math.max(0, duration) : 0;
+  }
+  return [...totals.values()].map((entry) => ({
+    ...entry,
+    duration_share: totalDuration ? entry.duration_seconds / totalDuration : 0,
+    count_share: totalCount ? entry.count / totalCount : 0,
+  }));
+}
+
+function speakerStatValue(text) {
+  const value = document.createElement('span');
+  value.className = 'speaker-stat-value';
+  value.textContent = text;
+  return value;
+}
+
+function formatShare(value) {
+  const share = Number(value);
+  return `${(Number.isFinite(share) ? Math.max(0, share) * 100 : 0).toFixed(1)}%`;
+}
+
+function invalidateSpeakerStats() {
+  speakerStats = null;
+}
+
+speakerSummary.addEventListener('click', (event) => {
+  const button = event.target.closest('.speaker-stat-item');
+  if (!button) return;
+  const speaker = button.dataset.speakerStatUnlabeled === 'true' ? '' : button.dataset.speakerStat;
+  const index = segments.findIndex((segment) => (segment.speaker || '') === speaker);
+  if (index < 0) return;
+  if (speakerFilter.value !== 'all') speakerFilter.value = 'all';
+  if (searchInput.value) {
+    searchInput.value = '';
+    scheduleSearch();
+  } else {
+    updateSearchVisibility();
+  }
+  const target = segmentList.querySelector(`[data-index="${index}"]`);
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (target) {
+    target.classList.remove('is-stat-target');
+    requestAnimationFrame(() => target.classList.add('is-stat-target'));
+    window.setTimeout(() => target.classList.remove('is-stat-target'), 1500);
+  }
+  seekTo(segments[index].start);
+});
 
 function updateSpeakerSelectionUI() {
   speakerSelectionCount.textContent = `已选择 ${selectedSpeakerSegments.size} 段`;
@@ -563,6 +639,7 @@ function addSpeaker() {
     return;
   }
   speakers.push(name);
+  invalidateSpeakerStats();
   speakerNameInput.value = '';
   renderSegments();
   scheduleSave();
@@ -596,6 +673,7 @@ speakerList.addEventListener('click', (event) => {
   segments.forEach((segment) => {
     if (segment.speaker === previous) segment.speaker = next;
   });
+  invalidateSpeakerStats();
   if (speakerFilter.value === `speaker:${previous}`) speakerFilter.value = `speaker:${next}`;
   if (bulkSpeaker.value === previous) bulkSpeaker.value = next;
   renderSegments();
@@ -631,6 +709,7 @@ applySpeakerButton.addEventListener('click', () => {
   selected.forEach((index) => {
     if (segments[index]) segments[index].speaker = name;
   });
+  invalidateSpeakerStats();
   selectedSpeakerSegments.clear();
   renderSegments();
   scheduleSave();
@@ -681,7 +760,11 @@ segmentList.addEventListener('input', (event) => {
   if (field === 'translation') segment.translation = event.target.value;
   if (field === 'start' || field === 'end') {
     const parsed = parseTimestamp(event.target.value);
-    if (parsed !== null) segment[field] = parsed;
+    if (parsed !== null) {
+      segment[field] = parsed;
+      invalidateSpeakerStats();
+      renderSpeakerSummary();
+    }
     invalidateQuotePreview();
     updateQuoteSelectionUI();
   }
@@ -723,6 +806,7 @@ segmentList.addEventListener('change', (event) => {
     const row = event.target.closest('.segment');
     const segment = segments[Number(row.dataset.index)];
     segment.speaker = event.target.value;
+    invalidateSpeakerStats();
     updateSegmentSpeakerLabel(row, segment.speaker);
     invalidateReplacementPreview();
     renderSpeakerSummary();
@@ -743,6 +827,8 @@ segmentList.addEventListener('change', (event) => {
   segment[field] = parsed;
   event.target.value = formatPreciseTime(parsed);
   row.querySelector('.segment-time').textContent = formatTimestamp(segment.start);
+  invalidateSpeakerStats();
+  renderSpeakerSummary();
   invalidateQuotePreview();
   updateQuoteSelectionUI();
   invalidateReplacementPreview();
@@ -1293,6 +1379,7 @@ async function splitSegment(index, editor) {
 
   invalidateQuotePreview();
   selectedQuoteSegments.clear();
+  invalidateSpeakerStats();
   segments.splice(index, 1,
     { ...current, text: firstText, end: splitTime, translation: '', translation_language: '', editing: false, translationEditing: false },
     { ...current, text: secondText, start: splitTime, translation: '', translation_language: '', editing: false, translationEditing: false },
@@ -1661,6 +1748,7 @@ async function undoReplacements() {
 
 function replaceCurrentSegments(receivedSegments) {
   invalidateQuotePreview();
+  invalidateSpeakerStats();
   selectedQuoteSegments.clear();
   selectedTranslationSegments.clear();
   segments.splice(0, segments.length, ...receivedSegments.map((segment) => ({
@@ -1721,6 +1809,7 @@ async function restoreTranscript() {
     restoreSpeakerColors(result.speaker_colors);
     speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : []));
     replaceCurrentSegments(result.segments);
+    speakerStats = Array.isArray(result.speaker_stats) ? result.speaker_stats : null;
     undoButton.disabled = result.can_undo !== true;
     transcriptCard.hidden = !segments.length;
     renderSegments();

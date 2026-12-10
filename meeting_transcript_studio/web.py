@@ -41,6 +41,7 @@ from .audio_quotes import (
 from .exporters import render_bilingual_subtitles, render_export
 from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
+from .speaker_stats import summarize_speaker_stats
 from .term_corrections import apply_selected_replacements, preview_replacements
 from .transcript_search import search_transcript
 from .transcript_translation import TranslationError, translate_segments
@@ -205,6 +206,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "speakers": record["speakers"],
                     "speaker_colors": record["speaker_colors"],
                     "speaker_summary": summarize_speakers(
+                        segments,
+                        record["speakers"] if not speaker_filters else list_speakers(segments),
+                    ),
+                    "speaker_stats": summarize_speaker_stats(
                         segments,
                         record["speakers"] if not speaker_filters else list_speakers(segments),
                     ),
@@ -435,6 +440,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "segments": segments,
                     "speakers": record["speakers"],
                     "speaker_colors": record["speaker_colors"],
+                    "speaker_stats": summarize_speaker_stats(segments, record["speakers"]),
                     "audio_available": True,
                     "meeting_name": meeting_name,
                 },
@@ -469,6 +475,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "speakers": speakers,
                     "speaker_colors": speaker_colors,
                     "speaker_summary": summarize_speakers(segments, speakers),
+                    "speaker_stats": summarize_speaker_stats(segments, speakers),
                 },
             )
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
