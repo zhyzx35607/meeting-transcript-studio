@@ -226,23 +226,28 @@
         <section class="audio-quote-panel" id="audio-quote-panel" aria-labelledby="audio-quote-title" hidden>
           <div class="audio-quote-heading">
             <div>
-              <h3 id="audio-quote-title">导出音频摘录</h3>
-              <p>在下方勾选连续发言，可预听范围并下载 M4A 音频和文字说明。</p>
+              <h3 id="audio-quote-title">剪出这段原声</h3>
+              <p>勾选任意几段关键发言，按勾选顺序试听并拼成一条精华音频。</p>
             </div>
-            <span class="quote-selection-count" id="quote-selection-count" aria-live="polite">已选择 0 段</span>
+            <span class="quote-selection-count" id="quote-selection-count" aria-live="polite">已选择 0 段，按勾选顺序导出</span>
           </div>
+          <div class="quote-title-list" id="quote-title-list" aria-label="所选发言标题"></div>
           <div class="audio-quote-tools">
-            <label class="quote-padding-field" for="quote-before">起点留白
+            <label class="quote-padding-field" for="quote-before">每段开头留白
               <input id="quote-before" type="number" min="0" max="5" step="0.1" value="0" /> 秒
             </label>
-            <label class="quote-padding-field" for="quote-after">终点留白
+            <label class="quote-padding-field" for="quote-after">每段结尾留白
               <input id="quote-after" type="number" min="0" max="5" step="0.1" value="0" /> 秒
             </label>
             <button class="button button-outline" id="preview-quote" type="button" disabled>生成预听</button>
-            <button class="button button-dark" id="download-quote" type="button" hidden disabled>下载 M4A</button>
-            <button class="button button-outline" id="download-quote-note" type="button" disabled>下载文字说明</button>
+            <button class="button button-dark" id="download-quote" type="button" hidden disabled>下载原声和 Markdown 摘录</button>
+            <button class="button button-outline" id="download-quote-note" type="button" disabled>只下载 Markdown 摘录</button>
             <audio class="quote-preview" id="quote-preview-audio" controls preload="metadata" hidden></audio>
-            <span class="quote-status" id="quote-status" aria-live="polite">在转写列表中勾选连续片段。</span>
+            <span class="quote-status" id="quote-status" aria-live="polite">在转写列表中勾选要摘录的发言。</span>
+          </div>
+          <div class="quote-ranges" id="quote-ranges" hidden>
+            <strong>实际截取边界</strong>
+            <ol id="quote-range-list"></ol>
           </div>
         </section>
         <div class="segment-list" id="segment-list" aria-live="polite"></div>

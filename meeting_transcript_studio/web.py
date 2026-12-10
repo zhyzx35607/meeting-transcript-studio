@@ -40,6 +40,13 @@ from .audio_quotes import (
     render_quote_note,
 )
 from .exporters import render_bilingual_subtitles, render_export
+from .selected_audio_clips import (
+    SelectedAudioClipError,
+    SelectedClip,
+    map_selected_segments,
+    render_selected_audio,
+    render_selected_note,
+)
 from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
 from .speaker_stats import summarize_speaker_stats
@@ -835,16 +842,35 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
     def _audio_quote(self) -> None:
         try:
             request = self._read_json_request()
-            start_index = request.get("start_index", request.get("segment_index"))
-            end_index = request.get("end_index", start_index)
             format_name = request.get("format", "m4a")
             if format_name not in {"m4a", "note"}:
-                raise ValueError("摘录格式仅支持 M4A 音频或 TXT 说明")
+                raise ValueError("摘录格式仅支持 M4A 音频或 Markdown 文字说明")
             before = self._quote_padding(request.get("before_seconds", 0), "起点")
             after = self._quote_padding(request.get("after_seconds", 0), "终点")
+            indices = request.get("selected_indices")
+            legacy_range: tuple[int, int] | None = None
+            if indices is None:
+                # 兼容旧版界面发来的连续片段范围。
+                start_index = request.get("start_index", request.get("segment_index"))
+                end_index = request.get("end_index", start_index)
+                if (
+                    not isinstance(start_index, int)
+                    or isinstance(start_index, bool)
+                    or not isinstance(end_index, int)
+                    or isinstance(end_index, bool)
+                    or end_index < start_index
+                ):
+                    raise ValueError("请选择有效的转写片段。")
+                indices = list(range(start_index, end_index + 1))
+                legacy_range = (start_index, end_index)
+            if not isinstance(indices, list):
+                raise TypeError("所选转写片段格式无效。")
+            titles = request.get("titles")
+            if titles is not None and not isinstance(titles, list):
+                raise ValueError("片段标题格式无效。")
             self.server.transcript_path.parent.mkdir(parents=True, exist_ok=True)
             with tempfile.TemporaryDirectory(
-                prefix="meeting-audio-quote-", dir=self.server.transcript_path.parent
+                prefix="meeting-audio-clips-", dir=self.server.transcript_path.parent
             ) as directory:
                 with self.server.transcript_lock:
                     record = self._load_record()
@@ -853,24 +879,50 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         raise ValueError("没有可用的源录音，请重新导入并转写文件")
                     segments = record["segments"]
                     duration = record["audio_duration"]
-                    quote_start, quote_end = map_segments_to_range(
-                        segments, start_index, end_index, duration, before, after
-                    )
-                    selected_segments = segments[start_index : end_index + 1]
-                    if format_name == "note":
-                        note = render_quote_note(
-                            record["meeting_name"], selected_segments, quote_start, quote_end
+                    if legacy_range is not None:
+                        quote_start, quote_end = map_segments_to_range(
+                            segments,
+                            legacy_range[0],
+                            legacy_range[1],
+                            duration,
+                            before,
+                            after,
+                        )
+                        clips = None
+                        note = (
+                            render_quote_note(
+                                record["meeting_name"],
+                                segments[legacy_range[0] : legacy_range[1] + 1],
+                                quote_start,
+                                quote_end,
+                            )
+                            if format_name == "note"
+                            else None
                         )
                     else:
-                        note = None
+                        quote_start = quote_end = 0.0
+                        clips = map_selected_segments(
+                            segments, indices, duration, before, after, titles=titles
+                        )
+                        note = (
+                            render_selected_note(record["meeting_name"], clips)
+                            if format_name == "note"
+                            else None
+                        )
+                    if format_name == "m4a":
                         snapshot_path = Path(directory) / source_path.name
                         os.link(source_path, snapshot_path)
 
                 if format_name == "note":
                     content = note.encode("utf-8")
                     self.send_response(HTTPStatus.OK)
-                    self.send_header("Content-Type", "text/plain; charset=utf-8")
-                    self.send_header("Content-Disposition", 'attachment; filename="quote-note.txt"')
+                    if legacy_range is not None:
+                        self.send_header("Content-Type", "text/plain; charset=utf-8")
+                        self.send_header("Content-Disposition", 'attachment; filename="quote-note.txt"')
+                    else:
+                        self.send_header("Content-Type", "text/markdown; charset=utf-8")
+                        self.send_header("Content-Disposition", 'attachment; filename="meeting-audio-clips.md"')
+                        self._send_quote_range_headers(clips)
                     self.send_header("Content-Length", str(len(content)))
                     self.send_header("X-Content-Type-Options", "nosniff")
                     self.end_headers()
@@ -878,19 +930,25 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     return
 
                 output_path = Path(directory) / "quote.m4a"
-                render_m4a_quote(snapshot_path, quote_start, quote_end, output_path)
+                if legacy_range is not None:
+                    render_m4a_quote(snapshot_path, quote_start, quote_end, output_path)
+                else:
+                    render_selected_audio(snapshot_path, clips, output_path)
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "audio/mp4")
-                self.send_header(
-                    "Content-Disposition",
-                    f'attachment; filename="quote-{start_index + 1:03d}-{end_index + 1:03d}.m4a"',
-                )
+                if legacy_range is not None:
+                    filename = f'quote-{legacy_range[0] + 1:03d}-{legacy_range[1] + 1:03d}.m4a'
+                else:
+                    filename = "meeting-audio-clips.m4a"
+                    self._send_quote_range_headers(clips)
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
                 self.send_header("Content-Length", str(output_path.stat().st_size))
                 self.send_header("X-Content-Type-Options", "nosniff")
                 self.end_headers()
                 with output_path.open("rb") as audio_file:
                     shutil.copyfileobj(audio_file, self.wfile, length=READ_CHUNK_SIZE)
         except (
+            SelectedAudioClipError,
             AudioQuoteError,
             json.JSONDecodeError,
             UnicodeDecodeError,
@@ -900,6 +958,23 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"音频摘录导出失败：{error}")
+
+    def _send_quote_range_headers(self, clips: list[SelectedClip]) -> None:
+        boundaries = [
+            {
+                "index": clip.segment_indices[0],
+                "source_start": clip.source_start,
+                "source_end": clip.source_end,
+                "start": clip.start,
+                "end": clip.end,
+                "title": clip.title,
+            }
+            for clip in clips
+        ]
+        self.send_header(
+            "X-Audio-Quote-Ranges",
+            json.dumps(boundaries, ensure_ascii=True, separators=(",", ":")),
+        )
 
     @staticmethod
     def _quote_padding(value: object, label: str) -> float:

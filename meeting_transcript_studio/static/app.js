@@ -59,6 +59,9 @@ const quoteDownloadButton = document.querySelector('#download-quote');
 const quoteNoteButton = document.querySelector('#download-quote-note');
 const quoteStatus = document.querySelector('#quote-status');
 const quotePreviewAudio = document.querySelector('#quote-preview-audio');
+const quoteTitleList = document.querySelector('#quote-title-list');
+const quoteRanges = document.querySelector('#quote-ranges');
+const quoteRangeList = document.querySelector('#quote-range-list');
 const actionItemsSuggestButton = document.querySelector('#action-items-suggest');
 const actionItemCandidatesPanel = document.querySelector('#action-item-candidates');
 const actionItemCandidatesStatus = document.querySelector('#action-item-candidates-status');
@@ -74,6 +77,7 @@ const actionItemsExportCsv = document.querySelector('#action-items-export-csv');
 const segments = [];
 const selectedSpeakerSegments = new Set();
 const selectedQuoteSegments = new Set();
+const selectedQuoteTitles = new Map();
 const selectedTranslationSegments = new Set();
 const speakers = [];
 const speakerColors = {};
@@ -1026,7 +1030,10 @@ segmentList.addEventListener('change', (event) => {
   if (event.target.matches('[data-quote-select]')) {
     const index = Number(event.target.dataset.quoteSelect);
     if (event.target.checked) selectedQuoteSegments.add(index);
-    else selectedQuoteSegments.delete(index);
+    else {
+      selectedQuoteSegments.delete(index);
+      selectedQuoteTitles.delete(index);
+    }
     invalidateQuotePreview();
     quoteStatus.textContent = '';
     updateQuoteSelectionUI();
@@ -1568,36 +1575,46 @@ function updateActionItemExportLinks() {
 }
 
 function selectedQuoteRange() {
-  const selected = [...selectedQuoteSegments].sort((left, right) => left - right);
-  if (!selected.length) return null;
-  if (selected.some((index, position) => position > 0 && index !== selected[position - 1] + 1)) {
-    return null;
-  }
-  return { startIndex: selected[0], endIndex: selected[selected.length - 1], selected };
+  const selected = [...selectedQuoteSegments].filter((index) => segments[index]);
+  return selected.length ? { selected } : null;
 }
 
 function updateQuoteSelectionUI() {
   audioQuotePanel.hidden = !audioAvailable;
   const selection = selectedQuoteRange();
-  quoteSelectionCount.textContent = `已选择 ${selectedQuoteSegments.size} 段`;
+  quoteSelectionCount.textContent = `已选择 ${selectedQuoteSegments.size} 段，按勾选顺序导出`;
+  quoteTitleList.replaceChildren();
+  quoteTitleList.hidden = !selection;
+  selection?.selected.forEach((index, position) => {
+    const label = document.createElement('label');
+    label.className = 'quote-title-item';
+    const caption = document.createElement('span');
+    caption.textContent = `第 ${position + 1} 段标题`;
+    const input = document.createElement('input');
+    input.type = 'text';
+    input.maxLength = 80;
+    input.value = selectedQuoteTitles.get(index) ?? '';
+    input.placeholder = `发言 ${index + 1}`;
+    input.dataset.quoteTitle = String(index);
+    input.setAttribute('aria-label', `第 ${position + 1} 段音频标题`);
+    label.append(caption, input);
+    quoteTitleList.append(label);
+  });
   quotePreviewButton.disabled = !audioAvailable || !selection;
   quoteNoteButton.disabled = !audioAvailable || !selection;
-  if (selectedQuoteSegments.size && !selection) {
-    quoteStatus.textContent = '请选择连续的转写片段。';
-  } else if (!selectedQuoteSegments.size && !quotePreview) {
-    quoteStatus.textContent = '在转写列表中勾选连续片段。';
+  if (!selection && !quotePreview) {
+    quoteStatus.textContent = '在转写列表中勾选要摘录的发言。';
   }
   quoteDownloadButton.disabled = !quotePreview || !isCurrentQuotePreview(selection);
 }
 
 function currentQuoteSignature(selection) {
-  return selection.selected.map((index) => `${segments[index].start}:${segments[index].end}`).join('|');
+  return selection.selected.map((index) => `${index}:${segments[index].start}:${segments[index].end}:${segments[index].text}`).join('|');
 }
 
 function isCurrentQuotePreview(selection = selectedQuoteRange()) {
   return Boolean(quotePreview && selection
-    && quotePreview.startIndex === selection.startIndex
-    && quotePreview.endIndex === selection.endIndex
+    && quotePreview.indices.join(',') === selection.selected.join(',')
     && quotePreview.before === quoteBeforeInput.value
     && quotePreview.after === quoteAfterInput.value
     && quotePreview.signature === currentQuoteSignature(selection));
@@ -1612,6 +1629,8 @@ function clearAudioQuotePreview() {
   quotePreviewAudio.hidden = true;
   quoteDownloadButton.hidden = true;
   quoteDownloadButton.disabled = true;
+  quoteRanges.hidden = true;
+  quoteRangeList.replaceChildren();
 }
 
 function invalidateQuotePreview() {
@@ -1628,13 +1647,19 @@ function quotePayload(selection, format) {
     throw new Error('首尾留白须为 0 至 5 秒。');
   }
   return {
-    start_index: selection.startIndex,
-    end_index: selection.endIndex,
+    selected_indices: selection.selected,
+    titles: selection.selected.map((index) => selectedQuoteTitles.get(index) || ''),
     before_seconds: before,
     after_seconds: after,
     format,
   };
 }
+
+quoteTitleList.addEventListener('input', (event) => {
+  if (event.target.matches('[data-quote-title]')) {
+    selectedQuoteTitles.set(Number(event.target.dataset.quoteTitle), event.target.value.trim());
+  }
+});
 
 quoteBeforeInput.addEventListener('input', quotePaddingChanged);
 quoteAfterInput.addEventListener('input', quotePaddingChanged);
@@ -1655,7 +1680,7 @@ async function createAudioQuotePreview() {
   }
   const selection = selectedQuoteRange();
   if (!selection) {
-    quoteStatus.textContent = '请选择连续的转写片段。';
+    quoteStatus.textContent = '请先勾选要摘录的发言。';
     return;
   }
   let payload;
@@ -1683,13 +1708,14 @@ async function createAudioQuotePreview() {
       throw new Error(result.detail || result.error || '音频摘录生成失败。');
     }
     const blob = await response.blob();
+    const ranges = readQuoteRanges(response);
     if (requestRevision !== quoteRequestRevision) return;
     clearAudioQuotePreview();
     const url = URL.createObjectURL(blob);
     quotePreview = {
       url,
-      startIndex: selection.startIndex,
-      endIndex: selection.endIndex,
+      indices: [...selection.selected],
+      ranges,
       before: quoteBeforeInput.value,
       after: quoteAfterInput.value,
       signature: currentQuoteSignature(selection),
@@ -1697,7 +1723,8 @@ async function createAudioQuotePreview() {
     quotePreviewAudio.src = url;
     quotePreviewAudio.hidden = false;
     quoteDownloadButton.hidden = false;
-    quoteStatus.textContent = '已生成所选范围，可预听或下载 M4A。';
+    renderQuoteRanges(ranges);
+    quoteStatus.textContent = '已按勾选顺序生成原声，可试听并下载音频和 Markdown 摘录。';
     updateQuoteSelectionUI();
   } catch (error) {
     if (requestRevision !== quoteRequestRevision) return;
@@ -1710,16 +1737,16 @@ async function createAudioQuotePreview() {
   }
 }
 
-function downloadAudioQuote() {
+async function downloadAudioQuote() {
   const selection = selectedQuoteRange();
   if (!quotePreview || !isCurrentQuotePreview(selection)) return;
-  downloadUrl(quotePreview.url, `会议音频摘录-${String(selection.startIndex + 1).padStart(3, '0')}-${String(selection.endIndex + 1).padStart(3, '0')}.m4a`);
+  const filenameBase = quoteFilenameBase(quotePreview.ranges, selection);
+  await downloadAudioQuoteNote(selection, `${filenameBase}.md`, quotePreview.url, `${filenameBase}.m4a`);
 }
 
-async function downloadAudioQuoteNote() {
-  const selection = selectedQuoteRange();
+async function downloadAudioQuoteNote(selection = selectedQuoteRange(), filename = '', audioUrl = '', audioFilename = '') {
   if (!selection) {
-    quoteStatus.textContent = '请选择连续的转写片段。';
+    quoteStatus.textContent = '请先勾选要摘录的发言。';
     return;
   }
   let payload;
@@ -1746,8 +1773,14 @@ async function downloadAudioQuoteNote() {
     }
     const blob = await response.blob();
     if (requestRevision !== quoteRequestRevision) return;
-    downloadUrl(URL.createObjectURL(blob), '会议音频摘录说明.txt', true);
-    quoteStatus.textContent = '已下载中文摘录说明。';
+    const ranges = readQuoteRanges(response);
+    if (ranges.length) renderQuoteRanges(ranges);
+    const filenameBase = filename || quoteFilenameBase(ranges, selection);
+    if (audioUrl && isCurrentQuotePreview(selection)) downloadUrl(audioUrl, audioFilename || `${filenameBase}.m4a`);
+    downloadUrl(URL.createObjectURL(blob), filename || `${filenameBase}.md`, true);
+    quoteStatus.textContent = audioUrl
+      ? '已下载原声和 Markdown 摘录。'
+      : '已下载 Markdown 文字摘录。';
   } catch (error) {
     if (requestRevision !== quoteRequestRevision) return;
     quoteStatus.textContent = error.message || '文字说明生成失败，请重试。';
