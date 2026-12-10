@@ -18,6 +18,12 @@ const segmentCount = document.querySelector('#segment-count');
 const chapterList = document.querySelector('#chapter-list');
 const chapterEmpty = document.querySelector('#chapter-empty');
 const chapterStatus = document.querySelector('#chapter-status');
+const chapterCreateForm = document.querySelector('#chapter-create-form');
+const newChapterTitle = document.querySelector('#new-chapter-title');
+const addChapterMarkerButton = document.querySelector('#add-chapter-marker');
+const topicChapterList = document.querySelector('#topic-chapter-list');
+const topicChapterEmpty = document.querySelector('#topic-chapter-empty');
+const topicChapterStatus = document.querySelector('#topic-chapter-status');
 const saveChaptersButton = document.querySelector('#save-chapters');
 const searchInput = document.querySelector('#search-input');
 const searchCount = document.querySelector('#search-count');
@@ -107,8 +113,10 @@ let mediaRevision = 0;
 let transcriptionAbort = null;
 let audioAvailable = false;
 let quoteRequestRevision = 0;
-let topicChapters = [];
+let chapterMarkers = [];
 let chapterLoadRevision = 0;
+let topicChapters = [];
+let topicChapterLoadRevision = 0;
 let chaptersDirty = false;
 
 for (const player of [audioPlayer, videoPlayer]) {
@@ -160,8 +168,11 @@ async function loadFile(file) {
   }
   const revision = ++uploadRevision;
   chapterLoadRevision += 1;
+  topicChapterLoadRevision += 1;
+  chapterMarkers = [];
   topicChapters = [];
   chaptersDirty = false;
+  renderChapterMarkers();
   renderTopicChapters();
   mediaRevision += 1;
   invalidateQuotePreview();
@@ -236,6 +247,7 @@ async function loadFile(file) {
     renderSegments();
     await refreshActionItems();
     await loadTopicChapters();
+    await loadChapterMarkers();
     setStatus(`转写完成，共 ${segments.length} 段。`);
   } catch (error) {
     if (revision !== uploadRevision || error.name === 'AbortError') return;
@@ -244,12 +256,12 @@ async function loadFile(file) {
 }
 
 async function loadTopicChapters() {
-  const requestRevision = ++chapterLoadRevision;
+  const requestRevision = ++topicChapterLoadRevision;
   const meetingRevision = uploadRevision;
-  chapterStatus.textContent = '正在读取议题章节…';
+  topicChapterStatus.textContent = '正在读取议题章节…';
   try {
     const result = await getJson('/api/topic-chapters');
-    if (requestRevision !== chapterLoadRevision || meetingRevision !== uploadRevision) return;
+    if (requestRevision !== topicChapterLoadRevision || meetingRevision !== uploadRevision) return;
     topicChapters = (Array.isArray(result.chapters) ? result.chapters : []).map((chapter) => ({
       title: String(chapter.title ?? '').trim(),
       start: Number(chapter.start),
@@ -257,17 +269,17 @@ async function loadTopicChapters() {
     })).filter((chapter) => chapter.title && Number.isFinite(chapter.start) && Number.isFinite(chapter.end) && chapter.start < chapter.end);
     chaptersDirty = false;
     renderTopicChapters();
-    chapterStatus.classList.remove('is-error');
-    chapterStatus.textContent = topicChapters.length ? `已载入 ${topicChapters.length} 个议题章节。` : '当前转写没有可生成的议题章节。';
+    topicChapterStatus.classList.remove('is-error');
+    topicChapterStatus.textContent = topicChapters.length ? `已载入 ${topicChapters.length} 个议题章节。` : '当前转写没有可生成的议题章节。';
   } catch (error) {
-    if (requestRevision !== chapterLoadRevision || meetingRevision !== uploadRevision) return;
-    chapterStatus.textContent = error.message || '读取议题章节失败。';
-    chapterStatus.classList.add('is-error');
+    if (requestRevision !== topicChapterLoadRevision || meetingRevision !== uploadRevision) return;
+    topicChapterStatus.textContent = error.message || '读取议题章节失败。';
+    topicChapterStatus.classList.add('is-error');
   }
 }
 
 function renderTopicChapters() {
-  chapterList.replaceChildren();
+  topicChapterList.replaceChildren();
   topicChapters.forEach((chapter, index) => {
     const item = document.createElement('li');
     item.className = 'chapter-item';
@@ -288,9 +300,9 @@ function renderTopicChapters() {
     seekButton.className = 'chapter-seek';
     seekButton.type = 'button';
     seekButton.dataset.chapterAction = 'seek';
-    seekButton.textContent = formatTimestamp(chapter.start);
+    seekButton.textContent = formatChapterTimestamp(chapter.start);
     seekButton.title = '跳转到章节起点并播放';
-    seekButton.setAttribute('aria-label', `跳转到第 ${index + 1} 个议题章节 ${formatTimestamp(chapter.start)}`);
+    seekButton.setAttribute('aria-label', `跳转到第 ${index + 1} 个议题章节 ${formatChapterTimestamp(chapter.start)}`);
     heading.append(seekButton);
     item.append(heading);
 
@@ -328,35 +340,35 @@ function renderTopicChapters() {
       actions.append(mergeButton);
     }
     item.append(actions);
-    chapterList.append(item);
+    topicChapterList.append(item);
   });
-  chapterEmpty.hidden = topicChapters.length > 0;
+  topicChapterEmpty.hidden = topicChapters.length > 0;
   saveChaptersButton.disabled = !topicChapters.length;
-  chapterStatus.classList.toggle('is-dirty', chaptersDirty);
-  if (chaptersDirty) chapterStatus.textContent = '有未保存的章节修改。';
+  topicChapterStatus.classList.toggle('is-dirty', chaptersDirty);
+  if (chaptersDirty) topicChapterStatus.textContent = '有未保存的章节修改。';
 }
 
 function markChaptersChanged() {
-  chapterLoadRevision += 1;
+  topicChapterLoadRevision += 1;
   chaptersDirty = true;
-  chapterStatus.classList.remove('is-error');
+  topicChapterStatus.classList.remove('is-error');
   renderTopicChapters();
 }
 
-chapterList.addEventListener('input', (event) => {
+topicChapterList.addEventListener('input', (event) => {
   const input = event.target.closest('[data-chapter-field="title"]');
   if (!input) return;
   const item = input.closest('[data-chapter-index]');
   const chapter = topicChapters[Number(item.dataset.chapterIndex)];
   chapter.title = input.value;
-  chapterLoadRevision += 1;
+  topicChapterLoadRevision += 1;
   chaptersDirty = true;
-  chapterStatus.classList.remove('is-error');
-  chapterStatus.classList.add('is-dirty');
-  chapterStatus.textContent = '有未保存的章节修改。';
+  topicChapterStatus.classList.remove('is-error');
+  topicChapterStatus.classList.add('is-dirty');
+  topicChapterStatus.textContent = '有未保存的章节修改。';
 });
 
-chapterList.addEventListener('change', (event) => {
+topicChapterList.addEventListener('change', (event) => {
   const input = event.target.closest('[data-chapter-field="start"], [data-chapter-field="end"]');
   if (!input) return;
   const item = input.closest('[data-chapter-index]');
@@ -371,8 +383,8 @@ chapterList.addEventListener('change', (event) => {
     || (previousChapter && start < previousChapter.end)
     || (nextChapter && end > nextChapter.start)
     || value > chapterTimeLimit() + 0.1) {
-    chapterStatus.classList.add('is-error');
-    chapterStatus.textContent = value > chapterTimeLimit() + 0.1
+    topicChapterStatus.classList.add('is-error');
+    topicChapterStatus.textContent = value > chapterTimeLimit() + 0.1
       ? '章节时间不能超过录音时长。'
       : '章节时间须有效、按顺序排列且不能与相邻章节重叠。';
     input.value = chapter[field].toFixed(1);
@@ -382,7 +394,7 @@ chapterList.addEventListener('change', (event) => {
   markChaptersChanged();
 });
 
-chapterList.addEventListener('click', (event) => {
+topicChapterList.addEventListener('click', (event) => {
   const button = event.target.closest('[data-chapter-action]');
   if (!button) return;
   const item = button.closest('[data-chapter-index]');
@@ -395,8 +407,8 @@ chapterList.addEventListener('click', (event) => {
   if (button.dataset.chapterAction === 'split') {
     const midpoint = Number(((chapter.start + chapter.end) / 2).toFixed(2));
     if (midpoint <= chapter.start || midpoint >= chapter.end) {
-      chapterStatus.classList.add('is-error');
-      chapterStatus.textContent = '章节时长太短，无法拆分。';
+      topicChapterStatus.classList.add('is-error');
+      topicChapterStatus.textContent = '章节时长太短，无法拆分。';
       return;
     }
     const continuation = { title: `${chapter.title}（续）`, start: midpoint, end: chapter.end };
@@ -416,11 +428,6 @@ chapterList.addEventListener('click', (event) => {
   }
 });
 
-function chapterTimeLimit() {
-  if (Number.isFinite(activePlayer.duration)) return activePlayer.duration;
-  return segments.reduce((maximum, segment) => Math.max(maximum, segment.end), 0);
-}
-
 saveChaptersButton.addEventListener('click', async () => {
   const chaptersOverlap = topicChapters.some((chapter, index) => (
     index > 0 && chapter.start < topicChapters[index - 1].end
@@ -429,18 +436,18 @@ saveChaptersButton.addEventListener('click', async () => {
     || !Number.isFinite(chapter.end) || chapter.start < 0 || chapter.start >= chapter.end
     || chapter.end > chapterTimeLimit() + 0.1);
   if (chaptersOverlap) {
-    chapterStatus.classList.add('is-error');
-    chapterStatus.textContent = '章节时间须按顺序排列且不能重叠。';
+    topicChapterStatus.classList.add('is-error');
+    topicChapterStatus.textContent = '章节时间须按顺序排列且不能重叠。';
     return;
   }
   if (invalidChapter) {
-    chapterStatus.classList.add('is-error');
-    chapterStatus.textContent = invalidChapter.title.trim() ? '请检查章节起止时间是否有效。' : '章节标题不能为空。';
+    topicChapterStatus.classList.add('is-error');
+    topicChapterStatus.textContent = invalidChapter.title.trim() ? '请检查章节起止时间是否有效。' : '章节标题不能为空。';
     return;
   }
   saveChaptersButton.disabled = true;
   saveChaptersButton.textContent = '保存中…';
-  chapterList.inert = true;
+  topicChapterList.inert = true;
   try {
     const result = await postJson('/api/topic-chapters', {
       chapters: topicChapters.map(({ title, start, end }) => ({ title: title.trim(), start, end })),
@@ -448,17 +455,190 @@ saveChaptersButton.addEventListener('click', async () => {
     topicChapters = result.chapters.map((chapter) => ({ title: chapter.title, start: Number(chapter.start), end: Number(chapter.end) }));
     chaptersDirty = false;
     renderTopicChapters();
-    chapterStatus.classList.remove('is-error');
-    chapterStatus.textContent = '议题章节已保存。';
+    topicChapterStatus.classList.remove('is-error');
+    topicChapterStatus.textContent = '议题章节已保存。';
   } catch (error) {
-    chapterStatus.classList.add('is-error');
-    chapterStatus.textContent = error.message || '保存议题章节失败。';
+    topicChapterStatus.classList.add('is-error');
+    topicChapterStatus.textContent = error.message || '保存议题章节失败。';
   } finally {
-    chapterList.inert = false;
+    topicChapterList.inert = false;
     saveChaptersButton.textContent = '保存章节';
     saveChaptersButton.disabled = !topicChapters.length;
   }
 });
+
+async function loadChapterMarkers() {
+  const requestRevision = ++chapterLoadRevision;
+  const meetingRevision = uploadRevision;
+  chapterStatus.textContent = '正在读取会议章节…';
+  try {
+    const result = await getJson('/api/chapter-markers');
+    if (requestRevision !== chapterLoadRevision || meetingRevision !== uploadRevision) return;
+    chapterMarkers = (Array.isArray(result.markers) ? result.markers : []).map((marker) => ({
+      id: String(marker.id ?? ''),
+      title: String(marker.title ?? '').trim(),
+      time: Number(marker.time),
+    })).filter((marker) => marker.id && marker.title && Number.isFinite(marker.time) && marker.time >= 0);
+    renderChapterMarkers();
+    chapterStatus.classList.remove('is-error');
+    chapterStatus.textContent = chapterMarkers.length ? `已载入 ${chapterMarkers.length} 个会议章节。` : '还没有添加会议章节。';
+  } catch (error) {
+    if (requestRevision !== chapterLoadRevision || meetingRevision !== uploadRevision) return;
+    chapterStatus.textContent = error.message || '读取会议章节失败。';
+    chapterStatus.classList.add('is-error');
+  }
+}
+
+function renderChapterMarkers() {
+  chapterList.replaceChildren();
+  chapterMarkers.forEach((marker, index) => {
+    const item = document.createElement('li');
+    item.className = 'chapter-item';
+    item.dataset.markerId = marker.id;
+
+    const heading = document.createElement('div');
+    heading.className = 'chapter-item-heading';
+    const titleInput = document.createElement('input');
+    titleInput.className = 'chapter-title-input';
+    titleInput.type = 'text';
+    titleInput.maxLength = 160;
+    titleInput.value = marker.title;
+    titleInput.dataset.chapterField = 'title';
+    titleInput.setAttribute('aria-label', `第 ${index + 1} 个会议章节标题`);
+    heading.append(titleInput);
+
+    const seekButton = document.createElement('button');
+    seekButton.className = 'chapter-seek';
+    seekButton.type = 'button';
+    seekButton.dataset.chapterAction = 'seek';
+    seekButton.textContent = formatChapterTimestamp(marker.time);
+    seekButton.title = '跳转到章节起点并播放';
+    seekButton.setAttribute('aria-label', `跳转到第 ${index + 1} 个会议章节 ${formatChapterTimestamp(marker.time)}`);
+    heading.append(seekButton);
+    item.append(heading);
+
+    const tools = document.createElement('div');
+    tools.className = 'chapter-item-tools';
+    const timeInput = document.createElement('input');
+    timeInput.className = 'chapter-time-input';
+    timeInput.type = 'number';
+    timeInput.min = '0';
+    timeInput.step = '0.1';
+    timeInput.value = marker.time.toFixed(1);
+    timeInput.dataset.chapterField = 'time';
+    timeInput.setAttribute('aria-label', `第 ${index + 1} 个会议章节时间（秒）`);
+    tools.append(timeInput);
+
+    const deleteButton = document.createElement('button');
+    deleteButton.className = 'chapter-delete';
+    deleteButton.type = 'button';
+    deleteButton.dataset.chapterAction = 'delete';
+    deleteButton.textContent = '删除';
+    deleteButton.setAttribute('aria-label', `删除第 ${index + 1} 个会议章节`);
+    tools.append(deleteButton);
+    item.append(tools);
+    chapterList.append(item);
+  });
+  chapterEmpty.hidden = chapterMarkers.length > 0;
+}
+
+async function mutateChapterMarkers(operation, successMessage) {
+  chapterList.inert = true;
+  chapterCreateForm.inert = true;
+  addChapterMarkerButton.disabled = true;
+  try {
+    const result = await operation();
+    chapterMarkers = result.markers;
+    renderChapterMarkers();
+    chapterStatus.classList.remove('is-error');
+    chapterStatus.textContent = successMessage;
+  } catch (error) {
+    renderChapterMarkers();
+    chapterStatus.textContent = error.message || '保存会议章节失败。';
+    chapterStatus.classList.add('is-error');
+  } finally {
+    chapterList.inert = false;
+    chapterCreateForm.inert = false;
+    addChapterMarkerButton.disabled = false;
+  }
+}
+
+chapterCreateForm.addEventListener('submit', async (event) => {
+  event.preventDefault();
+  const title = newChapterTitle.value.trim();
+  if (!title) {
+    chapterStatus.textContent = '章节标题不能为空。';
+    chapterStatus.classList.add('is-error');
+    newChapterTitle.focus();
+    return;
+  }
+  const currentTime = Number(activePlayer?.currentTime ?? 0);
+  const time = Math.max(0, Number((Number.isFinite(currentTime) ? currentTime : 0).toFixed(1)));
+  addChapterMarkerButton.disabled = true;
+  await mutateChapterMarkers(
+    () => postJson('/api/chapter-markers', { title, time }),
+    `已在 ${formatChapterTimestamp(time)} 添加“${title}”。`,
+  );
+  if (!chapterStatus.classList.contains('is-error')) {
+    newChapterTitle.value = '';
+    newChapterTitle.focus();
+  }
+});
+
+chapterList.addEventListener('change', async (event) => {
+  const input = event.target.closest('[data-chapter-field]');
+  const item = input?.closest('.chapter-item[data-marker-id]');
+  const marker = chapterMarkers.find(({ id }) => id === item?.dataset.markerId);
+  if (!input || !marker) return;
+  const markerUrl = `/api/chapter-markers/${encodeURIComponent(marker.id)}`;
+
+  if (input.dataset.chapterField === 'title') {
+    const title = input.value.trim();
+    if (!title) {
+      chapterStatus.textContent = '章节标题不能为空。';
+      chapterStatus.classList.add('is-error');
+      input.value = marker.title;
+      return;
+    }
+    if (title === marker.title) return;
+    await mutateChapterMarkers(
+      () => patchJson(markerUrl, { title }),
+      `已重命名章节为“${title}”。`,
+    );
+    return;
+  }
+
+  if (input.dataset.chapterField !== 'time') return;
+  const time = Number(input.value);
+  if (!Number.isFinite(time) || time < 0 || time > chapterTimeLimit()) {
+    chapterStatus.textContent = time > chapterTimeLimit() ? '章节时间不能超过录音时长。' : '请输入有效的章节时间。';
+    chapterStatus.classList.add('is-error');
+    input.value = marker.time.toFixed(1);
+    return;
+  }
+  if (time === marker.time) return;
+  await mutateChapterMarkers(
+    () => patchJson(markerUrl, { time }),
+      `已调整章节时间至 ${formatChapterTimestamp(time)}。`,
+  );
+});
+
+chapterList.addEventListener('click', async (event) => {
+  const button = event.target.closest('[data-chapter-action="delete"]');
+  if (!button) return;
+  const item = button.closest('.chapter-item[data-marker-id]');
+  const marker = chapterMarkers.find(({ id }) => id === item?.dataset.markerId);
+  if (!marker) return;
+  await mutateChapterMarkers(
+    () => deleteJson(`/api/chapter-markers/${encodeURIComponent(marker.id)}`),
+    `已删除“${marker.title}”。`,
+  );
+});
+
+function chapterTimeLimit() {
+  if (Number.isFinite(activePlayer.duration)) return activePlayer.duration;
+  return segments.reduce((maximum, segment) => Math.max(maximum, segment.end), 0);
+}
 
 function renderSegments() {
   segmentList.replaceChildren();
@@ -2116,6 +2296,23 @@ function focusSearchResult(index) {
   seekTo(result.start);
 }
 
+function focusTranscriptAt(time) {
+  const targetTime = Number(time);
+  if (!Number.isFinite(targetTime)) return;
+  seekTo(targetTime);
+  if (!segments.length) return;
+
+  let index = segments.findIndex((segment) => (
+    Number(segment.start) <= targetTime && Number(segment.end ?? segment.start) >= targetTime
+  ));
+  if (index < 0) {
+    index = segments.findIndex((segment) => Number(segment.start) >= targetTime);
+    if (index < 0) index = segments.length - 1;
+  }
+  segmentList.querySelector(`[data-index="${index}"]`)
+    ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+}
+
 function updatePlaybackLocation() {
   const time = Number(activePlayer?.currentTime);
   if (!Number.isFinite(time) || !segments.length) {
@@ -2378,6 +2575,7 @@ async function restoreTranscript() {
     transcriptCard.hidden = !segments.length;
     renderSegments();
     await loadTopicChapters();
+    await loadChapterMarkers();
   } catch (error) {
     setStatus(error.message || '读取已保存的会议记录失败。', true);
   }
@@ -2460,6 +2658,39 @@ document.querySelector('#copy-all').addEventListener('click', async () => {
 });
 
 document.querySelector('.export-button').addEventListener('click', exportTranscript);
+
+chapterList.addEventListener('click', (event) => {
+  const button = event.target.closest('[data-chapter-action="seek"]');
+  if (!button) return;
+  const item = button.closest('.chapter-item');
+  const marker = chapterMarkers.find(({ id }) => id === item?.dataset.markerId);
+  if (marker) focusTranscriptAt(marker.time);
+});
+
+document.querySelector('#export-chapters')?.addEventListener('click', async () => {
+  try {
+    const response = await fetch('/api/chapter-markers.md');
+    if (!response.ok) {
+      const body = await response.text();
+      let message = body;
+      try {
+        const result = JSON.parse(body);
+        message = result.detail || result.error || body;
+      } catch {
+        // Keep a plain-text error response as-is.
+      }
+      throw new Error(message || '章节目录导出失败。');
+    }
+    downloadUrl(
+      URL.createObjectURL(await response.blob()),
+      '会议章节目录.md',
+      true,
+    );
+    setStatus('已导出会议章节 Markdown 目录。');
+  } catch (error) {
+    setStatus(error.message || '章节目录导出失败，请重试。', true);
+  }
+});
 
 selectAllTranslationButton.addEventListener('click', () => {
   if (selectedTranslationSegments.size === segments.length) {
@@ -2646,6 +2877,14 @@ function formatTimestamp(seconds) {
   const minutes = Math.floor(value / 60);
   const remainingSeconds = value % 60;
   return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+}
+
+function formatChapterTimestamp(seconds) {
+  const value = Math.max(0, Math.floor(Number(seconds) || 0));
+  const hours = Math.floor(value / 3600);
+  const minutes = Math.floor((value % 3600) / 60);
+  const remainingSeconds = value % 60;
+  return [hours, minutes, remainingSeconds].map((part) => String(part).padStart(2, '0')).join(':');
 }
 
 function formatPreciseTime(seconds) {

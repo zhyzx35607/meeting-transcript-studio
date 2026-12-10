@@ -40,6 +40,15 @@ from .audio_quotes import (
     render_m4a_quote,
     render_quote_note,
 )
+from .chapter_markers import (
+    add_marker,
+    delete_marker,
+    update_marker,
+    validate_markers,
+)
+from .chapter_markers import (
+    render_markdown as render_chapter_markdown,
+)
 from .exporters import render_bilingual_subtitles, render_export
 from .selected_audio_clips import (
     SelectedAudioClipError,
@@ -189,9 +198,7 @@ def _map_unchanged_span(source: str, target: str, start: int, end: int) -> tuple
     return None
 
 
-def _undo_text_patches(
-    current_text: str, after_text: str, patches: list[dict[str, object]]
-) -> str:
+def _undo_text_patches(current_text: str, after_text: str, patches: list[dict[str, object]]) -> str:
     mapped: list[tuple[int, int, int, str]] = []
     for patch in patches:
         span = _map_unchanged_span(
@@ -214,13 +221,9 @@ def _invalidate_generated_topic_chapters(
 ) -> bool:
     previous_segments = record["segments"]
     previous_input = [
-        (segment["start"], segment["end"], segment["text"])
-        for segment in previous_segments
+        (segment["start"], segment["end"], segment["text"]) for segment in previous_segments
     ]
-    current_input = [
-        (segment["start"], segment["end"], segment["text"])
-        for segment in segments
-    ]
+    current_input = [(segment["start"], segment["end"], segment["text"]) for segment in segments]
     invalidated = record["topic_chapters_generated"] and previous_input != current_input
     if invalidated:
         record["topic_chapters"] = None
@@ -270,6 +273,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/topic-chapters":
             self._topic_chapters()
             return
+        if path == "/api/chapter-markers":
+            self._list_chapter_markers()
+            return
+        if path == "/api/chapter-markers.md":
+            self._export_chapter_markers()
+            return
         if path == "/api/audio":
             self._serve_audio()
             return
@@ -298,6 +307,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._rename_speakers()
         elif path == "/api/topic-chapters":
             self._save_topic_chapters()
+        elif path == "/api/chapter-markers":
+            self._create_chapter_marker()
         elif path == "/api/search":
             self._search()
         elif path == "/api/replace/preview":
@@ -325,6 +336,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
 
     def do_PATCH(self) -> None:
         path = unquote(urlsplit(self.path).path)
+        marker_prefix = "/api/chapter-markers/"
+        if path.startswith(marker_prefix):
+            self._update_chapter_marker(path.removeprefix(marker_prefix))
+            return
         prefix = "/api/action-items/"
         if path.startswith(prefix) and path != "/api/action-items/export":
             self._update_action_item(path.removeprefix(prefix))
@@ -333,6 +348,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
 
     def do_DELETE(self) -> None:
         path = unquote(urlsplit(self.path).path)
+        marker_prefix = "/api/chapter-markers/"
+        if path.startswith(marker_prefix):
+            self._delete_chapter_marker(path.removeprefix(marker_prefix))
+            return
         prefix = "/api/action-items/"
         if path.startswith(prefix) and path != "/api/action-items/export":
             self._delete_action_item(path.removeprefix(prefix))
@@ -417,7 +436,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"更新行动项关联的原文位置失败：{error}")
         except OSError as error:
-            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存行动项关联的原文位置失败：{error}")
+            self._send_error(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"保存行动项关联的原文位置失败：{error}"
+            )
 
     def _delete_action_item(self, item_id: str) -> None:
         try:
@@ -482,6 +503,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 previous_record = self._load_record()
                 record = {
                     "segments": segments,
+                    "chapter_markers": [],
                     "topic_chapters": None,
                     "topic_chapters_generated": True,
                     "speakers": list_speakers(segments),
@@ -528,9 +550,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             speakers = list_speakers(segments, speakers)
             with self.server.transcript_lock:
                 record = self._load_record()
-                topic_chapters_invalidated = _invalidate_generated_topic_chapters(
-                    record, segments
-                )
+                topic_chapters_invalidated = _invalidate_generated_topic_chapters(record, segments)
                 speaker_colors = normalize_speaker_colors(
                     request.get("speaker_colors", record["speaker_colors"]), speakers
                 )
@@ -647,6 +667,111 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存议题章节失败：{error}")
 
+    def _list_chapter_markers(self) -> None:
+        try:
+            with self.server.transcript_lock:
+                record = self._load_record()
+                markers = record["chapter_markers"]
+            self._send_json(HTTPStatus.OK, {"markers": markers})
+        except (TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"读取会议章节失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"读取会议章节失败：{error}")
+
+    def _create_chapter_marker(self) -> None:
+        try:
+            request = self._read_json_request()
+            with self.server.transcript_lock:
+                record = self._load_record()
+                before_ids = {marker["id"] for marker in record["chapter_markers"]}
+                markers = add_marker(
+                    record["chapter_markers"],
+                    request.get("title"),
+                    request.get("time"),
+                    duration=self._chapter_marker_duration(record),
+                )
+                marker = next(item for item in markers if item["id"] not in before_ids)
+                record["chapter_markers"] = markers
+                self._save_record(record)
+            self._send_json(HTTPStatus.CREATED, {"marker": marker, "markers": markers})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"创建会议章节失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存会议章节失败：{error}")
+
+    def _update_chapter_marker(self, marker_id: str) -> None:
+        try:
+            if not marker_id or "/" in marker_id:
+                raise ValueError("章节编号无效")
+            request = self._read_json_request()
+            with self.server.transcript_lock:
+                record = self._load_record()
+                markers = update_marker(
+                    record["chapter_markers"],
+                    marker_id,
+                    title=request.get("title") if "title" in request else None,
+                    timestamp=request.get("time") if "time" in request else None,
+                    duration=self._chapter_marker_duration(record),
+                )
+                marker = next(item for item in markers if item["id"] == marker_id)
+                record["chapter_markers"] = markers
+                self._save_record(record)
+            self._send_json(HTTPStatus.OK, {"marker": marker, "markers": markers})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"更新会议章节失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存会议章节失败：{error}")
+
+    def _delete_chapter_marker(self, marker_id: str) -> None:
+        try:
+            if not marker_id or "/" in marker_id:
+                raise ValueError("章节编号无效")
+            with self.server.transcript_lock:
+                record = self._load_record()
+                deleted = next(
+                    (item for item in record["chapter_markers"] if item["id"] == marker_id),
+                    None,
+                )
+                markers = delete_marker(record["chapter_markers"], marker_id)
+                record["chapter_markers"] = markers
+                self._save_record(record)
+            self._send_json(HTTPStatus.OK, {"marker": deleted, "markers": markers})
+        except (TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"删除会议章节失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存会议章节失败：{error}")
+
+    def _export_chapter_markers(self) -> None:
+        try:
+            with self.server.transcript_lock:
+                record = self._load_record()
+                content = render_chapter_markdown(
+                    record["chapter_markers"], self._chapter_marker_duration(record)
+                )
+            encoded = content.encode("utf-8")
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/markdown; charset=utf-8")
+            self.send_header("Content-Disposition", 'attachment; filename="meeting-chapters.md"')
+            self.send_header("Content-Length", str(len(encoded)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(encoded)
+        except (TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"导出会议章节失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出会议章节失败：{error}")
+
+    @staticmethod
+    def _chapter_marker_duration(record: dict[str, object]) -> float | None:
+        duration = _finite_number(record.get("audio_duration"))
+        if duration is not None:
+            return duration
+        segment_end = max(
+            (_finite_number(segment.get("end")) or 0.0 for segment in record["segments"]),
+            default=0.0,
+        )
+        return segment_end or None
+
     @staticmethod
     def _validated_topic_chapters(
         value: object, record: dict[str, object]
@@ -654,9 +779,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         if not isinstance(value, list):
             raise TypeError("议题章节必须是列表")
         segments = record["segments"]
-        latest_segment_end = max(
-            (float(segment["end"]) for segment in segments), default=0.0
-        )
+        latest_segment_end = max((float(segment["end"]) for segment in segments), default=0.0)
         duration = _finite_number(record.get("audio_duration")) or latest_segment_end
         chapters: list[dict[str, object]] = []
         for chapter in value:
@@ -807,8 +930,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         if (
                             current.get("start") != source.get("start")
                             or current.get("end") != source.get("end")
-                            or str(current.get("speaker") or "")
-                            != str(source.get("speaker") or "")
+                            or str(current.get("speaker") or "") != str(source.get("speaker") or "")
                         ):
                             continue
                         current["text"] = _undo_text_patches(
@@ -995,10 +1117,14 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     self.send_response(HTTPStatus.OK)
                     if legacy_range is not None:
                         self.send_header("Content-Type", "text/plain; charset=utf-8")
-                        self.send_header("Content-Disposition", 'attachment; filename="quote-note.txt"')
+                        self.send_header(
+                            "Content-Disposition", 'attachment; filename="quote-note.txt"'
+                        )
                     else:
                         self.send_header("Content-Type", "text/markdown; charset=utf-8")
-                        self.send_header("Content-Disposition", 'attachment; filename="meeting-audio-clips.md"')
+                        self.send_header(
+                            "Content-Disposition", 'attachment; filename="meeting-audio-clips.md"'
+                        )
                         self._send_quote_range_headers(clips)
                     self.send_header("Content-Length", str(len(content)))
                     self.send_header("X-Content-Type-Options", "nosniff")
@@ -1014,7 +1140,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 self.send_response(HTTPStatus.OK)
                 self.send_header("Content-Type", "audio/mp4")
                 if legacy_range is not None:
-                    filename = f'quote-{legacy_range[0] + 1:03d}-{legacy_range[1] + 1:03d}.m4a'
+                    filename = f"quote-{legacy_range[0] + 1:03d}-{legacy_range[1] + 1:03d}.m4a"
                 else:
                     filename = "meeting-audio-clips.m4a"
                     self._send_quote_range_headers(clips)
@@ -1110,7 +1236,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     end = min(end, size - 1)
                     status = HTTPStatus.PARTIAL_CONTENT
 
-                content_type = mimetypes.guess_type(source_path.name)[0] or "application/octet-stream"
+                content_type = (
+                    mimetypes.guess_type(source_path.name)[0] or "application/octet-stream"
+                )
                 self.send_response(status)
                 self.send_header("Content-Type", content_type)
                 self.send_header("Accept-Ranges", "bytes")
@@ -1231,6 +1359,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             except FileNotFoundError:
                 return {
                     "segments": [],
+                    "chapter_markers": [],
                     "speakers": [],
                     "speaker_colors": {},
                     "undo_segments": None,
@@ -1245,6 +1374,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 segments = self._validated_segments(record)
                 return {
                     "segments": segments,
+                    "chapter_markers": [],
                     "speakers": list_speakers(segments),
                     "speaker_colors": {},
                     "undo_segments": None,
@@ -1258,6 +1388,18 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             if not isinstance(record, dict):
                 raise TypeError("已保存的转写记录格式无效")
             segments = self._validated_segments(record.get("segments", []))
+            marker_duration = _finite_number(record.get("audio_duration"))
+            if marker_duration is None:
+                marker_duration = (
+                    max(
+                        (_finite_number(segment.get("end")) or 0.0 for segment in segments),
+                        default=0.0,
+                    )
+                    or None
+                )
+            chapter_markers = record.get("chapter_markers")
+            if chapter_markers is None:
+                chapter_markers = []
             speakers = self._validated_speakers(record.get("speakers", []))
             undo_segments = record.get("undo_segments")
             validated_undo_segments = (
@@ -1265,6 +1407,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             )
             return {
                 "segments": segments,
+                "chapter_markers": validate_markers(chapter_markers, marker_duration),
                 "speakers": list_speakers(segments, speakers),
                 "speaker_colors": normalize_speaker_colors(
                     record.get("speaker_colors", {}), list_speakers(segments, speakers)

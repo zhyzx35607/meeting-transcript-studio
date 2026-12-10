@@ -1,0 +1,31 @@
+{
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 3.8,
+      "text": "这是一个真实录音回放的会议开场。"
+    },
+    {
+      "start": 4.0,
+      "end": 7.0,
+      "text": "接下来讨论预算与阶段目标。"
+    },
+    {
+      "start": 7.2,
+      "end": 10.8,
+      "text": "最后介绍发布计划和交付安排。"
+    }
+  ],
+  "chapter_markers": [],
+  "topic_chapters": null,
+  "topic_chapters_generated": false,
+  "speakers": [
+    "发言人 1"
+  ],
+  "speaker_colors": {},
+  "undo_segments": null,
+  "undo_patches": null,
+  "audio_source": "audio-short.wav",
+  "audio_duration": 11.0,
+  "meeting_name": "章节冒烟验证.wav"
+}

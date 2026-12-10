@@ -76,14 +76,32 @@
           <aside class="chapter-panel" aria-labelledby="chapter-title">
             <div class="chapter-heading">
               <div>
-                <h3 id="chapter-title">议题章节</h3>
-                <p>按讨论主题定位录音，可调整章节标题和时间范围。</p>
+                <h3 id="chapter-title">会议章节</h3>
+                <p>在播放位置添加标记，点击时间可跳转到录音和转写。</p>
               </div>
-              <button class="button button-outline" id="save-chapters" type="button">保存章节</button>
+            </div>
+            <div class="chapter-tools">
+              <button class="button button-outline" id="export-chapters" type="button">导出 Markdown</button>
             </div>
             <div class="chapter-status" id="chapter-status" aria-live="polite"></div>
-            <ol class="chapter-list" id="chapter-list" aria-label="议题章节列表"></ol>
-            <p class="chapter-empty" id="chapter-empty" hidden>转写完成后会自动整理议题章节。</p>
+            <form class="chapter-create" id="chapter-create-form">
+              <input id="new-chapter-title" type="text" maxlength="160" placeholder="例如：预算讨论" aria-label="新章节标题" required />
+              <button class="button button-dark" id="add-chapter-marker" type="submit">在当前播放位置添加</button>
+            </form>
+            <ol class="chapter-list" id="chapter-list" aria-label="手动会议章节列表"></ol>
+            <p class="chapter-empty" id="chapter-empty" hidden>还没有章节。播放到重点议题时输入标题并添加。</p>
+            <section class="topic-chapter-section" aria-labelledby="topic-chapter-title">
+              <div class="chapter-heading">
+                <div>
+                  <h3 id="topic-chapter-title">自动议题章节</h3>
+                  <p>按讨论主题定位录音，可调整章节标题和时间范围。</p>
+                </div>
+                <button class="button button-outline" id="save-chapters" type="button">保存章节</button>
+              </div>
+              <div class="chapter-status" id="topic-chapter-status" aria-live="polite"></div>
+              <ol class="chapter-list topic-chapter-list" id="topic-chapter-list" aria-label="自动议题章节列表"></ol>
+              <p class="chapter-empty" id="topic-chapter-empty" hidden>转写完成后会自动整理议题章节。</p>
+            </section>
           </aside>
           <div class="transcript-main-column">
         <section class="translation-panel" aria-labelledby="translation-title">

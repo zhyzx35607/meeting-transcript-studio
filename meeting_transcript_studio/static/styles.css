@@ -108,9 +108,13 @@ video { display: block; width: 100%; max-height: 360px; background: #1e211d; bor
 .chapter-heading h3 { margin: 0; color: #3e4938; font-size: 12px; font-weight: 600; }
 .chapter-heading p { margin: 4px 0 0; color: #85897f; font-size: 10px; line-height: 1.5; }
 .chapter-heading .button { min-height: 29px; padding: 0 8px; font-size: 9px; }
+.chapter-tools { display: flex; justify-content: flex-end; margin-top: 9px; }
+.chapter-tools .button { min-height: 29px; padding: 0 8px; font-size: 9px; }
+.chapter-create { display: grid; gap: 6px; margin-top: 10px; }
+.chapter-create input { width: 100%; min-width: 0; height: 31px; border: 1px solid #e2e4dc; border-radius: 5px; padding: 0 8px; background: #fffefa; color: #353a32; font-size: 10px; }
+.chapter-create .button { min-height: 30px; padding: 0 8px; font-size: 10px; }
 .chapter-status { margin-top: 10px; color: #74806d; font-size: 10px; line-height: 1.5; }
 .chapter-status:empty { display: none; }
-.chapter-status.is-dirty { color: #796b43; }
 .chapter-status.is-error { color: #a54f40; }
 .chapter-list { display: grid; gap: 8px; margin: 10px 0 0; padding: 0; list-style: none; }
 .chapter-item { min-width: 0; padding: 9px; border: 1px solid #e8eae2; border-radius: 7px; background: #fffefa; }
@@ -118,12 +122,20 @@ video { display: block; width: 100%; max-height: 360px; background: #1e211d; bor
 .chapter-title-input { width: 100%; min-width: 0; height: 30px; border: 1px solid #e2e4dc; border-radius: 5px; padding: 0 7px; background: #fffefa; color: #353a32; font-size: 10px; }
 .chapter-seek { border: 0; border-radius: 5px; padding: 5px 6px; background: #eff3eb; color: #526b49; cursor: pointer; font-size: 10px; font-variant-numeric: tabular-nums; }
 .chapter-seek:hover { background: #e5ebdf; color: var(--green-dark); }
-.chapter-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 7px; }
-.chapter-range label { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 5px; color: #85897f; font-size: 9px; }
-.chapter-range input { width: 100%; min-width: 0; height: 26px; border: 1px solid #edede6; border-radius: 5px; padding: 0 5px; background: #fffefa; color: #52574e; font-size: 10px; font-variant-numeric: tabular-nums; }
-.chapter-actions { display: flex; flex-wrap: wrap; gap: 2px; margin-top: 4px; }
-.chapter-actions .quiet-button { padding: 5px 6px; font-size: 9px; }
+.chapter-item-tools { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 6px; margin-top: 6px; }
+.chapter-time-input { width: 100%; min-width: 0; height: 27px; border: 1px solid #edede6; border-radius: 5px; padding: 0 6px; background: #fffefa; color: #52574e; font-size: 10px; font-variant-numeric: tabular-nums; }
+.chapter-delete { border: 0; border-radius: 5px; padding: 5px 7px; background: #f7eeeb; color: #995d50; cursor: pointer; font-size: 9px; }
+.chapter-delete:hover { background: #f1e1dc; color: #844436; }
 .chapter-empty { margin: 10px 0 0; padding: 12px 8px; border-radius: 6px; background: #f0f2ec; color: #85897f; text-align: center; font-size: 10px; line-height: 1.5; }
+.topic-chapter-section { margin-top: 15px; padding-top: 12px; border-top: 1px solid #e5e8df; }
+.topic-chapter-section .chapter-heading { align-items: center; }
+.topic-chapter-section .chapter-heading .button { flex: 0 0 auto; }
+.topic-chapter-section .chapter-list { gap: 7px; }
+.chapter-range { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; margin-top: 7px; }
+.chapter-range label { display: grid; gap: 4px; color: #7b8076; font-size: 9px; }
+.chapter-range input { width: 100%; min-width: 0; height: 27px; border: 1px solid #edede6; border-radius: 5px; padding: 0 6px; background: #fffefa; color: #52574e; font-size: 10px; font-variant-numeric: tabular-nums; }
+.chapter-actions { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 3px; margin-top: 5px; }
+.chapter-actions .quiet-button { padding: 4px 5px; color: #71786a; font-size: 9px; }
 .chapter-panel button:disabled { opacity: .55; cursor: not-allowed; }
 .transcript-main-column { min-width: 0; }
 .section-title-row { display: flex; align-items: center; gap: 9px; }
