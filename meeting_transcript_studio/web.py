@@ -37,6 +37,7 @@ from .audio_quotes import (
     render_quote_note,
 )
 from .exporters import render_export
+from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
 from .term_corrections import apply_selected_replacements, preview_replacements
 from .transcript_search import search_transcript
@@ -199,6 +200,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 {
                     "segments": segments,
                     "speakers": record["speakers"],
+                    "speaker_colors": record["speaker_colors"],
                     "speaker_summary": summarize_speakers(
                         segments,
                         record["speakers"] if not speaker_filters else list_speakers(segments),
@@ -360,6 +362,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 record = {
                     "segments": segments,
                     "speakers": list_speakers(segments),
+                    "speaker_colors": {},
                     "undo_segments": None,
                     "undo_patches": None,
                     "audio_source": source_name,
@@ -380,6 +383,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 {
                     "segments": segments,
                     "speakers": record["speakers"],
+                    "speaker_colors": record["speaker_colors"],
                     "audio_available": True,
                     "meeting_name": meeting_name,
                 },
@@ -400,14 +404,19 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             speakers = list_speakers(segments, speakers)
             with self.server.transcript_lock:
                 record = self._load_record()
+                speaker_colors = normalize_speaker_colors(
+                    request.get("speaker_colors", record["speaker_colors"]), speakers
+                )
                 record["segments"] = segments
                 record["speakers"] = speakers
+                record["speaker_colors"] = speaker_colors
                 self._save_record(record)
             self._send_json(
                 HTTPStatus.OK,
                 {
                     "segments": segments,
                     "speakers": speakers,
+                    "speaker_colors": speaker_colors,
                     "speaker_summary": summarize_speakers(segments, speakers),
                 },
             )
@@ -821,6 +830,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 return {
                     "segments": [],
                     "speakers": [],
+                    "speaker_colors": {},
                     "undo_segments": None,
                     "undo_patches": None,
                     "audio_source": None,
@@ -832,6 +842,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 return {
                     "segments": segments,
                     "speakers": list_speakers(segments),
+                    "speaker_colors": {},
                     "undo_segments": None,
                     "undo_patches": None,
                     "audio_source": None,
@@ -849,6 +860,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             return {
                 "segments": segments,
                 "speakers": list_speakers(segments, speakers),
+                "speaker_colors": normalize_speaker_colors(
+                    record.get("speaker_colors", {}), list_speakers(segments, speakers)
+                ),
                 "undo_segments": validated_undo_segments,
                 "undo_patches": _validated_undo_patches(
                     record.get("undo_patches"), validated_undo_segments

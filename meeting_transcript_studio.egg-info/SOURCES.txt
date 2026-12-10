@@ -15,6 +15,8 @@ meeting_transcript_studio.egg-info/requires.txt
 meeting_transcript_studio.egg-info/top_level.txt
 meeting_transcript_studio/action_items/__init__.py
 meeting_transcript_studio/action_items/items.py
+meeting_transcript_studio/speaker_colors/__init__.py
+meeting_transcript_studio/speaker_colors/colors.py
 meeting_transcript_studio/speaker_labels/__init__.py
 meeting_transcript_studio/speaker_labels/labels.py
 meeting_transcript_studio/static/app.js

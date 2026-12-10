@@ -44,6 +44,12 @@
         </div>
         <audio id="audio-player" controls preload="metadata"></audio>
         <video id="video-player" controls preload="metadata" playsinline hidden></video>
+        <div class="playback-location" id="playback-location" hidden>
+          <span class="playback-location-title">当前播放位置</span>
+          <time class="playback-location-time" id="playback-location-time"></time>
+          <span class="playback-speaker" id="playback-speaker" aria-live="polite"><span class="playback-speaker-dot" aria-hidden="true"></span><span class="playback-speaker-prefix">发言人</span><span id="playback-speaker-name">未标注</span></span>
+          <span class="playback-location-text" id="playback-location-text"></span>
+        </div>
       </section>
 
       <section class="transcript-card" id="transcript-card" hidden>

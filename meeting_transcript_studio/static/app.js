@@ -5,6 +5,11 @@ const replaceFileButton = document.querySelector('#replace-file');
 const playerCard = document.querySelector('#player-card');
 const audioPlayer = document.querySelector('#audio-player');
 const videoPlayer = document.querySelector('#video-player');
+const playbackLocation = document.querySelector('#playback-location');
+const playbackLocationTime = document.querySelector('#playback-location-time');
+const playbackSpeaker = document.querySelector('#playback-speaker');
+const playbackSpeakerName = document.querySelector('#playback-speaker-name');
+const playbackLocationText = document.querySelector('#playback-location-text');
 const fileName = document.querySelector('#file-name');
 const fileSize = document.querySelector('#file-size');
 const transcriptCard = document.querySelector('#transcript-card');
@@ -49,10 +54,14 @@ const segments = [];
 const selectedSpeakerSegments = new Set();
 const selectedQuoteSegments = new Set();
 const speakers = [];
+const speakerColors = {};
+const speakerColorPalette = ['#C96F57', '#4F7C91', '#8B6EAD', '#7B8E46', '#B2783D', '#4D8A78', '#B15F82', '#6B75A8'];
 let actionItems = [];
 let mediaUrl = null;
 let quotePreview = null;
 let activePlayer = audioPlayer;
+let activePlaybackIndex = -1;
+let activePlaybackRow = null;
 let searchMatches = [];
 let activeSearchIndex = -1;
 let previewMatches = [];
@@ -68,6 +77,11 @@ let mediaRevision = 0;
 let transcriptionAbort = null;
 let audioAvailable = false;
 let quoteRequestRevision = 0;
+
+for (const player of [audioPlayer, videoPlayer]) {
+  player.addEventListener('timeupdate', updatePlaybackLocation);
+  player.addEventListener('seeked', updatePlaybackLocation);
+}
 
 restoreTranscript();
 refreshActionItems();
@@ -114,6 +128,15 @@ async function loadFile(file) {
   const revision = ++uploadRevision;
   mediaRevision += 1;
   invalidateQuotePreview();
+  activePlaybackRow?.classList.remove('is-playing');
+  activePlaybackRow = null;
+  activePlaybackIndex = -1;
+  playbackLocation.hidden = true;
+  playbackLocationTime.textContent = '';
+  playbackSpeakerName.textContent = '';
+  playbackLocationText.textContent = '';
+  playbackLocation.style.removeProperty('--speaker-color');
+  playbackSpeaker.style.removeProperty('--speaker-color');
   segmentList.inert = false;
   selectedQuoteSegments.clear();
   audioAvailable = false;
@@ -135,6 +158,7 @@ async function loadFile(file) {
   transcriptCard.hidden = false;
   segments.splice(0, segments.length);
   speakers.splice(0, speakers.length);
+  Object.keys(speakerColors).forEach((name) => delete speakerColors[name]);
   selectedSpeakerSegments.clear();
   speakerFilter.value = 'all';
   invalidateReplacementPreview();
@@ -179,6 +203,10 @@ function renderSegments() {
     const row = document.createElement('article');
     row.className = 'segment';
     row.dataset.index = String(index);
+    if (segment.speaker) {
+      row.dataset.speaker = segment.speaker;
+      row.style.setProperty('--speaker-color', getSpeakerColor(segment.speaker));
+    }
 
     const seekButton = document.createElement('button');
     seekButton.className = 'segment-time';
@@ -192,6 +220,14 @@ function renderSegments() {
     content.className = 'segment-main';
     const body = document.createElement('div');
     body.className = 'segment-body';
+    if (segment.speaker) {
+      const label = document.createElement('span');
+      label.className = 'segment-speaker-label';
+      label.textContent = segment.speaker;
+      label.title = `发言人：${segment.speaker}`;
+      styleSpeakerLabel(label, segment.speaker);
+      body.append(label);
+    }
     if (segment.editing) {
       const editor = document.createElement('textarea');
       editor.className = 'segment-editor';
@@ -295,6 +331,66 @@ function mergeSpeakerNames(names) {
       if (value && !merged.includes(value)) merged.push(value);
     });
   speakers.splice(0, speakers.length, ...merged);
+  merged.forEach((name, index) => {
+    if (!speakerColors[name]) speakerColors[name] = speakerColorPalette[index % speakerColorPalette.length];
+  });
+}
+
+function getSpeakerColor(name) {
+  if (speakerColors[name]) return speakerColors[name];
+  const index = speakers.indexOf(name);
+  return speakerColorPalette[(index < 0 ? 0 : index) % speakerColorPalette.length];
+}
+
+function styleSpeakerLabel(element, name) {
+  const color = getSpeakerColor(name);
+  element.style.backgroundColor = color;
+  element.style.color = readableTextColor(color);
+}
+
+function readableTextColor(hexColor) {
+  const value = hexColor.replace('#', '');
+  const luminanceOf = (color) => {
+    const channels = [0, 2, 4].map((offset) => Number.parseInt(color.slice(offset, offset + 2), 16) / 255);
+    return channels.map((channel) => (channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4))
+      .reduce((total, channel, index) => total + channel * [0.2126, 0.7152, 0.0722][index], 0);
+  };
+  const backgroundLuminance = luminanceOf(value);
+  const darkLuminance = luminanceOf('000000');
+  const contrastRatio = (first, second) => (Math.max(first, second) + 0.05) / (Math.min(first, second) + 0.05);
+  return contrastRatio(backgroundLuminance, darkLuminance) >= contrastRatio(backgroundLuminance, 1)
+    ? '#000000'
+    : '#ffffff';
+}
+
+function updateSegmentSpeakerLabel(row, name) {
+  const body = row.querySelector('.segment-body');
+  let label = row.querySelector('.segment-speaker-label');
+  if (!name) {
+    row.removeAttribute('data-speaker');
+    row.style.removeProperty('--speaker-color');
+    label?.remove();
+    return;
+  }
+
+  row.dataset.speaker = name;
+  row.style.setProperty('--speaker-color', getSpeakerColor(name));
+  if (!label) {
+    label = document.createElement('span');
+    label.className = 'segment-speaker-label';
+    body.prepend(label);
+  }
+  label.textContent = name;
+  label.title = `发言人：${name}`;
+  styleSpeakerLabel(label, name);
+}
+
+function restoreSpeakerColors(value) {
+  Object.keys(speakerColors).forEach((name) => delete speakerColors[name]);
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+  Object.entries(value).forEach(([name, color]) => {
+    if (typeof color === 'string' && /^#[0-9a-f]{6}$/i.test(color)) speakerColors[name] = color.toUpperCase();
+  });
 }
 
 function renderSpeakerControls() {
@@ -319,12 +415,22 @@ function renderSpeakerControls() {
     input.value = name;
     input.dataset.originalSpeaker = name;
     input.setAttribute('aria-label', `修改发言人姓名：${name}`);
+    const colorLabel = document.createElement('label');
+    colorLabel.className = 'speaker-color-control';
+    colorLabel.title = `设置${name}的颜色`;
+    const color = document.createElement('input');
+    color.type = 'color';
+    color.className = 'speaker-color-input';
+    color.value = getSpeakerColor(name);
+    color.dataset.speakerColor = name;
+    color.setAttribute('aria-label', `设置发言人“${name}”的颜色`);
+    colorLabel.append(color);
     const rename = document.createElement('button');
     rename.type = 'button';
     rename.className = 'quiet-button';
     rename.dataset.action = 'rename-speaker';
     rename.textContent = '改名';
-    row.append(input, rename);
+    row.append(colorLabel, input, rename);
     speakerList.append(row);
   });
 
@@ -356,7 +462,15 @@ function renderSpeakerSummary() {
   for (const entry of entries) {
     const item = document.createElement('span');
     item.className = 'speaker-summary-item';
-    item.textContent = `${entry.name} · ${entry.count} 段 · ${formatDuration(entry.duration)}`;
+    if (entry.name !== '未标注') {
+      const dot = document.createElement('span');
+      dot.className = 'speaker-color-dot';
+      dot.style.backgroundColor = getSpeakerColor(entry.name);
+      item.append(dot);
+    }
+    const label = document.createElement('span');
+    label.textContent = `${entry.name} · ${entry.count} 段 · ${formatDuration(entry.duration)}`;
+    item.append(label);
     speakerSummary.append(item);
   }
 }
@@ -401,7 +515,7 @@ speakerList.addEventListener('click', (event) => {
   const button = event.target.closest('[data-action="rename-speaker"]');
   if (!button) return;
   const row = button.closest('.speaker-name-row');
-  const input = row.querySelector('input');
+  const input = row.querySelector('input[type="text"]');
   const previous = input.dataset.originalSpeaker;
   const next = input.value.trim();
   if (!next) {
@@ -418,6 +532,9 @@ speakerList.addEventListener('click', (event) => {
 
   const speakerIndex = speakers.indexOf(previous);
   if (speakerIndex >= 0) speakers[speakerIndex] = next;
+  const color = speakerColors[previous];
+  delete speakerColors[previous];
+  if (color) speakerColors[next] = color;
   segments.forEach((segment) => {
     if (segment.speaker === previous) segment.speaker = next;
   });
@@ -425,7 +542,19 @@ speakerList.addEventListener('click', (event) => {
   if (bulkSpeaker.value === previous) bulkSpeaker.value = next;
   renderSegments();
   scheduleSave();
+  updatePlaybackLocation();
   setStatus(`已将“${previous}”改名为“${next}”，相关片段也已更新。`);
+});
+
+speakerList.addEventListener('change', (event) => {
+  const colorInput = event.target.closest('[data-speaker-color]');
+  if (!colorInput) return;
+  const name = colorInput.dataset.speakerColor;
+  speakerColors[name] = colorInput.value.toUpperCase();
+  renderSegments();
+  scheduleSave();
+  updatePlaybackLocation();
+  setStatus(`已更新“${name}”的显示颜色。`);
 });
 
 bulkSpeaker.addEventListener('change', updateSpeakerSelectionUI);
@@ -447,6 +576,7 @@ applySpeakerButton.addEventListener('click', () => {
   selectedSpeakerSegments.clear();
   renderSegments();
   scheduleSave();
+  updatePlaybackLocation();
   setStatus(`已将连续 ${selected.length} 段标注为“${name}”。`);
 });
 
@@ -519,10 +649,12 @@ segmentList.addEventListener('change', (event) => {
     const row = event.target.closest('.segment');
     const segment = segments[Number(row.dataset.index)];
     segment.speaker = event.target.value;
+    updateSegmentSpeakerLabel(row, segment.speaker);
     invalidateReplacementPreview();
     renderSpeakerSummary();
     updateSearchVisibility();
     scheduleSave();
+    updatePlaybackLocation();
     return;
   }
   const field = event.target.dataset.field;
@@ -1097,6 +1229,49 @@ function focusSearchResult(index) {
   seekTo(result.start);
 }
 
+function updatePlaybackLocation() {
+  const time = Number(activePlayer?.currentTime);
+  if (!Number.isFinite(time) || !segments.length) {
+    activePlaybackRow?.classList.remove('is-playing');
+    activePlaybackRow = null;
+    activePlaybackIndex = -1;
+    playbackLocation.hidden = true;
+    return;
+  }
+
+  let currentIndex = -1;
+  for (let index = 0; index < segments.length; index += 1) {
+    const segment = segments[index];
+    if (time >= Number(segment.start) && time <= Number(segment.end)) currentIndex = index;
+  }
+  if (currentIndex < 0) {
+    activePlaybackRow?.classList.remove('is-playing');
+    activePlaybackRow = null;
+    activePlaybackIndex = -1;
+    playbackLocation.hidden = true;
+    return;
+  }
+
+  const segment = segments[currentIndex];
+  const color = segment.speaker ? getSpeakerColor(segment.speaker) : '#77816f';
+  if (currentIndex !== activePlaybackIndex || !activePlaybackRow?.isConnected) {
+    activePlaybackRow?.classList.remove('is-playing');
+    activePlaybackRow = segmentList.querySelector(`[data-index="${currentIndex}"]`);
+    activePlaybackIndex = currentIndex;
+  }
+  const row = activePlaybackRow;
+  if (row) {
+    row.classList.add('is-playing');
+    row.style.setProperty('--speaker-color', color);
+  }
+  playbackLocation.hidden = false;
+  playbackLocation.style.setProperty('--speaker-color', color);
+  playbackLocationTime.textContent = formatTimestamp(time);
+  playbackSpeakerName.textContent = segment.speaker || '未标注';
+  playbackSpeaker.style.setProperty('--speaker-color', color);
+  playbackLocationText.textContent = segment.text;
+}
+
 function seekTo(seconds) {
   const target = Number(seconds);
   if (!Number.isFinite(target) || !activePlayer.src) return;
@@ -1295,6 +1470,7 @@ async function restoreTranscript() {
     if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
     audioAvailable = result.audio_available === true;
     if (audioAvailable) restoreSavedPlayer(result.meeting_name);
+    restoreSpeakerColors(result.speaker_colors);
     speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : []));
     replaceCurrentSegments(result.segments);
     undoButton.disabled = result.can_undo !== true;
@@ -1339,6 +1515,7 @@ function saveTranscript() {
   const request = saveQueue.catch(() => {}).then(() => postJson('/api/transcript/save', {
     segments: snapshot,
     speakers: [...speakers],
+    speaker_colors: { ...speakerColors },
   }));
   saveQueue = request;
   return request.then(() => revision);
