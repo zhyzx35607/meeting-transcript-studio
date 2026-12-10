@@ -57,6 +57,10 @@ const quoteStatus = document.querySelector('#quote-status');
 const quotePreviewAudio = document.querySelector('#quote-preview-audio');
 const actionItemsList = document.querySelector('#action-items-list');
 const actionItemsFilter = document.querySelector('#action-items-filter');
+const actionItemsAssigneeFilter = document.querySelector('#action-items-assignee-filter');
+const actionItemsDueDateFilter = document.querySelector('#action-items-due-date-filter');
+const actionItemsExportMarkdown = document.querySelector('#action-items-export-markdown');
+const actionItemsExportCsv = document.querySelector('#action-items-export-csv');
 const segments = [];
 const selectedSpeakerSegments = new Set();
 const selectedQuoteSegments = new Set();
@@ -92,7 +96,7 @@ for (const player of [audioPlayer, videoPlayer]) {
 }
 
 restoreTranscript();
-refreshActionItems();
+refreshActionItems({ refreshAssignees: true });
 
 chooseFileButton.addEventListener('click', () => fileInput.click());
 replaceFileButton.addEventListener('click', () => fileInput.click());
@@ -337,7 +341,7 @@ function renderSegments() {
     actions.append(editButton);
     if (segment.editing) actions.append(actionButton('拆分', 'split'));
     actions.append(actionButton(segment.translationEditing ? '完成译文' : '编辑译文', 'edit-translation'));
-    const addActionItemButton = actionButton('加入待办', 'add-action-item');
+    const addActionItemButton = actionButton('添加行动项', 'add-action-item');
     addActionItemButton.classList.add('segment-action-add');
     actions.append(addActionItemButton);
     actions.append(actionButton('复制', 'copy'));
@@ -359,10 +363,10 @@ function renderActionItemForm(index, draft) {
   const form = document.createElement('div');
   form.className = 'action-item-form';
   form.innerHTML = `
-    <label>待办内容<textarea name="text" maxlength="1000" required></textarea></label>
+    <label>行动项内容<textarea name="text" maxlength="1000" required></textarea></label>
     <label>负责人<input name="assignee" maxlength="100" placeholder="待认领" /></label>
     <label>截止日期<input name="due_date" type="date" /></label>
-    <button class="button button-dark" type="button" data-action="save-action-item">保存待办</button>
+    <button class="button button-dark" type="button" data-action="save-action-item">保存行动项</button>
     <button class="button button-outline" type="button" data-action="cancel-action-item">取消</button>`;
   form.querySelector('[name="text"]').value = draft.text;
   form.querySelector('[name="assignee"]').value = draft.assignee;
@@ -774,7 +778,7 @@ segmentList.addEventListener('click', async (event) => {
     const assignee = form.querySelector('[name="assignee"]').value.trim();
     const dueDate = form.querySelector('[name="due_date"]').value;
     if (!text) {
-      setStatus('请输入待办内容。', true);
+      setStatus('请输入行动项内容。', true);
       form.querySelector('[name="text"]').focus();
       return;
     }
@@ -788,11 +792,11 @@ segmentList.addEventListener('click', async (event) => {
         due_date: dueDate,
       });
       delete segment.actionDraft;
-      await refreshActionItems();
+      await refreshActionItems({ refreshAssignees: true });
       renderSegments();
-      setStatus('已从转写中添加待办。');
+      setStatus('已从转写中添加行动项。');
     } catch (error) {
-      setStatus(error.message || '保存待办失败，请重试。', true);
+      setStatus(error.message || '保存行动项失败，请重试。', true);
     }
   } else if (button.dataset.action === 'cancel-action-item') {
     delete segment.actionDraft;
@@ -816,14 +820,21 @@ segmentList.addEventListener('click', async (event) => {
       scheduleSave();
     }
   } else if (button.dataset.action === 'split') {
-    splitSegment(index, row.querySelector('.segment-editor'));
+    await splitSegment(index, row.querySelector('.segment-editor'));
   } else if (button.dataset.action === 'copy') {
     await copyText(segment.text);
     setStatus('已复制这一段。');
   }
 });
 
-actionItemsFilter.addEventListener('change', () => refreshActionItems());
+for (const filter of [actionItemsFilter, actionItemsAssigneeFilter, actionItemsDueDateFilter]) {
+  filter.addEventListener('change', () => refreshActionItems());
+}
+for (const [link, format] of [[actionItemsExportMarkdown, 'markdown'], [actionItemsExportCsv, 'csv']]) {
+  link.addEventListener('click', () => {
+    link.href = actionItemsExportUrl(format);
+  });
+}
 actionItemsList.addEventListener('click', async (event) => {
   const sourceButton = event.target.closest('[data-action-item-seek]');
   if (sourceButton) {
@@ -835,24 +846,37 @@ actionItemsList.addEventListener('click', async (event) => {
     return;
   }
   const saveButton = event.target.closest('[data-action-item-save]');
-  if (!saveButton) return;
-  const row = saveButton.closest('.action-item');
-  const payload = {
-    text: row.querySelector('[name="text"]').value.trim(),
-    assignee: row.querySelector('[name="assignee"]').value.trim(),
-    due_date: row.querySelector('[name="due_date"]').value,
-  };
-  if (!payload.text) {
-    setStatus('请输入待办内容。', true);
-    row.querySelector('[name="text"]').focus();
+  if (saveButton) {
+    const row = saveButton.closest('.action-item');
+    const payload = {
+      text: row.querySelector('[name="text"]').value.trim(),
+      assignee: row.querySelector('[name="assignee"]').value.trim(),
+      due_date: row.querySelector('[name="due_date"]').value,
+    };
+    if (!payload.text) {
+      setStatus('请输入行动项内容。', true);
+      row.querySelector('[name="text"]').focus();
+      return;
+    }
+    try {
+      await patchJson(`/api/action-items/${encodeURIComponent(row.dataset.itemId)}`, payload);
+      await refreshActionItems({ refreshAssignees: true });
+      setStatus('行动项已更新。');
+    } catch (error) {
+      setStatus(error.message || '更新行动项失败，请重试。', true);
+    }
     return;
   }
-  try {
-    await patchJson(`/api/action-items/${encodeURIComponent(row.dataset.itemId)}`, payload);
-    await refreshActionItems();
-    setStatus('待办已更新。');
-  } catch (error) {
-    setStatus(error.message || '更新待办失败，请重试。', true);
+  const deleteButton = event.target.closest('[data-action-item-delete]');
+  if (deleteButton) {
+    const row = deleteButton.closest('.action-item');
+    try {
+      await deleteJson(`/api/action-items/${encodeURIComponent(row.dataset.itemId)}`);
+      await refreshActionItems({ refreshAssignees: true });
+      setStatus('行动项已删除。');
+    } catch (error) {
+      setStatus(error.message || '删除行动项失败，请重试。', true);
+    }
   }
 });
 actionItemsList.addEventListener('change', async (event) => {
@@ -865,22 +889,45 @@ actionItemsList.addEventListener('change', async (event) => {
     await refreshActionItems();
   } catch (error) {
     event.target.checked = !event.target.checked;
-    setStatus(error.message || '更新待办状态失败，请重试。', true);
+    setStatus(error.message || '更新行动项状态失败，请重试。', true);
   }
 });
 
-async function refreshActionItems() {
+async function refreshActionItems({ refreshAssignees = false } = {}) {
   try {
-    const { items } = await getJson(`/api/action-items?status=${encodeURIComponent(actionItemsFilter.value)}`);
+    if (refreshAssignees) {
+      const { items: allItems } = await getJson('/api/action-items?status=all');
+      const selected = actionItemsAssigneeFilter.value;
+      const assignees = [...new Set((Array.isArray(allItems) ? allItems : [])
+        .map(({ assignee }) => String(assignee || '').trim())
+        .filter(Boolean))].sort((left, right) => left.localeCompare(right, 'zh-CN'));
+      actionItemsAssigneeFilter.replaceChildren(
+        speakerOption('all', '全部负责人'),
+        speakerOption('', '未分配'),
+        ...assignees.map((assignee) => speakerOption(assignee, assignee)),
+      );
+      if (selected !== 'all' && selected !== '' && !assignees.includes(selected)) {
+        actionItemsAssigneeFilter.value = 'all';
+      } else {
+        actionItemsAssigneeFilter.value = selected;
+      }
+    }
+    const query = new URLSearchParams({
+      status: actionItemsFilter.value || 'all',
+      assignee: actionItemsAssigneeFilter.value,
+    });
+    if (actionItemsDueDateFilter.value) query.set('due_date', actionItemsDueDateFilter.value);
+    const { items } = await getJson(`/api/action-items?${query}`);
     actionItems = Array.isArray(items) ? items : [];
+    updateActionItemExportLinks();
     renderActionItems();
   } catch (error) {
     actionItemsList.replaceChildren();
     const empty = document.createElement('p');
     empty.className = 'action-item-empty';
-    empty.textContent = '待办读取失败，请刷新页面重试。';
+    empty.textContent = '行动项读取失败，请刷新页面重试。';
     actionItemsList.append(empty);
-    setStatus(error.message || '读取待办失败。', true);
+    setStatus(error.message || '读取行动项失败。', true);
   }
 }
 
@@ -889,8 +936,10 @@ function renderActionItems() {
   if (!actionItems.length) {
     const empty = document.createElement('p');
     empty.className = 'action-item-empty';
-    empty.textContent = actionItemsFilter.value === 'done' ? '还没有已完成的待办。'
-      : actionItemsFilter.value === 'open' ? '没有未完成的待办。' : '还没有待办，从某段转写旁添加一条吧。';
+    empty.textContent = actionItemsFilter.value === 'done' ? '还没有已完成的行动项。'
+      : actionItemsFilter.value === 'open' ? '没有未完成的行动项。'
+        : actionItemsAssigneeFilter.value !== 'all' || actionItemsDueDateFilter.value
+          ? '没有符合筛选条件的行动项。' : '还没有行动项，从某段转写旁添加一条吧。';
     actionItemsList.append(empty);
     return;
   }
@@ -912,7 +961,7 @@ function renderActionItems() {
     const editor = document.createElement('div');
     editor.className = 'action-item-editor';
     const taskLabel = document.createElement('label');
-    taskLabel.textContent = '待办内容';
+    taskLabel.textContent = '行动项内容';
     const taskText = document.createElement('textarea');
     taskText.name = 'text';
     taskText.maxLength = 1000;
@@ -949,9 +998,31 @@ function renderActionItems() {
     done.dataset.actionItemStatus = '';
     doneLabel.append(done, document.createTextNode('已完成'));
     footer.append(doneLabel);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'button button-outline action-item-delete';
+    remove.dataset.actionItemDelete = '';
+    remove.textContent = '删除';
+    remove.setAttribute('aria-label', `删除行动项：${item.text || ''}`);
+    footer.append(remove);
     row.append(source, editor, footer);
     actionItemsList.append(row);
   }
+}
+
+function actionItemsExportUrl(format) {
+  const query = new URLSearchParams({
+    format,
+    status: actionItemsFilter.value || 'all',
+    assignee: actionItemsAssigneeFilter.value,
+  });
+  if (actionItemsDueDateFilter.value) query.set('due_date', actionItemsDueDateFilter.value);
+  return `/api/action-items/export?${query}`;
+}
+
+function updateActionItemExportLinks() {
+  actionItemsExportMarkdown.href = actionItemsExportUrl('markdown');
+  actionItemsExportCsv.href = actionItemsExportUrl('csv');
 }
 
 function selectedQuoteRange() {
@@ -1154,9 +1225,8 @@ function downloadUrl(url, filename, revoke = false) {
   if (revoke) setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
 
-function splitSegment(index, editor) {
+async function splitSegment(index, editor) {
   const current = segments[index];
-  const text = editor.value.trim();
   let splitAt = editor.selectionStart;
   if (splitAt <= 0 || splitAt >= editor.value.length) {
     const midpoint = Math.floor(editor.value.length / 2);
@@ -1164,15 +1234,63 @@ function splitSegment(index, editor) {
     const previousSpace = editor.value.lastIndexOf(' ', midpoint);
     splitAt = nextSpace >= 0 ? nextSpace : previousSpace >= 0 ? previousSpace : midpoint;
   }
-  const firstText = editor.value.slice(0, splitAt).trim();
-  const secondText = editor.value.slice(splitAt).trim();
+  const rawFirst = editor.value.slice(0, splitAt);
+  const rawSecond = editor.value.slice(splitAt);
+  const firstText = rawFirst.trim();
+  const secondText = rawSecond.trim();
   if (!firstText || !secondText) {
     setStatus('请将光标放在段落中间再拆分。', true);
     return;
   }
+  const firstStart = rawFirst.indexOf(firstText);
+  const firstEnd = firstStart + firstText.length;
+  const secondStart = splitAt + rawSecond.indexOf(secondText);
+  const secondEnd = secondStart + secondText.length;
   const duration = Math.max(0, current.end - current.start);
   const ratio = Math.min(1, Math.max(0, splitAt / Math.max(1, editor.value.length)));
   const splitTime = current.start + duration * ratio;
+
+  let anchors = [];
+  try {
+    const { items } = await getJson('/api/action-items?status=all');
+    anchors = (Array.isArray(items) ? items : [])
+      .filter((item) => Number.isInteger(item.segment_index) && item.segment_index >= index)
+      .map((item) => {
+        const oldIndex = item.segment_index;
+        const oldText = segments[oldIndex]?.text;
+        if (typeof oldText !== 'string') throw new Error('行动项关联的原文片段已失效，请刷新后重试。');
+        const [sourceStart, sourceEnd] = actionItemSourceSpan(item, oldText);
+        if (oldIndex > index) {
+          return {
+            id: item.id,
+            segment_index: oldIndex + 1,
+            char_start: codePointLength(oldText.slice(0, sourceStart)),
+            char_end: codePointLength(oldText.slice(0, sourceEnd)),
+          };
+        }
+
+        const leftOverlap = Math.max(0, Math.min(sourceEnd, firstEnd) - Math.max(sourceStart, firstStart));
+        const rightOverlap = Math.max(0, Math.min(sourceEnd, secondEnd) - Math.max(sourceStart, secondStart));
+        if (leftOverlap === 0 && rightOverlap === 0) {
+          throw new Error('行动项关联的原文与当前片段不匹配，请先更新行动项原文再拆分。');
+        }
+        const useLeft = leftOverlap >= rightOverlap;
+        const segmentStart = useLeft ? firstStart : secondStart;
+        const targetIndex = useLeft ? index : index + 1;
+        const clippedStart = Math.max(sourceStart, segmentStart);
+        const clippedEnd = Math.min(sourceEnd, useLeft ? firstEnd : secondEnd);
+        return {
+          id: item.id,
+          segment_index: targetIndex,
+          char_start: codePointLength(editor.value.slice(segmentStart, clippedStart)),
+          char_end: codePointLength(editor.value.slice(segmentStart, clippedEnd)),
+        };
+      });
+  } catch (error) {
+    setStatus(error.message || '拆分前无法确认行动项关联的原文位置。', true);
+    return;
+  }
+
   invalidateQuotePreview();
   selectedQuoteSegments.clear();
   segments.splice(index, 1,
@@ -1184,7 +1302,47 @@ function splitSegment(index, editor) {
   renderSegments();
   scheduleSave();
   scheduleSearch();
-  setStatus('已拆分段落，可继续调整时间戳。');
+  try {
+    await saveCurrentTranscript();
+    if (anchors.length) await postJson('/api/action-items/reanchor', { anchors });
+    await refreshActionItems();
+    setStatus('已拆分段落，可继续调整时间戳。');
+  } catch (error) {
+    setStatus(error.message || '段落已拆分，但行动项关联的原文位置保存失败，请重试。', true);
+  }
+}
+
+function actionItemSourceSpan(item, segmentText) {
+  const start = item.char_start;
+  const end = item.char_end;
+  if (item.segment_text === segmentText
+      && Number.isInteger(start) && Number.isInteger(end)
+      && start >= 0 && end > start && end <= codePointLength(segmentText)) {
+    return [codePointOffsetToUtf16(segmentText, start), codePointOffsetToUtf16(segmentText, end)];
+  }
+
+  const quote = String(item.source_text || '');
+  const approximateStart = Number.isInteger(start) && start >= 0
+    ? codePointOffsetToUtf16(segmentText, Math.min(start, codePointLength(segmentText)))
+    : 0;
+  const matches = [];
+  for (let matchAt = quote ? segmentText.indexOf(quote) : -1;
+    matchAt >= 0;
+    matchAt = segmentText.indexOf(quote, matchAt + Math.max(1, quote.length))) {
+    matches.push(matchAt);
+  }
+  if (!matches.length) throw new Error('行动项关联的原文与当前片段不匹配，请先更新行动项原文再拆分。');
+  const matchAt = matches.reduce((best, candidate) =>
+    Math.abs(candidate - approximateStart) < Math.abs(best - approximateStart) ? candidate : best);
+  return [matchAt, matchAt + quote.length];
+}
+
+function codePointLength(value) {
+  return Array.from(value).length;
+}
+
+function codePointOffsetToUtf16(value, offset) {
+  return Array.from(value).slice(0, offset).join('').length;
 }
 
 searchInput.addEventListener('input', () => {
@@ -1542,6 +1700,13 @@ async function patchJson(path, payload) {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });
+  const result = await response.json();
+  if (!response.ok) throw new Error(result.detail || result.error || '请求失败。');
+  return result;
+}
+
+async function deleteJson(path) {
+  const response = await fetch(path, { method: 'DELETE' });
   const result = await response.json();
   if (!response.ok) throw new Error(result.detail || result.error || '请求失败。');
   return result;

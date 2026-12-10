@@ -1,10 +1,12 @@
-"""从会议转写整理待办，并导出跟进清单。"""
+"""从会议转写整理行动项，并导出跟进清单。"""
 
 from .items import (
     clear_items,
     create_item,
+    delete_item,
     filter_items,
     list_items,
+    reanchor_items,
     render_csv,
     render_markdown,
     update_item,
@@ -13,8 +15,10 @@ from .items import (
 __all__ = [
     "clear_items",
     "create_item",
+    "delete_item",
     "filter_items",
     "list_items",
+    "reanchor_items",
     "render_csv",
     "render_markdown",
     "update_item",

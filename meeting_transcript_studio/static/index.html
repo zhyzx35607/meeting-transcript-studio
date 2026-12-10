@@ -154,18 +154,25 @@
         <section class="action-items-panel" aria-labelledby="action-items-title">
           <div class="action-items-heading">
             <div>
-              <h3 id="action-items-title">会议待办</h3>
-              <p>从转写中划选一句后点击“加入待办”，也可以直接添加整段。</p>
+              <h3 id="action-items-title">会议行动项</h3>
+              <p>从转写中划选一句后点击“添加行动项”，也可以直接添加整段。</p>
             </div>
             <div class="action-items-tools">
-              <label for="action-items-filter">筛选</label>
-              <select id="action-items-filter">
+              <label for="action-items-filter">状态</label>
+              <select id="action-items-filter" aria-label="按完成状态筛选行动项">
                 <option value="all">全部</option>
                 <option value="open">未完成</option>
                 <option value="done">已完成</option>
               </select>
-              <a class="button button-outline" href="/api/action-items/export?format=markdown" download>导出 Markdown</a>
-              <a class="button button-outline" href="/api/action-items/export?format=csv" download>导出 CSV</a>
+              <label for="action-items-assignee-filter">负责人</label>
+              <select id="action-items-assignee-filter" aria-label="按负责人筛选行动项">
+                <option value="all">全部负责人</option>
+                <option value="">未分配</option>
+              </select>
+              <label for="action-items-due-date-filter">截止日期</label>
+              <input id="action-items-due-date-filter" type="date" aria-label="按截止日期筛选行动项" />
+              <a class="button button-outline" id="action-items-export-markdown" href="/api/action-items/export?format=markdown" download>导出 Markdown</a>
+              <a class="button button-outline" id="action-items-export-csv" href="/api/action-items/export?format=csv" download>导出 CSV</a>
             </div>
           </div>
           <div class="action-items-list" id="action-items-list" aria-live="polite"></div>

@@ -1,4 +1,4 @@
-"""会议待办创建、编辑、持久化与导出 HTTP 冒烟测试。"""
+"""会议行动项创建、编辑、持久化与导出 HTTP 冒烟测试。"""
 
 from __future__ import annotations
 
@@ -10,6 +10,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.parse import urlencode
 from urllib.request import Request, urlopen
 
 from meeting_transcript_studio.web import TranscriptRequestHandler
@@ -104,6 +105,14 @@ def test_action_items_survive_restart_and_export_markdown_and_csv(tmp_path: Path
         done_items, _, _ = _request(f"{base_url}/api/action-items?status=done")
         assert [row["text"] for row in open_items["items"]] == [segments[1]["text"]]
         assert [row["id"] for row in done_items["items"]] == [item_id]
+        filtered_items, _, _ = _request(
+            f"{base_url}/api/action-items?{urlencode({'status': 'done', 'assignee': '王敏', 'due_date': '2026-12-11'})}"
+        )
+        unassigned_items, _, _ = _request(
+            f"{base_url}/api/action-items?{urlencode({'status': 'open', 'assignee': ''})}"
+        )
+        assert [row["id"] for row in filtered_items["items"]] == [item_id]
+        assert [row["text"] for row in unassigned_items["items"]] == [segments[1]["text"]]
 
     # A fresh server instance proves the action item was written to disk.
     with _serve_record(transcript_path) as base_url:
@@ -131,9 +140,65 @@ def test_action_items_survive_restart_and_export_markdown_and_csv(tmp_path: Path
         assert len(rows) == 2
         assert any(row["负责人"] == "王敏" and row["状态"] == "已完成" for row in rows)
         assert any(
-            row["待办"] == "整理并分享预算方案。"
+            row["行动项"] == "整理并分享预算方案。"
             and row["原文片段"] == "乙方将在周五前提交预算方案。"
             for row in rows
         )
         assert any(row["原文片段"] == segments[1]["text"] for row in rows)
         assert "csv" in csv_headers["Content-Type"]
+
+        filtered_markdown, filtered_bytes, _ = _request(
+            f"{base_url}/api/action-items/export?{urlencode({'format': 'markdown', 'status': 'done', 'assignee': '王敏', 'due_date': '2026-12-11'})}"
+        )
+        assert filtered_markdown is None
+        assert "整理并分享预算方案。" in filtered_bytes.decode("utf-8")
+        assert segments[1]["text"] not in filtered_bytes.decode("utf-8")
+
+        _request(f"{base_url}/api/action-items/{second['item']['id']}", method="DELETE")
+        remaining, _, _ = _request(f"{base_url}/api/action-items?status=open")
+        assert remaining["items"] == []
+
+
+def test_action_item_anchors_follow_split_and_survive_restart(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "data" / "transcript.json"
+    original = [
+        {"start": 4.0, "end": 8.0, "text": "先完成预算方案并通知项目组。", "speaker": "发言人甲"},
+        {"start": 10.0, "end": 12.0, "text": "会后整理会议纪要。", "speaker": "发言人乙"},
+    ]
+    with _serve_record(transcript_path) as base_url:
+        _request(f"{base_url}/api/transcript/save", {"segments": original})
+        left_item, _, _ = _request(
+            f"{base_url}/api/action-items",
+            {"segment_index": 0, "text": "完成并通知", "source_text": "预算方案并通知"},
+        )
+        shifted_item, _, _ = _request(
+            f"{base_url}/api/action-items",
+            {"segment_index": 1, "text": "整理会议纪要", "source_text": "整理会议纪要"},
+        )
+        split = [
+            {"start": 4.0, "end": 6.0, "text": "先完成预算方案", "speaker": "发言人甲"},
+            {"start": 6.0, "end": 8.0, "text": "并通知项目组。", "speaker": "发言人甲"},
+            original[1],
+        ]
+        _request(f"{base_url}/api/transcript/save", {"segments": split})
+        _, _, _ = _request(
+            f"{base_url}/api/action-items/reanchor",
+            {
+                "anchors": [
+                    {"id": left_item["item"]["id"], "segment_index": 0, "char_start": 3, "char_end": 7},
+                    {"id": shifted_item["item"]["id"], "segment_index": 2, "char_start": 2, "char_end": 8},
+                ]
+            },
+        )
+
+    with _serve_record(transcript_path) as base_url:
+        restored, _, _ = _request(f"{base_url}/api/action-items?status=all")
+        by_id = {item["id"]: item for item in restored["items"]}
+        left = by_id[left_item["item"]["id"]]
+        shifted = by_id[shifted_item["item"]["id"]]
+        assert (left["segment_index"], left["source_text"], left["start"], left["end"]) == (
+            0, "预算方案", 4.0, 6.0
+        )
+        assert (shifted["segment_index"], shifted["source_text"], shifted["start"]) == (
+            2, "整理会议纪要", 10.0
+        )

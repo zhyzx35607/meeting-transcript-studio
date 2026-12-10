@@ -1,4 +1,4 @@
-"""待办的本地 JSON 存储和 Markdown/CSV 导出。"""
+"""行动项的本地 JSON 存储和 Markdown/CSV 导出。"""
 
 from __future__ import annotations
 
@@ -17,18 +17,18 @@ STATUSES = {"open", "done"}
 
 
 def list_items(path: Path) -> list[dict[str, Any]]:
-    """读取待办文件；文件尚不存在时返回空列表。"""
+    """读取行动项文件；文件尚不存在时返回空列表。"""
     try:
         value = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return []
     if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
-        raise ValueError("已保存的待办清单格式无效")
+        raise ValueError("已保存的行动项清单格式无效")
     return value
 
 
 def clear_items(path: Path) -> None:
-    """清空与旧会议关联的待办。"""
+    """清空与旧会议关联的行动项。"""
     _save(path, [])
 
 
@@ -42,7 +42,7 @@ def create_item(
     selected_text: str | None = None,
     source_text: str | None = None,
 ) -> dict[str, Any]:
-    """从一条原始转写片段创建待办，并记录片段和字符位置。"""
+    """从一条原始转写片段创建行动项，并记录片段和字符位置。"""
     if not isinstance(segment_index, int) or isinstance(segment_index, bool):
         raise TypeError("原文片段位置无效")
     if segment_index < 0 or segment_index >= len(segments):
@@ -52,12 +52,12 @@ def create_item(
     if not isinstance(segment_text, str) or not segment_text.strip():
         raise ValueError("所选原文没有可用文字")
     if selected_text is not None and not isinstance(selected_text, str):
-        raise TypeError("待办内容必须是文字")
+        raise TypeError("行动项内容必须是文字")
     if source_text is not None and not isinstance(source_text, str):
         raise TypeError("原文摘录必须是文字")
     task_text = _text(
         selected_text if selected_text is not None else segment_text,
-        "待办内容",
+        "行动项内容",
         required=True,
         limit=1000,
     )
@@ -97,16 +97,16 @@ def create_item(
 
 
 def update_item(path: Path, item_id: str, fields: dict[str, Any]) -> dict[str, Any]:
-    """编辑待办文字、负责人、截止日期或完成状态。"""
+    """编辑行动项文字、负责人、截止日期或完成状态。"""
     allowed = {"text", "assignee", "due_date", "status"}
     if not isinstance(fields, dict) or not fields or set(fields) - allowed:
-        raise ValueError("待办编辑字段无效")
+        raise ValueError("行动项编辑字段无效")
     items = list_items(path)
     item = next((row for row in items if row.get("id") == item_id), None)
     if item is None:
-        raise ValueError("找不到该待办，请刷新后重试")
+        raise ValueError("找不到该行动项，请刷新后重试")
     if "text" in fields:
-        item["text"] = _text(fields["text"], "待办内容", required=True, limit=1000)
+        item["text"] = _text(fields["text"], "行动项内容", required=True, limit=1000)
     if "assignee" in fields:
         item["assignee"] = _text(fields["assignee"], "负责人", limit=100)
     if "due_date" in fields:
@@ -114,24 +114,110 @@ def update_item(path: Path, item_id: str, fields: dict[str, Any]) -> dict[str, A
     if "status" in fields:
         status = fields["status"]
         if status not in STATUSES:
-            raise ValueError("待办状态无效")
+            raise ValueError("行动项状态无效")
         item["status"] = status
     _save(path, items)
     return item
 
 
-def filter_items(items: list[dict[str, Any]], status: str | None = None) -> list[dict[str, Any]]:
-    """按全部、未完成或已完成筛选待办。"""
-    if status in {None, "all", ""}:
-        return list(items)
-    if status not in STATUSES:
-        raise ValueError("待办状态筛选条件无效")
-    return [item for item in items if item.get("status") == status]
+def reanchor_items(
+    path: Path,
+    segments: list[dict[str, Any]],
+    anchors: Any,
+) -> list[dict[str, Any]]:
+    """根据当前已保存的转写片段更新行动项锚点。"""
+    if not isinstance(anchors, list):
+        raise TypeError("行动项锚点列表无效")
+
+    items = list_items(path)
+    by_id = {item.get("id"): item for item in items}
+    seen: set[str] = set()
+    updates: list[tuple[dict[str, Any], dict[str, Any]]] = []
+    for anchor in anchors:
+        if not isinstance(anchor, dict) or set(anchor) != {
+            "id", "segment_index", "char_start", "char_end"
+        }:
+            raise ValueError("行动项锚点字段无效")
+        item_id = anchor["id"]
+        segment_index = anchor["segment_index"]
+        char_start = anchor["char_start"]
+        char_end = anchor["char_end"]
+        if not isinstance(item_id, str) or not item_id or item_id in seen:
+            raise ValueError("行动项锚点编号无效")
+        seen.add(item_id)
+        if item_id not in by_id:
+            raise ValueError("找不到该行动项，请刷新后重试")
+        if not isinstance(segment_index, int) or isinstance(segment_index, bool):
+            raise TypeError("原文片段位置无效")
+        if segment_index < 0 or segment_index >= len(segments):
+            raise ValueError("原文片段位置已失效，请刷新后重试")
+        if any(not isinstance(value, int) or isinstance(value, bool) for value in (char_start, char_end)):
+            raise TypeError("原文字符位置无效")
+        segment = segments[segment_index]
+        segment_text = segment.get("text")
+        if not isinstance(segment_text, str) or not segment_text.strip():
+            raise ValueError("所选原文没有可用文字")
+        if char_start < 0 or char_end <= char_start or char_end > len(segment_text):
+            raise ValueError("原文字符位置已失效，请刷新后重试")
+        start = _timestamp(segment.get("start", 0), "开始时间")
+        end = _timestamp(segment.get("end", start), "结束时间")
+        if end < start:
+            raise ValueError("原文片段的结束时间不能早于开始时间")
+        updates.append((by_id[item_id], {
+            "segment_index": segment_index,
+            "char_start": char_start,
+            "char_end": char_end,
+            "source_text": segment_text[char_start:char_end],
+            "segment_text": segment_text,
+            "speaker": _text(segment.get("speaker") or "", "发言人", limit=100),
+            "start": start,
+            "end": end,
+        }))
+
+    for item, fields in updates:
+        item.update(fields)
+    if updates:
+        _save(path, items)
+    return [item for item, _ in updates]
+
+
+def delete_item(path: Path, item_id: str) -> dict[str, Any]:
+    """删除行动项并返回被删除的记录。"""
+    items = list_items(path)
+    item = next((row for row in items if row.get("id") == item_id), None)
+    if item is None:
+        raise ValueError("找不到该行动项，请刷新后重试")
+    items.remove(item)
+    _save(path, items)
+    return item
+
+
+def filter_items(
+    items: list[dict[str, Any]],
+    status: str | None = None,
+    assignee: str | None = None,
+    due_date: str | None = None,
+) -> list[dict[str, Any]]:
+    """按状态、负责人和截止日期筛选行动项。"""
+    if status not in {None, "all", ""} and status not in STATUSES:
+        raise ValueError("行动项状态筛选条件无效")
+    if assignee not in {None, "all"}:
+        assignee = _text(assignee, "负责人筛选条件", limit=100)
+    if due_date not in {None, "all"}:
+        due_date = _due_date(due_date)
+
+    return [
+        item
+        for item in items
+        if (status in {None, "all", ""} or item.get("status") == status)
+        and (assignee in {None, "all"} or item.get("assignee", "") == assignee)
+        and (due_date in {None, "all"} or item.get("due_date", "") == due_date)
+    ]
 
 
 def render_markdown(items: list[dict[str, Any]]) -> str:
-    """将待办渲染为适合会后分发的 Markdown 清单。"""
-    lines = ["# 会议待办", ""]
+    """将行动项渲染为适合会后分发的 Markdown 清单。"""
+    lines = ["# 会议行动项", ""]
     for item in items:
         checked = "x" if item.get("status") == "done" else " "
         owner = item.get("assignee") or "未分配"
@@ -144,15 +230,15 @@ def render_markdown(items: list[dict[str, Any]]) -> str:
         )
         lines.append(f"  - 转写片段 {int(item.get('segment_index', 0)) + 1}：{item.get('source_text', '')}")
     if len(lines) == 2:
-        lines.append("暂无待办。")
+        lines.append("暂无行动项。")
     return "\n".join(lines) + "\n"
 
 
 def render_csv(items: list[dict[str, Any]]) -> str:
-    """将待办导出为 Excel 可打开的 UTF-8 CSV。"""
+    """将行动项导出为 Excel 可打开的 UTF-8 CSV。"""
     output = io.StringIO(newline="")
     writer = csv.writer(output)
-    writer.writerow(["待办", "负责人", "截止日期", "状态", "发言人", "开始时间", "结束时间", "转写片段", "原文片段"])
+    writer.writerow(["行动项", "负责人", "截止日期", "状态", "发言人", "开始时间", "结束时间", "转写片段", "原文片段"])
     for item in items:
         writer.writerow(
             [

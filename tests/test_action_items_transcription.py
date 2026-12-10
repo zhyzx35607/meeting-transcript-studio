@@ -1,4 +1,4 @@
-"""新会议转写与旧待办关联的 HTTP 冒烟测试。"""
+"""新会议转写与旧行动项关联的 HTTP 冒烟测试。"""
 
 from __future__ import annotations
 
@@ -30,7 +30,7 @@ def test_new_transcription_clears_only_the_previous_meetings_action_items(
         ),
         encoding="utf-8",
     )
-    old_items = [{"id": "old-item", "text": "旧会议待办", "status": "open"}]
+    old_items = [{"id": "old-item", "text": "旧会议行动项", "status": "open"}]
     action_items_path = transcript_path.with_name("action_items.json")
     action_items_path.write_text(json.dumps(old_items, ensure_ascii=False), encoding="utf-8")
 

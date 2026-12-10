@@ -23,8 +23,10 @@ from urllib.parse import parse_qs, unquote, urlsplit
 from .action_items import (
     clear_items,
     create_item,
+    delete_item,
     filter_items,
     list_items,
+    reanchor_items,
     render_csv,
     render_markdown,
     update_item,
@@ -257,6 +259,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._audio_quote()
         elif path == "/api/action-items":
             self._create_action_item()
+        elif path == "/api/action-items/reanchor":
+            self._reanchor_action_items()
         else:
             self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
 
@@ -268,19 +272,31 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             return
         self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
 
+    def do_DELETE(self) -> None:
+        path = unquote(urlsplit(self.path).path)
+        prefix = "/api/action-items/"
+        if path.startswith(prefix) and path != "/api/action-items/export":
+            self._delete_action_item(path.removeprefix(prefix))
+            return
+        self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
+
     def _action_items_path(self) -> Path:
         return self.server.transcript_path.with_name("action_items.json")
 
     def _list_action_items(self, query: dict[str, list[str]]) -> None:
         try:
             status = query.get("status", ["all"])[0]
+            assignee = query.get("assignee", [None])[0]
+            due_date = query.get("due_date", [None])[0]
             with self.server.transcript_lock:
-                items = filter_items(list_items(self._action_items_path()), status)
+                items = filter_items(
+                    list_items(self._action_items_path()), status, assignee, due_date
+                )
             self._send_json(HTTPStatus.OK, {"items": items})
         except ValueError as error:
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         except OSError as error:
-            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"读取待办失败：{error}")
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"读取行动项失败：{error}")
 
     def _create_action_item(self) -> None:
         try:
@@ -288,7 +304,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             segment_index = request.get("segment_index")
             selected_text = request.get("text")
             if selected_text is not None and not isinstance(selected_text, str):
-                raise TypeError("待办内容必须是文字")
+                raise TypeError("行动项内容必须是文字")
             with self.server.transcript_lock:
                 record = self._load_record()
                 item = create_item(
@@ -302,31 +318,61 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 )
             self._send_json(HTTPStatus.CREATED, {"item": item})
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
-            self._send_error(HTTPStatus.BAD_REQUEST, f"创建待办失败：{error}")
+            self._send_error(HTTPStatus.BAD_REQUEST, f"创建行动项失败：{error}")
         except OSError as error:
-            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存待办失败：{error}")
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存行动项失败：{error}")
 
     def _update_action_item(self, item_id: str) -> None:
         try:
             if not item_id or "/" in item_id:
-                raise ValueError("待办编号无效")
+                raise ValueError("行动项编号无效")
             request = self._read_json_request()
             with self.server.transcript_lock:
                 item = update_item(self._action_items_path(), item_id, request)
             self._send_json(HTTPStatus.OK, {"item": item})
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
-            self._send_error(HTTPStatus.BAD_REQUEST, f"更新待办失败：{error}")
+            self._send_error(HTTPStatus.BAD_REQUEST, f"更新行动项失败：{error}")
         except OSError as error:
-            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存待办失败：{error}")
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存行动项失败：{error}")
+
+    def _reanchor_action_items(self) -> None:
+        try:
+            request = self._read_json_request()
+            with self.server.transcript_lock:
+                record = self._load_record()
+                items = reanchor_items(
+                    self._action_items_path(), record["segments"], request.get("anchors")
+                )
+            self._send_json(HTTPStatus.OK, {"items": items})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"更新行动项关联的原文位置失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存行动项关联的原文位置失败：{error}")
+
+    def _delete_action_item(self, item_id: str) -> None:
+        try:
+            if not item_id or "/" in item_id:
+                raise ValueError("行动项编号无效")
+            with self.server.transcript_lock:
+                item = delete_item(self._action_items_path(), item_id)
+            self._send_json(HTTPStatus.OK, {"item": item})
+        except ValueError as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"删除行动项失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"删除行动项失败：{error}")
 
     def _export_action_items(self, query: dict[str, list[str]]) -> None:
         try:
             format_name = query.get("format", [""])[0]
             status = query.get("status", ["all"])[0]
+            assignee = query.get("assignee", [None])[0]
+            due_date = query.get("due_date", [None])[0]
             if format_name not in {"markdown", "csv"}:
-                raise ValueError("待办导出格式仅支持 Markdown 或 CSV")
+                raise ValueError("行动项导出格式仅支持 Markdown 或 CSV")
             with self.server.transcript_lock:
-                items = filter_items(list_items(self._action_items_path()), status)
+                items = filter_items(
+                    list_items(self._action_items_path()), status, assignee, due_date
+                )
             content = render_markdown(items) if format_name == "markdown" else render_csv(items)
             filename = (
                 "meeting-action-items.md"
@@ -347,9 +393,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(encoded)
         except ValueError as error:
-            self._send_error(HTTPStatus.BAD_REQUEST, f"导出待办失败：{error}")
+            self._send_error(HTTPStatus.BAD_REQUEST, f"导出行动项失败：{error}")
         except OSError as error:
-            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出待办失败：{error}")
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出行动项失败：{error}")
 
     def _transcribe(self) -> None:
         try:
