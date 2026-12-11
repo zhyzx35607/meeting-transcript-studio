@@ -12,6 +12,7 @@ from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 
 from meeting_transcript_studio.action_items import create_item, list_items
+from meeting_transcript_studio.speaker_names import rename_speakers
 from meeting_transcript_studio.web import TranscriptRequestHandler
 
 
@@ -123,3 +124,15 @@ def test_batch_rename_updates_transcript_stats_action_items_and_srt(tmp_path: Pa
                 raise AssertionError("无效发言人姓名应返回 HTTP 400")
             assert transcript_path.read_bytes() == saved_transcript
             assert action_items_path.read_bytes() == saved_action_items
+
+
+def test_core_rename_trims_names_and_preserves_original_segments() -> None:
+    original = [{"speaker": " 说话人 1 ", "text": "发言"}]
+
+    segments, speakers = rename_speakers(
+        original, ["说话人 1"], {" 说话人 1 ": " 张三 "}
+    )
+
+    assert speakers == ["张三"]
+    assert segments == [{"speaker": "张三", "text": "发言"}]
+    assert original == [{"speaker": " 说话人 1 ", "text": "发言"}]

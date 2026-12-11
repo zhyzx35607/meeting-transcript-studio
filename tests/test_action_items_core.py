@@ -12,6 +12,8 @@ from meeting_transcript_studio.action_items import (
     list_items,
     reanchor_items,
     rename_speaker_references,
+    render_csv,
+    render_markdown,
     update_item,
 )
 
@@ -74,6 +76,15 @@ def test_rename_speaker_references_updates_saved_action_items(tmp_path: Path) ->
     assert list_items(path) == renamed
     assert list_items(path)[0]["id"] == first["id"]
     assert list_items(path)[1]["id"] == second["id"]
+    assert "负责人：李华" in render_markdown(renamed)
+    assert "原文：主持人" in render_markdown(renamed)
+    assert "李华" in render_csv(renamed)
+    assert "主持人" in render_csv(renamed)
+
+    candidate = extract_candidates(
+        [{"text": "我会负责整理纪要。", "speaker": "李华"}]
+    )[0]
+    assert candidate["assignee"] == "李华"
 
 
 def test_reanchor_rejects_mismatched_quote_without_partial_save(tmp_path: Path) -> None:

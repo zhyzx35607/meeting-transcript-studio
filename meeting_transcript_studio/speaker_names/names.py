@@ -16,8 +16,10 @@ def rename_speaker_segments(
     for segment in segments:
         renamed = dict(segment)
         speaker = renamed.get("speaker")
-        if isinstance(speaker, str) and speaker in renames:
-            renamed["speaker"] = renames[speaker]
+        if isinstance(speaker, str):
+            clean_speaker = speaker.strip()
+            if clean_speaker in renames:
+                renamed["speaker"] = renames[clean_speaker]
         renamed_segments.append(renamed)
     return renamed_segments
 
@@ -32,15 +34,22 @@ def rename_speakers(
     if not renames:
         raise ValueError("请至少填写一项发言人改名")
 
+    clean_renames: dict[str, str] = {}
     for old_name, new_name in renames.items():
+        if not isinstance(old_name, str) or not old_name.strip():
+            raise ValueError("原发言人姓名不能为空")
+        old_name = old_name.strip()
         if old_name not in current_speakers:
             raise ValueError(f"找不到发言人：{old_name}")
-        if not new_name:
+        if old_name in clean_renames:
+            raise ValueError(f"重复指定发言人：{old_name}")
+        if not isinstance(new_name, str) or not new_name.strip():
             raise ValueError("发言人姓名不能为空")
+        clean_renames[old_name] = new_name.strip()
 
-    renamed_names = [renames.get(name, name) for name in current_speakers]
+    renamed_names = [clean_renames.get(name, name) for name in current_speakers]
     if len(set(renamed_names)) != len(renamed_names):
         raise ValueError("改名后发言人姓名不能重复")
 
-    renamed_segments = rename_speaker_segments(segments, renames)
+    renamed_segments = rename_speaker_segments(segments, clean_renames)
     return renamed_segments, renamed_names

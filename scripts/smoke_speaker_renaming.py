@@ -73,6 +73,35 @@ def label_segment(page: Page, index: int, speaker: str) -> None:
     )
 
 
+def play_original_audio(page: Page) -> None:
+    player = page.locator("#audio-player")
+    assert player.is_visible(), "上传的原始录音播放器未显示。"
+    player.evaluate("element => element.play()")
+    page.wait_for_function(
+        "document.querySelector('#audio-player').currentTime > 0.3",
+        timeout=15_000,
+    )
+    player.evaluate("element => element.pause()")
+
+
+def edit_first_segment(page: Page, base_url: str, original_text: str) -> str:
+    edited_text = f"{original_text} [已校对]"
+    row = page.locator('#segment-list .segment[data-index="0"]')
+    row.locator('[data-action="edit"]').click()
+    row.locator(".segment-editor").fill(edited_text)
+    row.locator('[data-action="edit"]').click()
+    page.wait_for_function(
+        """async expected => {
+          const response = await fetch('/api/transcript');
+          const record = await response.json();
+          return record.segments[0]?.text === expected;
+        }""",
+        arg=edited_text,
+        timeout=30_000,
+    )
+    return edited_text
+
+
 def create_action_item(page: Page, base_url: str) -> dict[str, object]:
     segment = page.locator('#segment-list .segment[data-index="0"]')
     segment.locator('button[data-action="add-action-item"]').click()
@@ -199,6 +228,7 @@ def run() -> None:
                 page.goto(base_url, wait_until="networkidle")
                 page.locator("#file-input").set_input_files(recording)
                 wait_for_transcription(page)
+                play_original_audio(page)
 
                 record = transcript_record(base_url)
                 segments = record["segments"]
@@ -207,6 +237,18 @@ def run() -> None:
                     f"真实转写未包含预期原话：{recognized}"
                 )
                 assert len(segments) >= 2, "真实转写至少需要两个片段才能验证批量改名。"
+
+                edited_text = edit_first_segment(page, base_url, str(segments[0]["text"]))
+                stop_app(app)
+                app = start_app(port, environment, log_path)
+                wait_for_server(app, base_url)
+                page.goto(base_url, wait_until="networkidle")
+                page.locator('#segment-list .segment[data-index="0"]').wait_for(timeout=30_000)
+                record = transcript_record(base_url)
+                segments = record["segments"]
+                assert segments[0]["text"] == edited_text, "校对后的转写在服务重启后未保留。"
+                assert record["audio_available"] is True, "服务重启后未恢复原始录音。"
+                play_original_audio(page)
 
                 for name in OLD_NAMES:
                     page.locator("#new-speaker-name").fill(name)
