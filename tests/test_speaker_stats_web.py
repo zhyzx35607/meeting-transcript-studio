@@ -170,6 +170,54 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             page.wait_for_function("window.speakerStatSeekTime !== undefined")
             seek_time = page.evaluate("window.speakerStatSeekTime")
             assert abs(seek_time - 1) < 0.25
+
+            response = page.request.post(
+                f"{base_url}/api/topic-chapters",
+                data={"chapters": [
+                    {"title": "讨论背景", "start": 1.0, "end": 4.0},
+                    {"title": "乙方建议", "start": 6.0, "end": 8.0},
+                ]},
+            )
+            assert response.ok
+            page.reload()
+            page.locator("#topic-chapter-list [data-chapter-action='seek']").wait_for()
+            page.locator('.speaker-stat-item[data-speaker-stat="乙方"]').wait_for()
+            page.locator("#search-input").fill("不存在的会议原话")
+            page.locator("#speaker-filter").select_option("speaker:甲方")
+            hidden_segment = page.locator('#segment-list .segment[data-index="3"]')
+            hidden_segment.wait_for(state="hidden")
+            assert page.locator("#search-input").input_value() == "不存在的会议原话"
+            assert page.locator("#speaker-filter").input_value() == "speaker:甲方"
+            page.evaluate("""() => {
+                const player = document.querySelector('#audio-player');
+                player.addEventListener('seeked', () => {
+                    window.topicChapterSeekTime = player.currentTime;
+                }, { once: true });
+            }""")
+            page.locator("#topic-chapter-list [data-chapter-action='seek']").nth(1).click()
+            assert page.locator("#search-input").input_value() == ""
+            assert page.locator("#speaker-filter").input_value() == "all"
+            hidden_segment.wait_for(state="visible")
+            page.wait_for_function(
+                "document.querySelector('#segment-list .segment[data-index=\"3\"]')?.classList.contains('is-playing')"
+            )
+            page.wait_for_function("window.topicChapterSeekTime !== undefined")
+            assert abs(page.evaluate("window.topicChapterSeekTime") - 6) < 0.25
+
+            page.evaluate("window.topicChapterSeekTime = undefined")
+            page.evaluate("""() => {
+                const player = document.querySelector('#audio-player');
+                player.addEventListener('seeked', () => {
+                    window.topicChapterSeekTime = player.currentTime;
+                }, { once: true });
+            }""")
+            page.locator("#topic-chapter-list [data-chapter-action='seek']").nth(0).click()
+            page.locator('#segment-list .segment[data-index="1"]').wait_for(state="visible")
+            page.wait_for_function(
+                "document.querySelector('#segment-list .segment[data-index=\"1\"]')?.classList.contains('is-playing')"
+            )
+            page.wait_for_function("window.topicChapterSeekTime !== undefined")
+            assert abs(page.evaluate("window.topicChapterSeekTime") - 1) < 0.25
         finally:
             browser.close()
 

@@ -2427,8 +2427,13 @@ function focusTranscriptAt(time) {
     index = segments.findIndex((segment) => Number(segment.start) >= targetTime);
     if (index < 0) index = segments.length - 1;
   }
-  segmentList.querySelector(`[data-index="${index}"]`)
-    ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  const target = segmentList.querySelector(`[data-index="${index}"]`);
+  if (target?.hidden) {
+    searchInput.value = '';
+    speakerFilter.value = 'all';
+    scheduleSearch();
+  }
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
 function updatePlaybackLocation() {

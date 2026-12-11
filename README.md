@@ -145,15 +145,15 @@ uv run python scripts/smoke_chapter_markers.py
 
 ### 真实转写与议题章节端到端冒烟
 
-如需验证真实工作台、音频导入和 faster-whisper 转写，可运行综合冒烟脚本。脚本会启动项目自带的本地 HTTP 服务，上传仓库内的原创 `tests/fixtures/search-and-correction.wav` 并等待真实转写完成；随后逐一点击生成的议题章节检查播放器定位和转写列表滚动，并验证章节编辑、保存恢复及手工章节操作。若短录音自动生成的章节不足两条，脚本会在真实转写结果上手动新增章节后继续定位检查：
+使用真实 Chromium、项目本地服务和 faster-whisper 验证音频导入、议题章节编辑与逐章回听定位：
 
 ```bash
 UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --locked --extra browser-smoke
 UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_transcript_search.py
+UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_topic_chapters.py
 ```
 
-该流程使用临时数据目录，退出时会清理临时工作台；首次运行 faster-whisper 可能需要下载 `tiny.en` 模型。它不读取预置转写 JSON，也不调用模拟接口。项目服务基于 Python 标准库 `ThreadingHTTPServer`。
+脚本会上传原创录音 `tests/fixtures/search-and-correction.wav` 并完成真实转写，再验证生成至少两章、改名、调时、拆分、合并、删除、新增、保存恢复以及逐章播放器和转写列表定位。脚本使用独立临时数据目录，不读取预置转写 JSON 或模拟接口。首次运行需要下载 Chromium 与 `tiny.en` 模型。项目服务基于 Python 标准库 `ThreadingHTTPServer`。
 
 仓库也提供了使用脱敏原创录音和真实 faster-whisper 转写模型的浏览器端冒烟脚本。首次运行前安装可选依赖并准备 Chromium：
 
