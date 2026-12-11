@@ -34,6 +34,10 @@ if TYPE_CHECKING:
     from playwright.sync_api import Page
 
 
+def report(message: str) -> None:
+    print(f"[决策真实音频冒烟] {message}", flush=True)
+
+
 def decisions(base_url: str) -> list[dict[str, object]]:
     with urllib.request.urlopen(f"{base_url}/api/decisions", timeout=10) as response:
         return json.loads(response.read())["decisions"]
@@ -106,6 +110,7 @@ def run() -> None:
     recording = Path(os.environ.get("MTS_SMOKE_AUDIO", str(RECORDING))).resolve()
     if not recording.is_file():
         raise FileNotFoundError(f"找不到冒烟录音：{recording}")
+    report(f"输入 WAV 已就绪：{recording.name}")
     environment = os.environ.copy()
     environment.setdefault("MTS_LANGUAGE", "en")
     environment.setdefault("MTS_MODEL", "tiny.en" if environment["MTS_LANGUAGE"] == "en" else "tiny")
@@ -125,10 +130,12 @@ def run() -> None:
             app = start_app(port, environment, log_path)
             try:
                 wait_for_server(app, base_url)
+                report("真实工作台服务已启动，准备通过网页上传音频")
                 page.goto(base_url, wait_until="networkidle")
                 page.locator("#file-input").set_input_files(recording)
                 wait_for_segments(page)
                 segments = transcript_segments(base_url)
+                report(f"真实转写入口返回 {len(segments)} 个片段")
                 if recording == RECORDING.resolve():
                     recognized = " ".join(str(segment["text"]) for segment in segments)
                     assert SEARCH_PHRASE.casefold() in recognized.casefold(), recognized
@@ -151,8 +158,10 @@ def run() -> None:
                     arg=indexes,
                 )
                 segments = transcript_segments(base_url)
+                report("两条不同时间位置的真实转写片段已关联说话人")
                 first = create_from_segment(page, base_url, indexes[0], "确认第一项会议安排")
                 second = create_from_segment(page, base_url, indexes[1], "确认后续执行安排")
+                report("已从真实转写创建两条决策")
                 row = page.locator(f'[data-decision-id="{first["id"]}"]')
                 row.locator("[data-decision-title]").fill("确认第一项会议安排并执行")
                 with page.expect_response(lambda response: response.request.method == "PATCH"):
@@ -165,12 +174,26 @@ def run() -> None:
                 saved = decisions(base_url)
                 assert saved[0]["title"] == "确认第一项会议安排并执行"
                 assert [item["id"] for item in saved] == [first["id"], second["id"]]
+                # 读取服务端最新转写，避免把浏览器中尚未落盘的旧快照当作锚点基准。
+                segments = transcript_segments(base_url)
+                expected_speakers = {
+                    indexes[0]: "会议主持人",
+                    indexes[1]: "项目负责人",
+                }
+                for index, speaker in expected_speakers.items():
+                    assert segments[index]["speaker"] == speaker, (
+                        f"转写说话人未持久化：segment[{index}]={segments[index]!r}"
+                    )
                 for item in saved:
                     segment = segments[int(item["segment_index"])]
-                    assert (item["start"], item["end"], item["speaker"]) == (
-                        segment["start"], segment["end"], segment["speaker"]
+                    anchor = (item["start"], item["end"], item["speaker"])
+                    expected_anchor = (segment["start"], segment["end"], segment["speaker"])
+                    assert anchor == expected_anchor, (
+                        f"决策锚点不一致：decision={item!r}; "
+                        f"segment[{item['segment_index']}]={segment!r}"
                     )
                     assert item["source_text"] in segment["text"]
+                report("决策编辑、临时决策删除及原文/说话人/时间锚点校验通过")
 
                 stop_app(app)
                 app = start_app(port, environment, log_path)
@@ -179,8 +202,10 @@ def run() -> None:
                 wait_for_segments(page)
                 page.wait_for_function("document.querySelectorAll('[data-decision-id]').length === 2")
                 assert decisions(base_url) == saved, "重启后决策内容或原文锚点发生变化"
+                report("工作台重启后成功恢复转写和两条完整决策")
                 for item in saved:
                     verify_replay(page, item)
+                    report(f"决策原声回听已定位到 {float(item['start']):.2f}s")
             except Exception:
                 print(log_path.read_text(encoding="utf-8", errors="replace"))
                 raise
