@@ -35,22 +35,28 @@ _CHINESE_SENTENCES = re.compile(r"[^。！？!?；;.\n]+[。！？!?；;.]?|\n+"
 _DATE_IN_TEXT = re.compile(
     r"(?<!\d)(20\d{2})(?:-(\d{1,2})-(\d{1,2})|年(\d{1,2})月(\d{1,2})日?)"
 )
-_OWNER_NAME = (
-    r"(?:[\u4e00-\u9fff]{2,4}|"
-    r"[A-Z][A-Za-z0-9_.-]*(?:\s+[A-Z][A-Za-z0-9_.-]*)?|"
-    r"(?=[\u4e00-\u9fffA-Za-z0-9_.-]{2,20}(?:来|会|将)?(?:负责|跟进|推进|处理|联系|通知|整理|复核|审核|确认|更新|发送|准备|提交|完成|安排|验证|测试|修复|检查|预定|预订|收集|补充|输出|提供|建立|发布|上线|评估|排查|协调|跟踪))"
-    r"(?=[\u4e00-\u9fffA-Za-z0-9_.-]*[\u4e00-\u9fff])"
-    r"(?=[\u4e00-\u9fffA-Za-z0-9_.-]*[A-Za-z])"
-    r"[\u4e00-\u9fffA-Za-z0-9_.-]{2,20}?)"
-)
 _OWNER_ACTION = (
     r"负责|跟进|推进|处理|联系|通知|整理|复核|审核|确认|更新|发送|准备|提交|"
     r"完成|安排|验证|测试|修复|检查|预定|预订|收集|补充|输出|提供|建立|发布|"
     r"上线|评估|排查|协调|跟踪"
 )
+# 名称只取简短词元，避免把动作词并入负责人。边界还要避开“普通发言人
+# 提到要更新”这类没有明确分工的表述。
+_OWNER_TOKEN = (
+    r"(?:[\u4e00-\u9fff]{1,4}|"
+    r"[\u4e00-\u9fff][A-Za-z0-9_.-]{1,16}|"
+    r"[A-Z][A-Za-z0-9_.-]*(?:\s+[A-Z][A-Za-z0-9_.-]*)?)"
+)
 _OWNER_ASSIGNMENT = re.compile(
-    rf"(?:(?:由|请|麻烦|让|交给)\s*(?P<assigned>{_OWNER_NAME})|"
-    rf"(?:^|[，,；;]\s*)(?P<direct>{_OWNER_NAME}))(?:来|会|将)?(?:{_OWNER_ACTION})"
+    rf"(?:由|请|麻烦|让|交给)\s*(?P<assigned>{_OWNER_TOKEN})"
+    rf"(?=(?:来|会|将|帮忙?)?(?:{_OWNER_ACTION})|(?:在|于|到|截至|最迟))|"
+    rf"(?:^|[，,、；;]\s*)(?P<direct>{_OWNER_TOKEN})"
+    rf"(?=(?:来|会|将)?(?:{_OWNER_ACTION}))"
+)
+_ENGLISH_OWNER = re.compile(
+    r"(?:\b(?:need|ask|have)\s+)?(?P<name>[A-Z][A-Za-z0-9_.-]*"
+    r"(?:\s+[A-Z][A-Za-z0-9_.-]*)?)(?=\s+(?:will|shall|must|should|can|to)\b)",
+    re.IGNORECASE,
 )
 _FIRST_PERSON_COMMITMENT = re.compile(
     r"(?:我(?:来|会|负责|跟进)|我们(?:来|会)|I'll\b|I will\b|I can\b|"
@@ -125,8 +131,30 @@ def _candidate_assignee(text: str, segment: dict[str, Any]) -> str:
         return ""
     explicit = _OWNER_ASSIGNMENT.search(text)
     if explicit:
-        return explicit.group("assigned") or explicit.group("direct")
+        owner = explicit.group("assigned") or explicit.group("direct")
+        if owner:
+            return _clean_owner(owner)
+    english = _ENGLISH_OWNER.search(text)
+    if english:
+        return english.group("name").strip()
     return ""
+
+
+def _clean_owner(value: str) -> str:
+    """Remove an assignment verb accidentally included in a Chinese name token."""
+    owner = value.strip()
+    changed = True
+    while changed:
+        changed = False
+        for action in sorted(_OWNER_ACTION.split("|"), key=len, reverse=True):
+            if owner.endswith(action) and len(owner) > len(action):
+                owner = owner[: -len(action)].strip()
+                changed = True
+                break
+        if not changed and len(owner) > 1 and owner[-1] in "来会将":
+            owner = owner[:-1].strip()
+            changed = True
+    return owner
 
 
 def list_items(path: Path) -> list[dict[str, Any]]:
