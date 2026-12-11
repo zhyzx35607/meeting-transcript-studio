@@ -504,6 +504,24 @@ def verify_topic_chapters(
 
     for index, chapter in enumerate(generated):
         chapter_start = float(chapter["start"])
+        chapter_end = float(chapter["end"])
+        chapter_row = page.locator(
+            f'#topic-chapter-list .chapter-item[data-chapter-index="{index}"]'
+        )
+        matching_segments = [
+            segment
+            for segment in segments
+            if float(segment["start"]) < chapter_end
+            and float(segment["end"]) > chapter_start
+            and str(segment["text"]).strip()
+        ]
+        transcript_excerpt = chapter_row.locator(".topic-chapter-transcript").inner_text()
+        if matching_segments:
+            assert f"对应 {len(matching_segments)} 段转写：" in transcript_excerpt
+            assert str(matching_segments[0]["text"]).strip()[:30] in transcript_excerpt
+        else:
+            assert transcript_excerpt == "此时间范围内暂无匹配转写片段。"
+
         expected_segment_index = next(
             (
                 segment_index
@@ -522,10 +540,7 @@ def verify_topic_chapters(
                 len(segments) - 1,
             )
         page.evaluate("window.scrollTo(0, 0)")
-        page.locator(
-            f'#topic-chapter-list .chapter-item[data-chapter-index="{index}"] '
-            '[data-chapter-action="seek"]'
-        ).click()
+        chapter_row.locator('[data-chapter-action="seek"]').click()
         page.wait_for_function(
             """({ start }) => {
               const player = document.querySelector('#audio-player');

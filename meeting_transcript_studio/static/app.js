@@ -357,6 +357,24 @@ function renderTopicChapters() {
     }
     item.append(range);
 
+    const chapterSegments = segments.filter((segment) => (
+      Number(segment.start) < chapter.end
+      && Number(segment.end ?? segment.start) > chapter.start
+      && String(segment.text ?? '').trim()
+    ));
+    const transcriptRange = document.createElement('p');
+    transcriptRange.className = 'topic-chapter-transcript';
+    if (chapterSegments.length) {
+      const excerpt = chapterSegments.slice(0, 2)
+        .map((segment) => String(segment.text).trim())
+        .join(' / ');
+      const clippedExcerpt = excerpt.length > 150 ? `${excerpt.slice(0, 147)}…` : excerpt;
+      transcriptRange.textContent = `对应 ${chapterSegments.length} 段转写：${clippedExcerpt}`;
+    } else {
+      transcriptRange.textContent = '此时间范围内暂无匹配转写片段。';
+    }
+    item.append(transcriptRange);
+
     const actions = document.createElement('div');
     actions.className = 'chapter-actions';
     const splitButton = document.createElement('button');
