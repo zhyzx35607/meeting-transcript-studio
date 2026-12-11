@@ -19,7 +19,8 @@ def _parser() -> argparse.ArgumentParser:
             "  meeting-transcript-studio\n"
             "  meeting-transcript-studio --port 8080\n"
             "  meeting-transcript-studio --input 会议录音.wav --output ./会议记录\n\n"
-            "不带 --input 和 --output 时启动浏览器工作台，可搜索原话、定位回听并批量修订术语。"
+            "不带 --input 和 --output 时启动浏览器工作台，可搜索原话、定位回听并整理转写。\n"
+            "在转写编辑器的“批量修正术语”中输入错词和正确写法，预览命中、排除个别片段后应用；需要时可撤销上次批量修正。"
         ),
         add_help=False,
         formatter_class=argparse.RawDescriptionHelpFormatter,

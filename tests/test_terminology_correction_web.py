@@ -10,6 +10,9 @@ from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.request import Request, urlopen
 
+import pytest
+from test_speaker_stats_web import _run_real_app
+
 from meeting_transcript_studio.web import TranscriptRequestHandler
 
 
@@ -165,3 +168,81 @@ def test_empty_replacement_can_be_undone_after_deleting_entire_segment(
         undone = _request(f"{base_url}/api/undo", {})
         assert undone["undone"] is True
         assert undone["segments"] == original
+
+
+def test_editing_segment_invalidates_preview_and_keeps_latest_selected_text(
+    tmp_path: Path,
+) -> None:
+    playwright = pytest.importorskip(
+        "playwright.sync_api", reason="安装 browser-smoke 依赖后运行浏览器纠词验证"
+    )
+    with _run_real_app(tmp_path / "meeting-data") as base_url, playwright.sync_playwright() as runtime:
+        try:
+            browser = runtime.chromium.launch(headless=True)
+        except playwright.Error as error:
+            pytest.skip(f"未安装 Playwright Chromium：{error}")
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+
+            page.locator("#replace-find").fill("乙方")
+            page.locator("#replace-with").fill("合作方")
+            page.locator("#preview-replacement").click()
+            page.wait_for_function(
+                "document.querySelector('#replacement-status').textContent.includes('找到 2 处匹配')"
+            )
+            matches = page.locator("#correction-preview input[data-match-id]")
+            assert matches.count() == 2
+            matches.nth(1).uncheck()
+
+            page.locator('#segment-list [data-action="edit"]').nth(1).click()
+            editor = page.locator('#segment-list [aria-label="校对第 2 段文字"]')
+            editor.fill("乙方说明更新后的背景")
+            assert page.locator("#correction-preview").is_hidden()
+            assert page.locator("#correction-preview input[data-match-id]").count() == 0
+            assert page.locator("#correction-actions").is_hidden()
+
+            page.locator("#preview-replacement").click()
+            page.wait_for_function(
+                "document.querySelector('#replacement-status').textContent.includes('找到 2 处匹配')"
+            )
+            matches = page.locator("#correction-preview input[data-match-id]")
+            matches.nth(1).uncheck()
+
+            page.evaluate("""() => {
+                const originalFetch = window.fetch.bind(window);
+                window.fetch = async (input, options) => {
+                    if (String(input).includes('/api/replace/apply')) {
+                        await new Promise((resolve) => setTimeout(resolve, 400));
+                    }
+                    return originalFetch(input, options);
+                };
+            }""")
+            apply_requests: list[str] = []
+            page.on(
+                "request",
+                lambda request: apply_requests.append(request.url)
+                if request.url.endswith("/api/replace/apply")
+                else None,
+            )
+            apply_button = page.locator("#apply-corrections")
+            apply_button.click()
+            assert apply_button.is_disabled()
+            page.evaluate("""() => document.querySelector('#apply-corrections').dispatchEvent(
+                new MouseEvent('click', { bubbles: true })
+            )""")
+            page.wait_for_function(
+                "document.querySelector('#replacement-status').textContent.includes('已修正 1 处')"
+            )
+            assert len(apply_requests) == 1
+
+            page.reload()
+            page.locator('#segment-list [data-action="edit"]').nth(1).click()
+            editor = page.locator('#segment-list [aria-label="校对第 2 段文字"]')
+            assert editor.input_value() == "合作方说明更新后的背景"
+            page.locator('#segment-list [data-action="edit"]').nth(3).click()
+            editor = page.locator('#segment-list [aria-label="校对第 4 段文字"]')
+            assert editor.input_value() == "乙方提出建议"
+        finally:
+            browser.close()

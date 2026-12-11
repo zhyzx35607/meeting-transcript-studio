@@ -2507,16 +2507,35 @@ function appendReplacementLine(parent, label, text, start, end) {
 }
 
 async function applyReplacements() {
+  if (applyButton.disabled) return;
+  const previewId = previewRequestId;
+  const find = findInput.value;
+  const replacement = replacementInput.value;
   const selected = [...previewBox.querySelectorAll('input[data-match-id]:checked')]
     .map((checkbox) => checkbox.dataset.matchId);
   if (!selected.length) {
     previewStatus.textContent = '请至少选择一处匹配。';
     return;
   }
+  applyButton.disabled = true;
   try {
+    await saveCurrentTranscript();
+    const selectedNow = [...previewBox.querySelectorAll('input[data-match-id]:checked')]
+      .map((checkbox) => checkbox.dataset.matchId);
+    if (
+      previewId !== previewRequestId
+      || findInput.value !== find
+      || replacementInput.value !== replacement
+      || selectedNow.length !== selected.length
+      || selectedNow.some((id, index) => id !== selected[index])
+      || selected.some((id) => !previewMatches.some((match) => match.id === id))
+    ) {
+      previewStatus.textContent = '会议记录或预览已变化，请重新预览后修正。';
+      return;
+    }
     const result = await postJson('/api/replace/apply', {
-      find: findInput.value,
-      replacement: replacementInput.value,
+      find,
+      replacement,
       selected,
     });
     if (!Array.isArray(result.segments)) throw new Error('服务未返回修订后的会议记录。');
@@ -2531,6 +2550,8 @@ async function applyReplacements() {
     setStatus(`已修正 ${replaced} 处，时间戳和说话人信息保持原样。`);
   } catch (error) {
     setStatus(error.message || '修正失败，请重试。', true);
+  } finally {
+    applyButton.disabled = false;
   }
 }
 

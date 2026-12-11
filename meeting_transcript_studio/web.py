@@ -63,7 +63,11 @@ from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
 from .speaker_names import rename_speaker_segments, rename_speakers
 from .speaker_stats import summarize_speaker_stats
-from .term_corrections import apply_selected_replacements, preview_replacements
+from .terminology_correction import (
+    apply_selected_replacements,
+    build_undo_patches,
+    preview_replacements,
+)
 from .transcript_search import search_transcript
 from .transcript_translation import TranslationError, translate_segments
 from .transcription import transcribe_audio
@@ -940,44 +944,13 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     record["segments"], find_text, replacement_text, selected_ids
                 )
                 if selected_ids:
-                    selected = set(selected_ids)
-                    patches_by_segment: dict[int, list[dict[str, object]]] = {}
-                    for match in matches:
-                        if match["id"] not in selected:
-                            continue
-                        segment_index = int(match["segment_index"])
-                        patches_by_segment.setdefault(segment_index, []).append(
-                            {
-                                "source_start": int(match["match_start"]),
-                                "source_end": int(match["match_end"]),
-                            }
-                        )
-
-                    undo_patches: list[dict[str, object]] = []
-                    for segment_index, spans in sorted(patches_by_segment.items()):
-                        source_text = str(record["segments"][segment_index].get("text") or "")
-                        adjusted: list[dict[str, object]] = []
-                        offset = 0
-                        for span in sorted(spans, key=lambda item: int(item["source_start"])):
-                            source_start = int(span["source_start"])
-                            source_end = int(span["source_end"])
-                            after_start = source_start + offset
-                            adjusted.append(
-                                {
-                                    "after_start": after_start,
-                                    "after_end": after_start + len(replacement_text),
-                                    "source_start": source_start,
-                                    "before": source_text[source_start:source_end],
-                                }
-                            )
-                            offset += len(replacement_text) - (source_end - source_start)
-                        undo_patches.append(
-                            {
-                                "segment_index": segment_index,
-                                "after_text": updated[segment_index]["text"],
-                                "patches": adjusted,
-                            }
-                        )
+                    undo_patches = build_undo_patches(
+                        record["segments"],
+                        matches,
+                        selected_ids,
+                        replacement_text,
+                        updated,
+                    )
                     record["undo_segments"] = record["segments"]
                     record["undo_patches"] = undo_patches
                     topic_chapters_invalidated = _invalidate_generated_topic_chapters(
