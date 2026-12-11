@@ -40,6 +40,20 @@ const correctionActions = document.querySelector('#correction-actions');
 const applyButton = document.querySelector('#apply-corrections');
 const undoButton = document.querySelector('#undo-correction');
 const statusBox = document.querySelector('#status');
+const minutesName = document.querySelector('#minutes-name');
+const minutesDate = document.querySelector('#minutes-date');
+const minutesSummary = document.querySelector('#minutes-summary');
+const minutesShowSpeakers = document.querySelector('#minutes-show-speakers');
+const minutesShowTimestamps = document.querySelector('#minutes-show-timestamps');
+const minutesIncludeTranscript = document.querySelector('#minutes-include-transcript');
+const minutesStatus = document.querySelector('#minutes-status');
+const minutesSaveButton = document.querySelector('#minutes-save');
+const minutesExportButton = document.querySelector('#minutes-export');
+const minutesPreviewName = document.querySelector('#minutes-preview-name');
+const minutesPreviewDate = document.querySelector('#minutes-preview-date');
+const minutesPreviewSummary = document.querySelector('#minutes-preview-summary');
+const minutesPreviewTranscriptSection = document.querySelector('#minutes-preview-transcript-section');
+const minutesPreviewSegments = document.querySelector('#minutes-preview-segments');
 const exportFormat = document.querySelector('#export-format');
 const translationSourceLanguage = document.querySelector('#translation-source-language');
 const translationLanguage = document.querySelector('#translation-language');
@@ -118,6 +132,7 @@ let chapterLoadRevision = 0;
 let topicChapters = [];
 let topicChapterLoadRevision = 0;
 let chaptersDirty = false;
+let minutesLoadRevision = 0;
 
 for (const player of [audioPlayer, videoPlayer]) {
   player.addEventListener('timeupdate', updatePlaybackLocation);
@@ -126,6 +141,17 @@ for (const player of [audioPlayer, videoPlayer]) {
 
 restoreTranscript();
 refreshActionItems({ refreshAssignees: true });
+
+for (const input of [minutesName, minutesDate, minutesSummary]) {
+  input.addEventListener('input', renderMinutesPreview);
+  input.addEventListener('change', renderMinutesPreview);
+}
+for (const input of [minutesShowSpeakers, minutesShowTimestamps, minutesIncludeTranscript]) {
+  input.addEventListener('change', renderMinutesPreview);
+}
+minutesSaveButton.addEventListener('click', saveMinutes);
+minutesExportButton.addEventListener('click', exportMinutes);
+renderMinutesPreview();
 
 chooseFileButton.addEventListener('click', () => fileInput.click());
 replaceFileButton.addEventListener('click', () => fileInput.click());

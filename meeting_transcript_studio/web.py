@@ -15,10 +15,11 @@ from difflib import SequenceMatcher
 from email.message import Message
 from email.parser import BytesParser
 from email.policy import default
+from datetime import date
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import parse_qs, unquote, urlsplit
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 from .action_items import (
     clear_items,
@@ -61,6 +62,7 @@ from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
 from .speaker_names import rename_speaker_segments, rename_speakers
 from .speaker_stats import summarize_speaker_stats
+from .minutes_export import render_minutes_pdf
 from .term_corrections import apply_selected_replacements, preview_replacements
 from .transcript_search import search_transcript
 from .transcript_translation import TranslationError, translate_segments
@@ -270,6 +272,18 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/minutes":
+            record = self._load_record()
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "meeting_name": record["meeting_name"],
+                    "meeting_date": record["meeting_date"],
+                    "summary": record["minutes_summary"],
+                    "segments": record["segments"],
+                },
+            )
+            return
         if path == "/api/topic-chapters":
             self._topic_chapters()
             return
@@ -303,6 +317,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._transcribe()
         elif path == "/api/transcript/save":
             self._save_transcript()
+        elif path == "/api/minutes/save":
+            self._save_minutes()
+        elif path == "/api/minutes/export":
+            self._export_minutes()
         elif path == "/api/speakers/rename":
             self._rename_speakers()
         elif path == "/api/topic-chapters":
@@ -573,6 +591,85 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, f"保存请求无效：{error}")
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存失败：{error}")
+
+    def _save_minutes(self) -> None:
+        try:
+            request = self._read_json_request()
+            meeting_name = request.get("meeting_name")
+            meeting_date = request.get("meeting_date")
+            summary = request.get("summary")
+            if not isinstance(meeting_name, str) or not meeting_name.strip():
+                raise ValueError("会议名称不能为空")
+            if len(meeting_name.strip()) > 200:
+                raise ValueError("会议名称不能超过 200 个字符")
+            if not isinstance(meeting_date, str):
+                raise TypeError("会议日期格式无效")
+            meeting_date = meeting_date.strip()
+            if meeting_date:
+                try:
+                    date.fromisoformat(meeting_date)
+                except ValueError as error:
+                    raise ValueError("会议日期格式应为 YYYY-MM-DD") from error
+            if not isinstance(summary, str):
+                raise TypeError("会议摘要必须是文字")
+            if len(summary) > 30000:
+                raise ValueError("会议摘要不能超过 30000 个字符")
+
+            with self.server.transcript_lock:
+                record = self._load_record()
+                record["meeting_name"] = meeting_name.strip()
+                record["meeting_date"] = meeting_date
+                record["minutes_summary"] = summary.strip()
+                self._save_record(record)
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "meeting_name": record["meeting_name"],
+                    "meeting_date": record["meeting_date"],
+                    "summary": record["minutes_summary"],
+                },
+            )
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"纪要保存失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"纪要保存失败：{error}")
+
+    def _export_minutes(self) -> None:
+        try:
+            request = self._read_json_request()
+            show_speakers = request.get("show_speakers", True)
+            show_timestamps = request.get("show_timestamps", True)
+            include_transcript = request.get("include_transcript", True)
+            if not all(
+                isinstance(value, bool)
+                for value in (show_speakers, show_timestamps, include_transcript)
+            ):
+                raise TypeError("段落显示选项必须是布尔值")
+            with self.server.transcript_lock:
+                record = self._load_record()
+            pdf = render_minutes_pdf(
+                str(record["meeting_name"]),
+                record["segments"] if include_transcript else [],
+                str(record["minutes_summary"]),
+                show_speakers=show_speakers,
+                show_timestamps=show_timestamps,
+                meeting_date=record["meeting_date"] or None,
+            )
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header(
+                "Content-Disposition",
+                "attachment; filename=meeting-minutes.pdf; "
+                f"filename*=UTF-8''{quote(str(record['meeting_name']) + ' 会议纪要.pdf')}",
+            )
+            self.send_header("Content-Length", str(len(pdf)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(pdf)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"PDF 导出失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"PDF 导出失败：{error}")
 
     def _rename_speakers(self) -> None:
         try:
@@ -1367,6 +1464,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "audio_source": None,
                     "audio_duration": None,
                     "meeting_name": "未命名会议",
+                    "meeting_date": date.today().isoformat(),
+                    "minutes_summary": "",
                     "topic_chapters": None,
                     "topic_chapters_generated": False,
                 }
@@ -1382,6 +1481,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "audio_source": None,
                     "audio_duration": None,
                     "meeting_name": "未命名会议",
+                    "meeting_date": date.today().isoformat(),
+                    "minutes_summary": "",
                     "topic_chapters": None,
                     "topic_chapters_generated": False,
                 }
@@ -1419,6 +1520,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 "audio_source": record.get("audio_source"),
                 "audio_duration": record.get("audio_duration"),
                 "meeting_name": record.get("meeting_name", "未命名会议"),
+                "meeting_date": self._record_meeting_date(record.get("meeting_date")),
+                "minutes_summary": (
+                    record.get("minutes_summary", "")
+                    if isinstance(record.get("minutes_summary", ""), str)
+                    else ""
+                ),
                 "topic_chapters": (
                     self._validated_topic_chapters(
                         record["topic_chapters"],
@@ -1432,6 +1539,15 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 ),
                 "topic_chapters_generated": record.get("topic_chapters_generated") is True,
             }
+
+    @staticmethod
+    def _record_meeting_date(value: object) -> str:
+        if isinstance(value, str):
+            try:
+                return date.fromisoformat(value).isoformat()
+            except ValueError:
+                pass
+        return date.today().isoformat()
 
     def _save_record(self, record: dict[str, object]) -> None:
         with self.server.transcript_lock:

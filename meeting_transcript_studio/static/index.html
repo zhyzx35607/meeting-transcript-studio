@@ -72,6 +72,58 @@
           </div>
         </div>
 
+        <section class="minutes-panel" aria-labelledby="minutes-title">
+          <div class="minutes-heading">
+            <div>
+              <h3 id="minutes-title">会议纪要</h3>
+              <p>整理摘要和段落显示方式，预览内容会用于 PDF 导出。</p>
+            </div>
+            <div class="minutes-actions">
+              <button class="button button-outline" id="minutes-save" type="button">保存纪要</button>
+              <button class="button button-dark" id="minutes-export" type="button">导出 PDF <span aria-hidden="true">↓</span></button>
+            </div>
+          </div>
+          <div class="minutes-status" id="minutes-status" role="status" aria-live="polite"></div>
+          <div class="minutes-layout">
+            <div class="minutes-editor">
+              <div class="minutes-fields">
+                <label>会议名称
+                  <input id="minutes-name" type="text" maxlength="200" autocomplete="off" />
+                </label>
+                <label>会议日期
+                  <input id="minutes-date" type="date" />
+                </label>
+              </div>
+              <label class="minutes-summary-field" for="minutes-summary">会议摘要
+                <textarea id="minutes-summary" maxlength="30000" placeholder="记录会议背景、结论和后续安排"></textarea>
+              </label>
+              <fieldset class="minutes-options">
+                <legend>段落显示</legend>
+                <label><input id="minutes-show-speakers" type="checkbox" checked />说话人</label>
+                <label><input id="minutes-show-timestamps" type="checkbox" checked />时间戳</label>
+                <label><input id="minutes-include-transcript" type="checkbox" checked />包含转写正文</label>
+              </fieldset>
+            </div>
+            <div class="minutes-preview-wrap">
+              <div class="minutes-preview-label">打印预览</div>
+              <article class="minutes-preview" id="minutes-preview" aria-label="会议纪要打印预览">
+                <header class="minutes-preview-header">
+                  <h4 id="minutes-preview-name">未命名会议</h4>
+                  <p>会议日期　<time id="minutes-preview-date"></time></p>
+                </header>
+                <section class="minutes-preview-section">
+                  <h5>会议摘要</h5>
+                  <p class="minutes-preview-summary" id="minutes-preview-summary"></p>
+                </section>
+                <section class="minutes-preview-section" id="minutes-preview-transcript-section">
+                  <h5>会议内容</h5>
+                  <div id="minutes-preview-segments"></div>
+                </section>
+              </article>
+            </div>
+          </div>
+        </section>
+
         <div class="transcript-layout">
           <aside class="chapter-panel" aria-labelledby="chapter-title">
             <div class="chapter-heading">
