@@ -119,7 +119,6 @@ def run() -> None:
 
     with tempfile.TemporaryDirectory(prefix=".decision-smoke-", dir=ROOT) as temporary:
         temporary_path = Path(temporary)
-        environment.setdefault("MTS_MODEL_CACHE", str(temporary_path / "models"))
         environment["MTS_DATA_DIR"] = str(temporary_path / "meeting-data")
         log_path = temporary_path / "server.log"
         with sync_playwright() as playwright:
