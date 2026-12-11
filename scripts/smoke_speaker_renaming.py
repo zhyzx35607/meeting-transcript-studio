@@ -135,20 +135,28 @@ def verify_after_refresh(
     assert saved_item["speaker"] == NEW_NAMES[0]
     assert saved_item["assignee"] == NEW_NAMES[0]
 
-    with page.expect_download(timeout=30_000) as event:
-        page.locator("#export-format").select_option("srt")
-        page.locator(".export-button").click()
-    subtitle_path = download_dir / "speaker-renaming.srt"
-    event.value.save_as(subtitle_path)
-    subtitle = subtitle_path.read_text(encoding="utf-8")
-    for index, name in enumerate(NEW_NAMES):
-        segment = original_segments[index]
-        cue = (
-            f"{srt_timestamp(segment['start'])} --> {srt_timestamp(segment['end'])}\n"
-            f"{name}："
+    for format_name, timestamp_separator in (("srt", ","), ("vtt", ".")):
+        with page.expect_download(timeout=30_000) as event:
+            page.locator("#export-format").select_option(format_name)
+            page.locator(".export-button").click()
+        subtitle_path = download_dir / f"speaker-renaming.{format_name}"
+        event.value.save_as(subtitle_path)
+        subtitle = subtitle_path.read_text(encoding="utf-8")
+        if format_name == "vtt":
+            assert subtitle.startswith("WEBVTT\n\n"), "WebVTT 缺少文件头。"
+        for index, segment in enumerate(original_segments):
+            start = srt_timestamp(segment["start"]).replace(",", timestamp_separator)
+            end = srt_timestamp(segment["end"]).replace(",", timestamp_separator)
+            cue = f"{start} --> {end}\n"
+            text = str(segment["text"])
+            if index < len(NEW_NAMES):
+                text = f"{NEW_NAMES[index]}：{text}"
+            assert cue + text in subtitle, (
+                f"{format_name.upper()} 未导出原片段时间轴、文本或说话人：{cue + text}"
+            )
+        assert all(old_name not in subtitle for old_name in OLD_NAMES), (
+            f"{format_name.upper()} 仍包含旧发言人姓名。"
         )
-        assert cue in subtitle, f"SRT 未导出更新后的名称或原时间轴：{name}。"
-    assert all(old_name not in subtitle for old_name in OLD_NAMES), "SRT 仍包含旧发言人姓名。"
 
 
 def run() -> None:
@@ -226,7 +234,9 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：真实录音转写、批量改名、刷新持久化、发言统计、行动项和 SRT 字幕导出。")
+    print(
+        "通过：真实录音转写、批量改名、刷新持久化、发言统计、行动项，以及 SRT 和 WebVTT 时间轴、文本、说话人导出。"
+    )
 
 
 if __name__ == "__main__":
