@@ -144,3 +144,44 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             assert abs(seek_time - 1) < 0.25
         finally:
             browser.close()
+
+
+def test_editing_saved_example_downloads_srt_and_webvtt(tmp_path: Path) -> None:
+    playwright = pytest.importorskip("playwright.sync_api", reason="安装 browser-smoke 依赖后运行浏览器验证")
+    with _run_real_app(tmp_path / "meeting-data") as base_url, playwright.sync_playwright() as runtime:
+        try:
+            browser = runtime.chromium.launch(headless=True)
+        except playwright.Error as error:
+            pytest.skip(f"未安装 Playwright Chromium：{error}")
+        try:
+            page = browser.new_page(accept_downloads=True)
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+
+            page.locator('#segment-list [data-action="edit"]').first.click()
+            editor = page.locator('#segment-list [aria-label="校对第 1 段文字"]')
+            editor.fill("已保存的字幕文本")
+
+            for format_name, extension, expected_timestamp in (
+                ("srt", "srt", "00:00:00,000 --> 00:00:01,000"),
+                ("vtt", "vtt", "00:00:00.000 --> 00:00:01.000"),
+            ):
+                page.locator("#export-format").select_option(format_name)
+                with page.expect_download() as download_event:
+                    page.locator(".export-button").click()
+                download = download_event.value
+                assert download.suggested_filename == f"会议记录.{extension}"
+                path = tmp_path / download.suggested_filename
+                download.save_as(path)
+                content = path.read_text(encoding="utf-8")
+                assert expected_timestamp in content
+                assert "甲方：已保存的字幕文本" in content
+
+            with urlopen(f"{base_url}/api/transcript") as response:
+                saved = json.loads(response.read())
+            assert saved["segments"][0]["text"] == "已保存的字幕文本"
+            assert saved["segments"][0]["start"] == 0.0
+            assert saved["segments"][0]["end"] == 1.0
+            assert saved["segments"][0]["speaker"] == "甲方"
+        finally:
+            browser.close()

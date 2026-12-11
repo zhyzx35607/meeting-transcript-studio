@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 from collections.abc import Iterable, Mapping
 
+from .subtitle_export import render_subtitles
+
 
 def _timestamp(seconds: float, separator: str = ",") -> str:
     milliseconds = max(0, round(float(seconds) * 1000))
@@ -46,14 +48,7 @@ def _text(segments: Iterable[Mapping[str, object]]) -> str:
 
 
 def _subtitles(segments: Iterable[Mapping[str, object]], *, webvtt: bool) -> str:
-    lines = ["WEBVTT", ""] if webvtt else []
-    for index, segment in enumerate(segments, start=1):
-        start = _timestamp(float(segment.get("start", 0)), "." if webvtt else ",")
-        end = _timestamp(float(segment.get("end", 0)), "." if webvtt else ",")
-        if not webvtt:
-            lines.append(str(index))
-        lines.extend((f"{start} --> {end}", _segment_line(segment), ""))
-    return "\n".join(lines).rstrip() + "\n"
+    return render_subtitles(segments, "vtt" if webvtt else "srt")
 
 
 def render_bilingual_subtitles(

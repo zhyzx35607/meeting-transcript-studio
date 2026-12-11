@@ -716,6 +716,7 @@ dev = [
 requires-dist = [
     { name = "faster-whisper", specifier = ">=1.1,<2" },
     { name = "playwright", marker = "extra == 'browser-smoke'", specifier = ">=1.50,<2" },
+    { name = "reportlab", specifier = ">=4,<5" },
 ]
 provides-extras = ["browser-smoke"]
 
