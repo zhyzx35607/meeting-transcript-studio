@@ -24,6 +24,10 @@ const addChapterMarkerButton = document.querySelector('#add-chapter-marker');
 const topicChapterList = document.querySelector('#topic-chapter-list');
 const topicChapterEmpty = document.querySelector('#topic-chapter-empty');
 const topicChapterStatus = document.querySelector('#topic-chapter-status');
+const topicChapterCreateForm = document.querySelector('#topic-chapter-create-form');
+const newTopicChapterTitle = document.querySelector('#new-topic-chapter-title');
+const newTopicChapterStart = document.querySelector('#new-topic-chapter-start');
+const newTopicChapterEnd = document.querySelector('#new-topic-chapter-end');
 const saveChaptersButton = document.querySelector('#save-chapters');
 const searchInput = document.querySelector('#search-input');
 const searchCount = document.querySelector('#search-count');
@@ -298,7 +302,9 @@ async function loadTopicChapters() {
     chaptersDirty = false;
     renderTopicChapters();
     topicChapterStatus.classList.remove('is-error');
-    topicChapterStatus.textContent = topicChapters.length ? `已载入 ${topicChapters.length} 个议题章节。` : '当前转写没有可生成的议题章节。';
+    topicChapterStatus.textContent = topicChapters.length
+      ? `已载入 ${topicChapters.length} 个议题章节。`
+      : segments.length ? '当前没有议题章节，可手动新增。' : '转写完成后会自动整理议题章节。';
   } catch (error) {
     if (requestRevision !== topicChapterLoadRevision || meetingRevision !== uploadRevision) return;
     topicChapterStatus.textContent = error.message || '读取议题章节失败。';
@@ -367,11 +373,21 @@ function renderTopicChapters() {
       mergeButton.textContent = '合并相邻章节';
       actions.append(mergeButton);
     }
+    const deleteButton = document.createElement('button');
+    deleteButton.className = 'quiet-button';
+    deleteButton.type = 'button';
+    deleteButton.dataset.chapterAction = 'delete';
+    deleteButton.textContent = '删除章节';
+    deleteButton.setAttribute('aria-label', `删除第 ${index + 1} 个议题章节`);
+    actions.append(deleteButton);
     item.append(actions);
     topicChapterList.append(item);
   });
   topicChapterEmpty.hidden = topicChapters.length > 0;
-  saveChaptersButton.disabled = !topicChapters.length;
+  topicChapterEmpty.textContent = segments.length
+    ? '当前没有议题章节，可手动新增。'
+    : '转写完成后会自动整理议题章节。';
+  saveChaptersButton.disabled = !topicChapters.length && !chaptersDirty;
   topicChapterStatus.classList.toggle('is-dirty', chaptersDirty);
   if (chaptersDirty) topicChapterStatus.textContent = '有未保存的章节修改。';
 }
@@ -429,7 +445,12 @@ topicChapterList.addEventListener('click', (event) => {
   const index = Number(item.dataset.chapterIndex);
   const chapter = topicChapters[index];
   if (button.dataset.chapterAction === 'seek') {
-    seekTo(chapter.start);
+    focusTranscriptAt(chapter.start);
+    return;
+  }
+  if (button.dataset.chapterAction === 'delete') {
+    topicChapters.splice(index, 1);
+    markChaptersChanged();
     return;
   }
   if (button.dataset.chapterAction === 'split') {
@@ -454,6 +475,37 @@ topicChapterList.addEventListener('click', (event) => {
     topicChapters.splice(index + 1, 1);
     markChaptersChanged();
   }
+});
+
+topicChapterCreateForm.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const title = newTopicChapterTitle.value.trim();
+  const start = Number(newTopicChapterStart.value);
+  const end = Number(newTopicChapterEnd.value);
+  if (!title || !Number.isFinite(start) || !Number.isFinite(end) || start < 0 || start >= end
+    || end > chapterTimeLimit() + 0.1) {
+    topicChapterStatus.classList.add('is-error');
+    topicChapterStatus.textContent = !title
+      ? '章节标题不能为空。'
+      : end > chapterTimeLimit() + 0.1
+        ? '章节时间不能超过录音时长。'
+        : '请输入有效的章节起止时间。';
+    return;
+  }
+  const overlaps = topicChapters.some((chapter) => start < chapter.end && end > chapter.start);
+  if (overlaps) {
+    topicChapterStatus.classList.add('is-error');
+    topicChapterStatus.textContent = '新章节与现有章节时间重叠。';
+    return;
+  }
+  topicChapters.push({ title, start, end });
+  topicChapters.sort((left, right) => left.start - right.start);
+  markChaptersChanged();
+  topicChapterStatus.classList.remove('is-error');
+  newTopicChapterTitle.value = '';
+  newTopicChapterStart.value = '';
+  newTopicChapterEnd.value = '';
+  newTopicChapterTitle.focus();
 });
 
 saveChaptersButton.addEventListener('click', async () => {
@@ -491,7 +543,7 @@ saveChaptersButton.addEventListener('click', async () => {
   } finally {
     topicChapterList.inert = false;
     saveChaptersButton.textContent = '保存章节';
-    saveChaptersButton.disabled = !topicChapters.length;
+    saveChaptersButton.disabled = !topicChapters.length && !chaptersDirty;
   }
 });
 
@@ -2351,7 +2403,7 @@ function focusTranscriptAt(time) {
   if (!segments.length) return;
 
   let index = segments.findIndex((segment) => (
-    Number(segment.start) <= targetTime && Number(segment.end ?? segment.start) >= targetTime
+    Number(segment.start) <= targetTime && Number(segment.end ?? segment.start) > targetTime
   ));
   if (index < 0) {
     index = segments.findIndex((segment) => Number(segment.start) >= targetTime);

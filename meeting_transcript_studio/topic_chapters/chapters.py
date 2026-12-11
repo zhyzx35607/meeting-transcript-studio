@@ -28,7 +28,8 @@ def generate_chapters(
     """按长停顿、明显议题变化和最长时长切分转写，并从原文提取标题。
 
     输入片段需按开始时间排序，时间以秒计。返回的 ``end`` 是最后一条片段的
-    结束时间，章节使用半开时间区间 ``[start, end)``。
+    结束时间，章节使用半开时间区间 ``[start, end)``。没有实际时长的片段不能
+    映射到可播放位置，因此不会用于生成章节。
     """
     rows = _validated_segments(segments)
     if not rows:
@@ -100,7 +101,7 @@ def _validated_segments(
         if start < previous_start:
             raise ValueError("转写片段必须按开始时间排序")
         previous_start = start
-        if text.strip():
+        if text.strip() and end > start:
             rows.append({"text": text.strip(), "start": start, "end": end})
     return rows
 

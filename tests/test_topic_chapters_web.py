@@ -31,7 +31,10 @@ def _serve_record(path: Path) -> Iterator[str]:
         thread.join()
 
 
-def _json_request(url: str, payload: dict[str, object] | None = None) -> dict[str, object]:
+def _json_request(
+    url: str,
+    payload: dict[str, object] | None = None,
+) -> dict[str, object]:
     request = Request(
         url,
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8")

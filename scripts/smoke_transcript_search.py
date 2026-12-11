@@ -343,83 +343,93 @@ def verify_topic_chapters(
     assert float(generated[0]["start"]) == float(segments[0]["start"])
     assert float(generated[-1]["end"]) == float(segments[-1]["end"])
     page.wait_for_function(
-        "document.querySelectorAll('#chapter-list .chapter-item').length > 0"
+        "document.querySelectorAll('#topic-chapter-list .chapter-item').length > 0"
     )
-    rows = page.locator("#chapter-list .chapter-item")
+    if len(generated) < 2:
+        first_row = page.locator('#topic-chapter-list .chapter-item[data-chapter-index="0"]')
+        first_row.locator('[data-chapter-action="split"]').click()
+        page.wait_for_function(
+            "document.querySelectorAll('#topic-chapter-list .chapter-item').length >= 2"
+        )
+        page.locator("#save-chapters").click()
+        page.wait_for_function(
+            "document.querySelector('#topic-chapter-status').textContent === '议题章节已保存。'"
+        )
+        generated = topic_chapters(base_url)
+        assert len(generated) >= 2, "拆分并保存后仍不足两个议题章节"
+
+    page.wait_for_function(
+        "document.querySelectorAll('#topic-chapter-list .chapter-item').length > 0"
+    )
+    rows = page.locator("#topic-chapter-list .chapter-item")
     assert rows.count() == len(generated), "页面章节数量与真实转写生成结果不一致"
 
     first_chapter = generated[0]
     chapter_start = float(first_chapter["start"])
     chapter_end = float(first_chapter["end"])
-    page.locator('.chapter-item[data-chapter-index="0"] [data-chapter-action="seek"]').click()
-    page.wait_for_function(
-        """({ start }) => {
-          const player = document.querySelector('#audio-player');
-          return !player.paused && Math.abs(player.currentTime - start) < 0.4;
-        }""",
-        {"start": chapter_start},
-        timeout=15_000,
-    )
-    page.locator("#audio-player").evaluate("player => player.pause()")
 
     edited_title = "项目 Orion 发布计划"
     edited_start = round(chapter_start + 0.1, 1)
     edited_end = round(chapter_end - 0.1, 1)
     assert edited_start < edited_end, "章节时长太短，无法验证边界编辑和拆分"
-    first_row = page.locator('.chapter-item[data-chapter-index="0"]')
+    first_row = page.locator('#topic-chapter-list .chapter-item[data-chapter-index="0"]')
     first_row.locator('[data-chapter-field="title"]').fill(edited_title)
     start_input = first_row.locator('[data-chapter-field="start"]')
     start_input.fill(f"{edited_start:.1f}")
     start_input.press("Tab")
     end_input = page.locator(
-        '.chapter-item[data-chapter-index="0"] [data-chapter-field="end"]'
+        '#topic-chapter-list .chapter-item[data-chapter-index="0"] [data-chapter-field="end"]'
     )
     end_input.fill(f"{edited_end:.1f}")
     end_input.press("Tab")
     page.wait_for_function(
-        "document.querySelector('#chapter-status').textContent.includes('未保存')"
+        "document.querySelector('#topic-chapter-status').textContent.includes('未保存')"
     )
 
     page.locator(
-        '.chapter-item[data-chapter-index="0"] [data-chapter-action="split"]'
+        '#topic-chapter-list .chapter-item[data-chapter-index="0"] [data-chapter-action="split"]'
     ).click()
     expected_count_after_split = len(generated) + 1
     page.wait_for_function(
-        "count => document.querySelectorAll('#chapter-list .chapter-item').length === count",
+        "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
         expected_count_after_split,
     )
     midpoint = round((edited_start + edited_end) / 2, 2)
     assert float(
-        page.locator('.chapter-item[data-chapter-index="0"] [data-chapter-field="end"]')
+        page.locator(
+            '#topic-chapter-list .chapter-item[data-chapter-index="0"] [data-chapter-field="end"]'
+        )
         .input_value()
     ) == midpoint
     assert float(
-        page.locator('.chapter-item[data-chapter-index="1"] [data-chapter-field="start"]')
+        page.locator(
+            '#topic-chapter-list .chapter-item[data-chapter-index="1"] [data-chapter-field="start"]'
+        )
         .input_value()
     ) == midpoint
 
     page.locator(
-        '.chapter-item[data-chapter-index="0"] [data-chapter-action="merge"]'
+        '#topic-chapter-list .chapter-item[data-chapter-index="0"] [data-chapter-action="merge"]'
     ).click()
     page.wait_for_function(
-        "count => document.querySelectorAll('#chapter-list .chapter-item').length === count",
+        "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
         len(generated),
     )
     merged_title = f"{edited_title} / {edited_title}（续）"
     assert page.locator(
-        '.chapter-item[data-chapter-index="0"] [data-chapter-field="title"]'
+        '#topic-chapter-list .chapter-item[data-chapter-index="0"] [data-chapter-field="title"]'
     ).input_value() == merged_title
 
     page.locator(
-        '.chapter-item[data-chapter-index="0"] [data-chapter-action="split"]'
+        '#topic-chapter-list .chapter-item[data-chapter-index="0"] [data-chapter-action="split"]'
     ).click()
     page.wait_for_function(
-        "count => document.querySelectorAll('#chapter-list .chapter-item').length === count",
+        "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
         expected_count_after_split,
     )
     page.locator("#save-chapters").click()
     page.wait_for_function(
-        "document.querySelector('#chapter-status').textContent === '议题章节已保存。'"
+        "document.querySelector('#topic-chapter-status').textContent === '议题章节已保存。'"
     )
 
     saved = topic_chapters(base_url)
@@ -435,16 +445,112 @@ def verify_topic_chapters(
     page.reload(wait_until="networkidle")
     page.wait_for_function(
         """({ count, title }) => {
-          const rows = document.querySelectorAll('#chapter-list .chapter-item');
+          const rows = document.querySelectorAll('#topic-chapter-list .chapter-item');
           return rows.length === count
             && rows[0]?.querySelector('[data-chapter-field="title"]')?.value === title
-            && document.querySelector('#chapter-status').textContent.includes('已载入');
+            && document.querySelector('#topic-chapter-status').textContent.includes('已载入');
         }""",
         {"count": expected_count_after_split, "title": merged_title},
         timeout=30_000,
     )
     restored = topic_chapters(base_url)
     assert restored == saved, "页面重载后没有恢复保存的议题章节标题和时间边界"
+
+    rebuildable = [
+        (
+            index,
+            chapter,
+            round(math.ceil(float(chapter["start"]) * 10 - 1e-9) / 10, 1),
+            round(math.floor(float(chapter["end"]) * 10 + 1e-9) / 10, 1),
+        )
+        for index, chapter in enumerate(saved)
+    ]
+    rebuildable = [item for item in rebuildable if item[2] < item[3]]
+    assert rebuildable, "真实转写没有足够长的议题章节用于新增表单验证"
+    deleted_index, deleted_chapter, recreated_start, recreated_end = max(
+        rebuildable,
+        key=lambda item: item[3] - item[2],
+    )
+    deleted_chapter = saved[deleted_index]
+    page.locator(
+        f'#topic-chapter-list .chapter-item[data-chapter-index="{deleted_index}"] '
+        '[data-chapter-action="delete"]'
+    ).click()
+    page.wait_for_function(
+        "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
+        len(saved) - 1,
+    )
+    recreated_title = f"{deleted_chapter['title']}（重建）"
+    page.locator("#new-topic-chapter-title").fill(recreated_title)
+    page.locator("#new-topic-chapter-start").fill(f"{recreated_start:.1f}")
+    page.locator("#new-topic-chapter-end").fill(f"{recreated_end:.1f}")
+    page.locator("#add-topic-chapter").click()
+    page.wait_for_function(
+        "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
+        len(saved),
+    )
+    page.locator("#save-chapters").click()
+    page.wait_for_function(
+        "document.querySelector('#topic-chapter-status').textContent === '议题章节已保存。'"
+    )
+    generated = topic_chapters(base_url)
+    expected_after_rebuild = [dict(chapter) for chapter in saved]
+    expected_after_rebuild[deleted_index] = {
+        "title": recreated_title,
+        "start": recreated_start,
+        "end": recreated_end,
+    }
+    assert generated == expected_after_rebuild, "删除章节后使用新增表单重建，保存结果不正确"
+
+    for index, chapter in enumerate(generated):
+        chapter_start = float(chapter["start"])
+        expected_segment_index = next(
+            (
+                segment_index
+                for segment_index, segment in enumerate(segments)
+                if float(segment["start"]) <= chapter_start < float(segment["end"])
+            ),
+            None,
+        )
+        if expected_segment_index is None:
+            expected_segment_index = next(
+                (
+                    segment_index
+                    for segment_index, segment in enumerate(segments)
+                    if float(segment["start"]) >= chapter_start
+                ),
+                len(segments) - 1,
+            )
+        page.evaluate("window.scrollTo(0, 0)")
+        page.locator(
+            f'#topic-chapter-list .chapter-item[data-chapter-index="{index}"] '
+            '[data-chapter-action="seek"]'
+        ).click()
+        page.wait_for_function(
+            """({ start }) => {
+              const player = document.querySelector('#audio-player');
+              return !player.paused && Math.abs(player.currentTime - start) < 0.4;
+            }""",
+            {"start": chapter_start},
+            timeout=15_000,
+        )
+        page.wait_for_function(
+            """({ index }) => {
+              const row = document.querySelector(`#segment-list [data-index="${index}"]`);
+              if (!row) return false;
+              const rect = row.getBoundingClientRect();
+              return rect.top >= 0 && rect.bottom <= window.innerHeight;
+            }""",
+            {"index": expected_segment_index},
+            timeout=10_000,
+        )
+        transcript_row = page.locator(
+            f'#segment-list [data-index="{expected_segment_index}"]'
+        )
+        assert str(segments[expected_segment_index]["text"]) in transcript_row.inner_text(), (
+            f"第 {index + 1} 个议题章节没有定位到对应转写片段"
+        )
+        page.locator("#audio-player").evaluate("player => player.pause()")
 
 
 def verify_manual_chapter_markers(
