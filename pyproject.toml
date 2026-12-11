@@ -28,6 +28,7 @@ meeting_transcript_studio = ["static/*.html", "static/*.css", "static/*.js", "st
 [tool.ruff]
 line-length = 100
 target-version = "py310"
+extend-exclude = [".factory-workers"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

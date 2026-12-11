@@ -16,8 +16,8 @@ from difflib import SequenceMatcher
 from email.message import Message
 from email.parser import BytesParser
 from email.policy import default
-from http.cookies import CookieError, SimpleCookie
 from http import HTTPStatus
+from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from urllib.parse import parse_qs, quote, unquote, urlsplit
