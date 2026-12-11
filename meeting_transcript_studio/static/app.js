@@ -199,6 +199,7 @@ async function loadFile(file) {
     return;
   }
   const revision = ++uploadRevision;
+  minutesLoadRevision += 1;
   chapterLoadRevision += 1;
   topicChapterLoadRevision += 1;
   chapterMarkers = [];
@@ -277,6 +278,7 @@ async function loadFile(file) {
     mergeSpeakerNames([]);
     undoButton.disabled = true;
     renderSegments();
+    await loadMinutes();
     await refreshActionItems();
     await loadTopicChapters();
     await loadChapterMarkers();
@@ -882,6 +884,106 @@ function renderSegments() {
   updateQuoteSelectionUI();
   updateTranslationSelectionUI();
   updateSearchVisibility();
+  renderMinutesPreview();
+}
+
+function renderMinutesPreview() {
+  minutesPreviewName.textContent = minutesName.value.trim() || '未命名会议';
+  minutesPreviewDate.textContent = minutesDate.value;
+  if (minutesDate.value) minutesPreviewDate.setAttribute('datetime', minutesDate.value);
+  else minutesPreviewDate.removeAttribute('datetime');
+  minutesPreviewSummary.textContent = minutesSummary.value.trim();
+  minutesPreviewTranscriptSection.hidden = !minutesIncludeTranscript.checked;
+  minutesPreviewSegments.replaceChildren();
+  if (!minutesIncludeTranscript.checked || !segments.length) return;
+
+  segments.forEach((segment) => {
+    const row = document.createElement('p');
+    row.className = 'minutes-preview-segment';
+    const metadata = [];
+    if (minutesShowTimestamps.checked) metadata.push(formatTimestamp(segment.start));
+    if (minutesShowSpeakers.checked && segment.speaker) metadata.push(segment.speaker);
+    if (metadata.length) {
+      const label = document.createElement('strong');
+      label.textContent = `${metadata.join(' · ')}：`;
+      row.append(label, document.createTextNode(' '));
+    }
+    row.append(document.createTextNode(segment.text));
+    minutesPreviewSegments.append(row);
+  });
+}
+
+async function loadMinutes() {
+  const requestRevision = ++minutesLoadRevision;
+  const meetingRevision = uploadRevision;
+  try {
+    const result = await getJson('/api/minutes');
+    if (requestRevision !== minutesLoadRevision || meetingRevision !== uploadRevision) return;
+    minutesName.value = typeof result.meeting_name === 'string' ? result.meeting_name : '';
+    minutesDate.value = typeof result.meeting_date === 'string' ? result.meeting_date : '';
+    minutesSummary.value = typeof result.summary === 'string' ? result.summary : '';
+    renderMinutesPreview();
+    setMinutesStatus('');
+  } catch (error) {
+    if (requestRevision !== minutesLoadRevision || meetingRevision !== uploadRevision) return;
+    setMinutesStatus(error.message || '读取会议纪要失败。', true);
+  }
+}
+
+async function saveMinutes() {
+  minutesSaveButton.disabled = true;
+  setMinutesStatus('正在保存会议纪要…');
+  try {
+    const result = await postJson('/api/minutes/save', {
+      meeting_name: minutesName.value,
+      meeting_date: minutesDate.value,
+      summary: minutesSummary.value,
+    });
+    minutesName.value = result.meeting_name;
+    minutesDate.value = result.meeting_date;
+    minutesSummary.value = result.summary;
+    renderMinutesPreview();
+    setMinutesStatus('会议纪要已保存。');
+    return true;
+  } catch (error) {
+    setMinutesStatus(error.message || '保存会议纪要失败，请重试。', true);
+    return false;
+  } finally {
+    minutesSaveButton.disabled = false;
+  }
+}
+
+async function exportMinutes() {
+  if (!await saveMinutes()) return;
+  minutesExportButton.disabled = true;
+  setMinutesStatus('正在生成 PDF…');
+  try {
+    const response = await fetch('/api/minutes/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        show_speakers: minutesShowSpeakers.checked,
+        show_timestamps: minutesShowTimestamps.checked,
+        include_transcript: minutesIncludeTranscript.checked,
+      }),
+    });
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.detail || result.error || 'PDF 导出失败。');
+    }
+    const name = (minutesName.value.trim() || '会议纪要').replace(/[\\/:*?"<>|]/g, '_');
+    downloadUrl(URL.createObjectURL(await response.blob()), `${name}.pdf`, true);
+    setMinutesStatus('PDF 已导出。');
+  } catch (error) {
+    setMinutesStatus(error.message || 'PDF 导出失败，请重试。', true);
+  } finally {
+    minutesExportButton.disabled = false;
+  }
+}
+
+function setMinutesStatus(message, isError = false) {
+  minutesStatus.textContent = message;
+  minutesStatus.classList.toggle('is-error', isError);
 }
 
 function renderActionItemForm(index, draft) {
@@ -2718,6 +2820,7 @@ async function restoreTranscript() {
     undoButton.disabled = result.can_undo !== true;
     transcriptCard.hidden = !segments.length;
     renderSegments();
+    await loadMinutes();
     await loadTopicChapters();
     await loadChapterMarkers();
   } catch (error) {

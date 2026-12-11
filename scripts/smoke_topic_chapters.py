@@ -45,7 +45,9 @@ def run() -> None:
         environment.update(
             {
                 "MTS_DATA_DIR": str(temporary_path / "meeting-data"),
-                "MTS_MODEL_CACHE": str(temporary_path / "models"),
+                "MTS_MODEL_CACHE": os.environ.get(
+                    "MTS_MODEL_CACHE", str(temporary_path / "models")
+                ),
                 "MTS_LANGUAGE": "en",
                 "MTS_MODEL": "tiny.en",
             }

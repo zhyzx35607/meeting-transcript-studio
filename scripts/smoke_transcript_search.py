@@ -97,9 +97,13 @@ def post_json(url: str, payload: dict[str, object]) -> dict[str, object]:
 
 def wait_for_segments(page: Page) -> None:
     page.wait_for_function(
-        "document.querySelectorAll('#segment-list .segment').length > 0",
+        """document.querySelectorAll('#segment-list .segment').length > 0
+          || document.querySelector('#status').classList.contains('error')""",
         timeout=900_000,
     )
+    if not page.locator("#segment-list .segment").count():
+        error = page.locator("#status").inner_text().strip()
+        raise AssertionError(f"真实转写失败：{error or '网页未返回转写片段'}")
     page.wait_for_function(
         "document.querySelector('#audio-player').readyState >= 1",
         timeout=30_000,
