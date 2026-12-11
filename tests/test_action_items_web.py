@@ -47,7 +47,7 @@ def _request(
     with urlopen(request) as response:
         raw = response.read()
         content_type = response.headers.get("Content-Type", "")
-        headers = {"Content-Type": content_type}
+        headers = dict(response.headers.items())
     if "json" in content_type:
         return json.loads(raw), raw, headers
     return None, raw, headers
@@ -134,6 +134,8 @@ def test_action_items_survive_restart_and_export_markdown_and_csv(tmp_path: Path
         assert "整理并分享预算方案。" in markdown
         assert "乙方将在周五前提交预算方案。" in markdown
         assert markdown_headers["Content-Type"]
+        assert 'filename="meeting-action-items.md"' in markdown_headers["Content-Disposition"]
+        assert "filename*=UTF-8''" in markdown_headers["Content-Disposition"]
 
         _, csv_bytes, csv_headers = _request(f"{base_url}/api/action-items/export?format=csv")
         rows = list(csv.DictReader(io.StringIO(csv_bytes.decode("utf-8-sig"))))

@@ -487,7 +487,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     list_items(self._action_items_path()), status, assignee, due_date
                 )
             content = render_markdown(items) if format_name == "markdown" else render_csv(items)
-            filename = (
+            filename = "会议行动项.md" if format_name == "markdown" else "会议行动项.csv"
+            fallback_filename = (
                 "meeting-action-items.md"
                 if format_name == "markdown"
                 else "meeting-action-items.csv"
@@ -500,7 +501,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             encoded = content.encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", content_type)
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            self.send_header(
+                "Content-Disposition",
+                f'attachment; filename="{fallback_filename}"; filename*=UTF-8\'\'{quote(filename)}',
+            )
             self.send_header("Content-Length", str(len(encoded)))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
