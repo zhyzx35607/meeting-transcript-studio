@@ -1,9 +1,9 @@
 """在真实浏览器中验证录音转写、章节标记、搜索回听、批量修订和导出。
 
 运行前安装开发依赖及 Playwright 浏览器，例如：
-    uv sync --extra browser-smoke
-    uv run playwright install chromium
-    uv run python scripts/smoke_transcript_search.py
+    UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --extra browser-smoke
+    UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
+    UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_transcript_search.py
 
 脚本上传原创 WAV 录音并调用真实转写模型，不读取预置转写结果。
 """
@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import json
+import math
 import os
 import re
 import socket
@@ -40,9 +41,11 @@ def unused_port() -> int:
 
 def start_app(port: int, environment: dict[str, str], log_path: Path) -> subprocess.Popen[bytes]:
     command = [
-        sys.executable,
-        "-c",
-        f"from meeting_transcript_studio.web import serve; serve(host='127.0.0.1', port={port})",
+        str(Path(sys.executable).with_name("meeting-transcript-studio")),
+        "--host",
+        "127.0.0.1",
+        "--port",
+        str(port),
     ]
     log_file = log_path.open("ab")
     process = subprocess.Popen(
@@ -156,16 +159,99 @@ def assert_timestamp_metadata_unchanged(
     assert metadata_after == metadata_before, "修订改动了片段时间或说话人信息"
 
 
-def choose_search_result(page: Page, query: str) -> None:
+def search_results(base_url: str, query: str) -> list[dict[str, object]]:
+    response = post_json(f"{base_url}/api/search", {"query": query})
+    return list(response["results"])
+
+
+def search_and_check_count(
+    page: Page, base_url: str, query: str
+) -> list[dict[str, object]]:
     page.locator("#search-input").fill(query)
+    results = search_results(base_url, query)
     page.wait_for_function(
-        "document.querySelector('#search-count').textContent.trim() !== ''",
+        "expected => document.querySelector('#search-count').textContent.trim() === `${expected} 处`",
+        len(results),
         timeout=30_000,
     )
-    page.get_by_role("button", name=re.compile(r"\d+ 处")).wait_for(timeout=30_000)
     result_buttons = page.locator("#search-results button[data-result-index]")
-    assert result_buttons.count() > 0, f"搜索不到实际转写的原话：{query}"
-    result_buttons.first.click()
+    assert result_buttons.count() == len(results), f"搜索面板结果数与保存文本不符：{query}"
+    return results
+
+
+def choose_search_result(
+    page: Page,
+    base_url: str,
+    query: str,
+    result_index: int,
+) -> dict[str, object]:
+    results = search_and_check_count(page, base_url, query)
+    assert 0 <= result_index < len(results), f"搜索不到实际转写的原话：{query}"
+    expected = results[result_index]
+    expected_start = float(expected["start"])
+    player = page.locator("#audio-player")
+
+    # Move away from the target first so even a hit at 0.0秒 emits a seek event.
+    offset = player.evaluate(
+        """(audio, target) => {
+          audio.pause();
+          const candidate = audio.duration * 0.5;
+          const alternate = audio.duration * 0.8;
+          const start = Math.abs(candidate - target) > 0.1 ? candidate : alternate;
+          audio.currentTime = start;
+          return start;
+        }""",
+        expected_start,
+    )
+    page.wait_for_function(
+        "offset => Math.abs(document.querySelector('#audio-player').currentTime - offset) < 0.05",
+        offset,
+    )
+    player.evaluate(
+        """audio => {
+          window.__smokeSeekedTime = null;
+          audio.addEventListener('seeked', () => {
+            window.__smokeSeekedTime = audio.currentTime;
+          }, { once: true });
+        }"""
+    )
+    page.locator("#search-results button[data-result-index]").nth(result_index).click()
+    page.wait_for_function("window.__smokeSeekedTime !== null", timeout=10_000)
+    seeked_time = float(page.evaluate("window.__smokeSeekedTime"))
+    assert math.isclose(seeked_time, expected_start, abs_tol=0.05), (
+        f"点击搜索命中后播放器定位不正确：{seeked_time} != {expected_start}"
+    )
+    segment_index = int(expected["segment_index"])
+    page.wait_for_function(
+        """index => {
+          const row = document.querySelector(`.segment[data-index="${index}"]`);
+          if (!row) return false;
+          const bounds = row.getBoundingClientRect();
+          return bounds.top >= 0 && bounds.bottom <= window.innerHeight;
+        }""",
+        segment_index,
+        timeout=10_000,
+    )
+    page.wait_for_function(
+        """target => {
+          const audio = document.querySelector('#audio-player');
+          return !audio.paused && audio.currentTime > target + 0.02;
+        }""",
+        expected_start,
+        timeout=10_000,
+    )
+    return expected
+
+
+def search_term_for_segment(
+    base_url: str, segment_index: int, text: str
+) -> tuple[str, int]:
+    for term in re.findall(r"[A-Za-z]{3,}", text):
+        results = search_results(base_url, term)
+        for result_index, result in enumerate(results):
+            if int(result["segment_index"]) == segment_index:
+                return term, result_index
+    raise AssertionError(f"片段 {segment_index} 中没有可搜索的关键词：{text}")
 
 
 def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, object]]:
@@ -179,22 +265,30 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
     )
     assert sum(str(segment["text"]).casefold().count("orion") for segment in original) == 2
 
-    choose_search_result(page, SEARCH_PHRASE)
-    page.wait_for_function("document.querySelector('#audio-player').currentTime > 0.1")
-    seek_time = page.locator("#audio-player").evaluate("player => player.currentTime")
-    assert seek_time > 0.1, f"点击搜索结果后播放器未跳转：{seek_time}"
+    timed_targets: list[tuple[int, dict[str, object]]] = []
+    for segment_index, segment in enumerate(original):
+        if not any(float(item[1]["start"]) == float(segment["start"]) for item in timed_targets):
+            timed_targets.append((segment_index, segment))
+        if len(timed_targets) == 2:
+            break
+    assert len(timed_targets) == 2, "真实转写必须包含至少两个不同时间位置的片段"
+    for segment_index, segment in timed_targets:
+        term, result_index = search_term_for_segment(
+            base_url, segment_index, str(segment["text"])
+        )
+        hit = choose_search_result(page, base_url, term, result_index)
+        assert int(hit["segment_index"]) == segment_index
 
-    page.locator("#replace-find").fill("Orion")
-    page.locator("#replace-with").fill("Aurora")
+    page.locator("#replace-find").fill(SEARCH_PHRASE)
+    page.locator("#replace-with").fill("Aurora will launch in April")
     page.locator("#preview-replacement").click()
     match_inputs = page.locator("#correction-preview input[data-match-id]")
     page.wait_for_function(
-        "document.querySelectorAll('#correction-preview input[data-match-id]').length === 2"
+        "document.querySelectorAll('#correction-preview input[data-match-id]').length === 1"
     )
-    assert match_inputs.count() == 2, "预览应显示录音中的两处 Orion"
-    assert "Orion" in page.locator("#correction-preview").inner_text()
+    assert match_inputs.count() == 1, "预览应只显示待修订的目标发言"
+    assert SEARCH_PHRASE in page.locator("#correction-preview").inner_text()
     assert "Aurora" in page.locator("#correction-preview").inner_text()
-    match_inputs.nth(1).uncheck()
     page.locator("#apply-corrections").click()
     page.wait_for_function(
         "document.querySelector('#segment-list').innerText.includes('Aurora')"
@@ -205,6 +299,9 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
     assert corrected_text.casefold().count("aurora") == 1
     assert corrected_text.casefold().count("orion") == 1
     assert_timestamp_metadata_unchanged(original, partially_corrected)
+    assert search_and_check_count(page, base_url, SEARCH_PHRASE) == []
+    new_phrase = "Aurora will launch in April"
+    assert len(search_and_check_count(page, base_url, new_phrase)) == 1
 
     page.locator("#undo-correction").click()
     page.wait_for_function(
@@ -218,9 +315,8 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
 
     page.locator("#preview-replacement").click()
     page.wait_for_function(
-        "document.querySelectorAll('#correction-preview input[data-match-id]').length === 2"
+        "document.querySelectorAll('#correction-preview input[data-match-id]').length === 1"
     )
-    page.locator("#correction-preview input[data-match-id]").nth(1).uncheck()
     page.locator("#apply-corrections").click()
     page.wait_for_function(
         "document.querySelector('#segment-list').innerText.includes('Aurora')"
@@ -232,8 +328,8 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
     assert final_text.casefold().count("orion") == 1
     assert_timestamp_metadata_unchanged(original, final_segments)
 
-    choose_search_result(page, "Aurora will launch in April")
-    assert page.locator("#search-count").inner_text().strip() == "1 处"
+    assert search_and_check_count(page, base_url, SEARCH_PHRASE) == []
+    assert len(search_and_check_count(page, base_url, new_phrase)) == 1
     return original
 
 
@@ -778,8 +874,12 @@ def run() -> None:
                 assert persisted_text.casefold().count("aurora") == 1
                 assert persisted_text.casefold().count("orion") == 1
 
-                page.locator("#search-input").fill("Aurora will launch in April")
-                page.wait_for_function("document.querySelector('#search-count').textContent.includes('1')")
+                assert search_and_check_count(page, base_url, SEARCH_PHRASE) == [], (
+                    "重启后旧关键词仍然命中"
+                )
+                assert len(
+                    search_and_check_count(page, base_url, "Aurora will launch in April")
+                ) == 1, "重启后新关键词与已保存的转写不一致"
                 verify_exports(
                     page,
                     base_url,

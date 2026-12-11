@@ -28,6 +28,7 @@ const saveChaptersButton = document.querySelector('#save-chapters');
 const searchInput = document.querySelector('#search-input');
 const searchCount = document.querySelector('#search-count');
 const searchResultsBox = document.querySelector('#search-results');
+const clearSearchButton = document.querySelector('#search-clear');
 const searchPrevious = document.querySelector('#search-prev');
 const searchNext = document.querySelector('#search-next');
 const emptySearch = document.querySelector('#empty-search');
@@ -113,6 +114,7 @@ let activePlayer = audioPlayer;
 let activePlaybackIndex = -1;
 let activePlaybackRow = null;
 let searchMatches = [];
+let allSearchMatches = [];
 let activeSearchIndex = -1;
 let previewMatches = [];
 let searchRequestId = 0;
@@ -2204,7 +2206,10 @@ searchInput.addEventListener('input', () => {
   updateSearchVisibility();
   scheduleSearch();
 });
-speakerFilter.addEventListener('change', updateSearchVisibility);
+speakerFilter.addEventListener('change', () => {
+  updateSearchVisibility();
+  filterSearchResultsBySpeaker();
+});
 function updateSearchVisibility() {
   const query = searchInput.value.trim().toLocaleLowerCase();
   let visibleCount = 0;
@@ -2231,6 +2236,7 @@ function updateSearchVisibility() {
 function scheduleSearch() {
   const requestId = ++searchRequestId;
   searchPending = true;
+  allSearchMatches = [];
   searchMatches = [];
   activeSearchIndex = -1;
   renderSearchResults(0);
@@ -2243,6 +2249,7 @@ async function runSearch(requestId) {
   const query = searchInput.value.trim();
   if (!query) {
     searchPending = false;
+    allSearchMatches = [];
     searchMatches = [];
     activeSearchIndex = -1;
     renderSearchResults(0);
@@ -2256,13 +2263,13 @@ async function runSearch(requestId) {
     const result = await postJson('/api/search', { query: requestQuery });
     if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
     searchPending = false;
-    searchMatches = Array.isArray(result.results) ? result.results : [];
-    activeSearchIndex = searchMatches.length ? 0 : -1;
-    renderSearchResults(Number(result.count ?? searchMatches.length));
+    allSearchMatches = Array.isArray(result.results) ? result.results : [];
+    filterSearchResultsBySpeaker();
     updateSearchVisibility();
   } catch (error) {
     if (requestId === searchRequestId) {
       searchPending = false;
+      allSearchMatches = [];
       renderSearchResults(0);
       updateSearchVisibility();
       setStatus(error.message || '搜索失败，请重试。', true);
@@ -2270,9 +2277,21 @@ async function runSearch(requestId) {
   }
 }
 
+function filterSearchResultsBySpeaker() {
+  const filterValue = speakerFilter.value;
+  searchMatches = allSearchMatches.filter((result) => (
+    filterValue === 'all'
+      || (filterValue === 'unlabeled' && !result.speaker)
+      || (filterValue.startsWith('speaker:') && result.speaker === filterValue.slice(8))
+  ));
+  activeSearchIndex = searchMatches.length ? Math.min(Math.max(activeSearchIndex, 0), searchMatches.length - 1) : -1;
+  renderSearchResults(searchMatches.length);
+}
+
 function renderSearchResults(count) {
   searchResultsBox.replaceChildren();
   searchCount.textContent = searchInput.value.trim() ? `${count} 处` : '';
+  clearSearchButton.hidden = !searchInput.value.trim();
   searchResultsBox.hidden = !searchMatches.length;
   searchMatches.forEach((result, index) => {
     const button = document.createElement('button');
@@ -2318,7 +2337,10 @@ function focusSearchResult(index) {
     row.classList.toggle('is-current', resultIndex === index);
   }
   const target = segmentList.querySelector(`[data-index="${Number(result.segment_index)}"]`);
-  if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    searchResultsBox.children[index]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  }
   seekTo(result.start);
 }
 
@@ -2662,6 +2684,12 @@ async function saveCurrentTranscript() {
 
 searchPrevious.addEventListener('click', () => moveSearchResult(-1));
 searchNext.addEventListener('click', () => moveSearchResult(1));
+clearSearchButton.addEventListener('click', () => {
+  searchInput.value = '';
+  updateSearchVisibility();
+  scheduleSearch();
+  searchInput.focus();
+});
 searchResultsBox.addEventListener('click', (event) => {
   const resultButton = event.target.closest('[data-result-index]');
   if (resultButton) focusSearchResult(Number(resultButton.dataset.resultIndex));

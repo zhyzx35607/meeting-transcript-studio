@@ -120,6 +120,34 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             assert "轮次 2" in statistic.inner_text()
             assert "时长占比 50.0%" in statistic.inner_text()
             assert "轮次占比 33.3%" in statistic.inner_text()
+            page.locator("#search-input").fill("议")
+            page.wait_for_function(
+                "document.querySelector('#search-count').textContent.trim() === '2 处'"
+            )
+            assert page.locator("#search-next").is_enabled()
+            assert page.locator("#search-prev").is_enabled()
+            page.locator("#speaker-filter").select_option(label="乙方")
+            page.wait_for_function(
+                "document.querySelector('#search-count').textContent.trim() === '1 处'"
+            )
+            assert not page.locator("#search-next").is_enabled()
+            assert not page.locator("#search-prev").is_enabled()
+            assert page.locator("#search-results button[data-result-index]").count() == 1
+            page.evaluate("""() => {
+                const player = document.querySelector('#audio-player');
+                player.addEventListener('seeked', () => {
+                    window.filteredSearchSeekTime = player.currentTime;
+                }, { once: true });
+            }""")
+            page.locator("#search-results button[data-result-index]").click()
+            page.locator('#segment-list .segment[data-index="3"]').wait_for(state="visible")
+            page.wait_for_function("window.filteredSearchSeekTime !== undefined")
+            assert abs(page.evaluate("window.filteredSearchSeekTime") - 6) < 0.25
+            page.locator("#speaker-filter").select_option(label="全部发言人")
+            page.locator("#search-clear").click()
+            page.wait_for_function("document.querySelector('#search-count').textContent.trim() === ''")
+            assert page.locator("#segment-list .segment:visible").count() == len(SEGMENTS)
+
             page.locator("#search-input").fill("不存在的会议原话")
             page.locator("#speaker-filter").select_option(label="甲方")
             first_speaker_segment = page.locator('#segment-list .segment[data-index="1"]')
