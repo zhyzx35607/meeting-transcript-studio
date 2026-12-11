@@ -34,7 +34,7 @@ def _text(value: object, label: str) -> str:
 
 def _timecode(value: object) -> str:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
-        raise ValueError("转写片段时间无效")
+        raise TypeError("转写片段时间无效")
     seconds = float(value)
     if not math.isfinite(seconds) or seconds < 0:
         raise ValueError("转写片段时间无效")

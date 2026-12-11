@@ -11,11 +11,11 @@ import shutil
 import tempfile
 import threading
 import uuid
+from datetime import date
 from difflib import SequenceMatcher
 from email.message import Message
 from email.parser import BytesParser
 from email.policy import default
-from datetime import date
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -51,6 +51,7 @@ from .chapter_markers import (
     render_markdown as render_chapter_markdown,
 )
 from .exporters import render_bilingual_subtitles, render_export
+from .minutes_export import render_minutes_pdf
 from .selected_audio_clips import (
     SelectedAudioClipError,
     SelectedClip,
@@ -62,7 +63,6 @@ from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
 from .speaker_names import rename_speaker_segments, rename_speakers
 from .speaker_stats import summarize_speaker_stats
-from .minutes_export import render_minutes_pdf
 from .term_corrections import apply_selected_replacements, preview_replacements
 from .transcript_search import search_transcript
 from .transcript_translation import TranslationError, translate_segments
