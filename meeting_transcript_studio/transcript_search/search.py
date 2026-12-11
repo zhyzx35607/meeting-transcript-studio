@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
+from datetime import date
 
 
 def _folded_text(text: str) -> tuple[str, list[int]]:
@@ -66,4 +67,74 @@ def search_transcript(
                     "match_end": end,
                 }
             )
+    return {"query": query, "count": len(results), "results": results}
+
+
+def _date_filter(value: str | None, label: str) -> date | None:
+    if value in (None, ""):
+        return None
+    if not isinstance(value, str):
+        raise TypeError(f"{label}必须使用 YYYY-MM-DD 格式")
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError as error:
+        raise ValueError(f"{label}必须使用 YYYY-MM-DD 格式") from error
+    if parsed.isoformat() != value:
+        raise ValueError(f"{label}必须使用 YYYY-MM-DD 格式")
+    return parsed
+
+
+def search_meetings(
+    meetings: Iterable[Mapping[str, object]],
+    query: str,
+    *,
+    date_from: str | None = None,
+    date_to: str | None = None,
+    meeting_id: str | None = None,
+    context_chars: int = 48,
+) -> dict[str, object]:
+    """跨会议搜索片段，并返回可直接定位的会议、片段和命中信息。"""
+    start_date = _date_filter(date_from, "开始日期")
+    end_date = _date_filter(date_to, "结束日期")
+    if start_date is not None and end_date is not None and start_date > end_date:
+        raise ValueError("开始日期不能晚于结束日期")
+
+    selected_id = meeting_id or None
+    results: list[dict[str, object]] = []
+    for meeting in meetings:
+        current_id = meeting.get("id")
+        if not isinstance(current_id, str) or not current_id:
+            raise ValueError("会议 ID 无效")
+        if selected_id is not None and current_id != selected_id:
+            continue
+
+        meeting_name = meeting.get("meeting_name")
+        meeting_date = meeting.get("meeting_date")
+        if not isinstance(meeting_date, str):
+            meeting_date = ""
+        if start_date is not None or end_date is not None:
+            try:
+                current_date = date.fromisoformat(meeting_date)
+            except ValueError:
+                continue
+            if start_date is not None and current_date < start_date:
+                continue
+            if end_date is not None and current_date > end_date:
+                continue
+
+        meeting_results = search_transcript(
+            meeting.get("segments", []), query, context_chars=context_chars
+        )["results"]
+        for result in meeting_results:
+            meeting_result = dict(result)
+            meeting_result.update(
+                {
+                    "id": f"{current_id}:{result['id']}",
+                    "meeting_id": current_id,
+                    "meeting_name": str(meeting_name or "未命名会议"),
+                    "meeting_date": meeting_date,
+                }
+            )
+            results.append(meeting_result)
+
     return {"query": query, "count": len(results), "results": results}

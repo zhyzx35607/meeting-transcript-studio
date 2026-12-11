@@ -1,5 +1,5 @@
-"""当前会议转写的字面搜索。"""
+"""当前会议与跨会议转写搜索。"""
 
-from .search import search_transcript
+from .search import search_meetings, search_transcript
 
-__all__ = ["search_transcript"]
+__all__ = ["search_meetings", "search_transcript"]
