@@ -50,6 +50,17 @@ from .chapter_markers import (
 from .chapter_markers import (
     render_markdown as render_chapter_markdown,
 )
+from .decision_log import (
+    clear_decisions,
+    create_decision,
+    delete_decision,
+    list_decisions,
+    reanchor_decisions,
+    update_decision,
+)
+from .decision_log import (
+    rename_speaker_references as rename_decision_speakers,
+)
 from .exporters import render_bilingual_subtitles, render_export
 from .minutes_export import render_minutes_pdf
 from .selected_audio_clips import (
@@ -303,6 +314,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         if path == "/api/action-items":
             self._list_action_items(parse_qs(request_url.query, keep_blank_values=True))
             return
+        if path == "/api/decisions":
+            self._list_decisions()
+            return
         if path == "/api/action-items/export":
             self._export_action_items(parse_qs(request_url.query, keep_blank_values=True))
             return
@@ -349,6 +363,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._audio_quote()
         elif path == "/api/action-items":
             self._create_action_item()
+        elif path == "/api/decisions":
+            self._create_decision()
+        elif path == "/api/decisions/reanchor":
+            self._reanchor_decisions()
         elif path == "/api/action-items/suggest":
             self._suggest_action_items()
         elif path == "/api/action-items/reanchor":
@@ -366,6 +384,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         if path.startswith(prefix) and path != "/api/action-items/export":
             self._update_action_item(path.removeprefix(prefix))
             return
+        prefix = "/api/decisions/"
+        if path.startswith(prefix):
+            self._update_decision(path.removeprefix(prefix))
+            return
         self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
 
     def do_DELETE(self) -> None:
@@ -378,10 +400,82 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         if path.startswith(prefix) and path != "/api/action-items/export":
             self._delete_action_item(path.removeprefix(prefix))
             return
+        prefix = "/api/decisions/"
+        if path.startswith(prefix):
+            self._delete_decision(path.removeprefix(prefix))
+            return
         self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
 
     def _action_items_path(self) -> Path:
         return self.server.transcript_path.with_name("action_items.json")
+
+    def _decisions_path(self) -> Path:
+        return self.server.transcript_path.with_name("decisions.json")
+
+    def _list_decisions(self) -> None:
+        try:
+            with self.server.transcript_lock:
+                decisions = list_decisions(self._decisions_path())
+            self._send_json(HTTPStatus.OK, {"decisions": decisions})
+        except ValueError as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"读取决策记录失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"读取决策记录失败：{error}")
+
+    def _create_decision(self) -> None:
+        try:
+            request = self._read_json_request()
+            with self.server.transcript_lock:
+                record = self._load_record()
+                decision = create_decision(
+                    self._decisions_path(), record["segments"], request
+                )
+            self._send_json(HTTPStatus.CREATED, {"decision": decision})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"创建决策记录失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存决策记录失败：{error}")
+
+    def _update_decision(self, decision_id: str) -> None:
+        try:
+            if not decision_id or "/" in decision_id:
+                raise ValueError("决策编号无效")
+            request = self._read_json_request()
+            with self.server.transcript_lock:
+                decision = update_decision(self._decisions_path(), decision_id, request)
+            self._send_json(HTTPStatus.OK, {"decision": decision})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"更新决策记录失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存决策记录失败：{error}")
+
+    def _delete_decision(self, decision_id: str) -> None:
+        try:
+            if not decision_id or "/" in decision_id:
+                raise ValueError("决策编号无效")
+            with self.server.transcript_lock:
+                decision = delete_decision(self._decisions_path(), decision_id)
+            self._send_json(HTTPStatus.OK, {"decision": decision})
+        except ValueError as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"删除决策记录失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"删除决策记录失败：{error}")
+
+    def _reanchor_decisions(self) -> None:
+        try:
+            request = self._read_json_request()
+            with self.server.transcript_lock:
+                record = self._load_record()
+                decisions = reanchor_decisions(
+                    self._decisions_path(), record["segments"], request.get("anchors")
+                )
+            self._send_json(HTTPStatus.OK, {"decisions": decisions})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"更新决策关联的原文位置失败：{error}")
+        except OSError as error:
+            self._send_error(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"保存决策关联的原文位置失败：{error}"
+            )
 
     def _list_action_items(self, query: dict[str, list[str]]) -> None:
         try:
@@ -526,7 +620,20 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 source_path = self.server.transcript_path.parent / source_name
                 self._persist_media(upload_path, source_path)
             with self.server.transcript_lock:
-                previous_record = self._load_record()
+                try:
+                    previous_record = self._load_record()
+                    previous_source = self._audio_source_path(previous_record)
+                    paths = (
+                        self.server.transcript_path,
+                        self._action_items_path(),
+                        self._decisions_path(),
+                    )
+                    originals = {
+                        path: path.read_bytes() if path.exists() else None for path in paths
+                    }
+                except (OSError, TypeError, ValueError):
+                    source_path.unlink(missing_ok=True)
+                    raise
                 record = {
                     "segments": segments,
                     "chapter_markers": [],
@@ -542,11 +649,13 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 }
                 try:
                     self._save_record(record)
-                except OSError:
+                    clear_items(self._action_items_path())
+                    clear_decisions(self._decisions_path())
+                except (OSError, TypeError, ValueError):
+                    for path, contents in originals.items():
+                        _restore_file(path, contents)
                     source_path.unlink(missing_ok=True)
                     raise
-                clear_items(self._action_items_path())
-                previous_source = self._audio_source_path(previous_record)
                 if previous_source is not None and previous_source != source_path:
                     previous_source.unlink(missing_ok=True)
             self._send_json(
@@ -688,15 +797,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 segments, speakers = rename_speakers(
                     record["segments"], record["speakers"], renames
                 )
-                original_transcript = (
-                    self.server.transcript_path.read_bytes()
-                    if self.server.transcript_path.exists()
-                    else None
-                )
                 action_items_path = self._action_items_path()
-                original_action_items = (
-                    action_items_path.read_bytes() if action_items_path.exists() else None
-                )
+                decisions_path = self._decisions_path()
+                paths = (self.server.transcript_path, action_items_path, decisions_path)
+                originals = {
+                    path: path.read_bytes() if path.exists() else None for path in paths
+                }
 
                 record["segments"] = segments
                 record["speakers"] = speakers
@@ -713,10 +819,11 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 )
                 try:
                     items = rename_speaker_references(action_items_path, renames)
+                    decisions = rename_decision_speakers(decisions_path, renames)
                     self._save_record(record)
-                except OSError:
-                    _restore_file(self.server.transcript_path, original_transcript)
-                    _restore_file(action_items_path, original_action_items)
+                except (OSError, TypeError, ValueError):
+                    for path, contents in originals.items():
+                        _restore_file(path, contents)
                     raise
 
             self._send_json(
@@ -728,6 +835,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "speaker_summary": summarize_speakers(segments, speakers),
                     "speaker_stats": summarize_speaker_stats(segments, speakers),
                     "action_items": items,
+                    "decisions": decisions,
                 },
             )
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:

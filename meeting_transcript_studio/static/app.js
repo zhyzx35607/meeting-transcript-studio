@@ -100,6 +100,7 @@ const actionItemsAssigneeFilter = document.querySelector('#action-items-assignee
 const actionItemsDueDateFilter = document.querySelector('#action-items-due-date-filter');
 const actionItemsExportMarkdown = document.querySelector('#action-items-export-markdown');
 const actionItemsExportCsv = document.querySelector('#action-items-export-csv');
+const decisionList = document.querySelector('#decision-list');
 const segments = [];
 const selectedSpeakerSegments = new Set();
 const selectedQuoteSegments = new Set();
@@ -110,6 +111,7 @@ const speakerColors = {};
 let speakerStats = null;
 const speakerColorPalette = ['#C96F57', '#4F7C91', '#8B6EAD', '#7B8E46', '#B2783D', '#4D8A78', '#B15F82', '#6B75A8'];
 let actionItems = [];
+let decisions = [];
 let actionItemCandidates = [];
 let actionItemCandidateRevision = null;
 let mediaUrl = null;
@@ -147,6 +149,7 @@ for (const player of [audioPlayer, videoPlayer]) {
 
 restoreTranscript();
 refreshActionItems({ refreshAssignees: true });
+refreshDecisions();
 
 for (const input of [minutesName, minutesDate, minutesSummary]) {
   input.addEventListener('input', renderMinutesPreview);
@@ -280,6 +283,7 @@ async function loadFile(file) {
     renderSegments();
     await loadMinutes();
     await refreshActionItems();
+    await refreshDecisions();
     await loadTopicChapters();
     await loadChapterMarkers();
     setStatus(`转写完成，共 ${segments.length} 段。`);
@@ -871,11 +875,15 @@ function renderSegments() {
     const addActionItemButton = actionButton('添加行动项', 'add-action-item');
     addActionItemButton.classList.add('segment-action-add');
     actions.append(addActionItemButton);
+    const addDecisionButton = actionButton('添加决策', 'add-decision');
+    addDecisionButton.dataset.createDecision = '';
+    actions.append(addDecisionButton);
     actions.append(actionButton('复制', 'copy'));
     meta.append(actions);
     content.append(meta);
     row.append(content);
     if (segment.actionDraft) row.append(renderActionItemForm(index, segment.actionDraft));
+    if (segment.decisionDraft) row.append(renderDecisionForm(index, segment.decisionDraft));
     segmentList.append(row);
   });
 
@@ -998,6 +1006,19 @@ function renderActionItemForm(index, draft) {
   form.querySelector('[name="text"]').value = draft.text;
   form.querySelector('[name="assignee"]').value = draft.assignee;
   form.querySelector('[name="due_date"]').value = draft.due_date;
+  return form;
+}
+
+function renderDecisionForm(index, draft) {
+  const form = document.createElement('div');
+  form.className = 'decision-form';
+  form.innerHTML = `
+    <label>决策内容<input name="title" maxlength="1000" required placeholder="例如：确定下季度优先支持移动端" /></label>
+    <span class="decision-form-source"></span>
+    <button class="button button-dark" type="button" data-decision-create>保存决策</button>
+    <button class="button button-outline" type="button" data-action="cancel-decision">取消</button>`;
+  form.querySelector('[name="title"]').value = draft.title;
+  form.querySelector('.decision-form-source').textContent = `依据：${draft.source_text}`;
   return form;
 }
 
@@ -1309,6 +1330,7 @@ async function renameSpeakers() {
     renderSegments();
     updatePlaybackLocation();
     await refreshActionItems({ refreshAssignees: true });
+    await refreshDecisions();
     setStatus(`已统一更新 ${renames.length} 位发言人的姓名。`);
   } catch (error) {
     setStatus(error.message || '批量更新发言人姓名失败，请重试。', true);
@@ -1377,7 +1399,9 @@ function actionButton(label, action) {
 }
 
 segmentList.addEventListener('mousedown', (event) => {
-  if (event.target.closest('[data-action="add-action-item"]')) event.preventDefault();
+  if (event.target.closest('[data-action="add-action-item"], [data-action="add-decision"]')) {
+    event.preventDefault();
+  }
 });
 
 segmentList.addEventListener('input', (event) => {
@@ -1475,13 +1499,43 @@ segmentList.addEventListener('change', (event) => {
 });
 
 segmentList.addEventListener('click', async (event) => {
-  const button = event.target.closest('button[data-action]');
+  const button = event.target.closest('button[data-action], button[data-decision-create]');
   if (!button) return;
   const row = button.closest('.segment');
   const index = Number(row.dataset.index);
   const segment = segments[index];
 
-  if (button.dataset.action === 'add-action-item') {
+  if (button.dataset.action === 'add-decision') {
+    const textButton = row.querySelector('.segment-text');
+    const selection = window.getSelection();
+    const selectedRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const hasSelection = selectedRange && textButton
+      && textButton.contains(selectedRange.startContainer)
+      && textButton.contains(selectedRange.endContainer);
+    const rawSelection = hasSelection ? selectedRange.toString() : '';
+    const selectedText = rawSelection.trim();
+    let sourceText = segment.text.trim();
+    let charStart = codePointLength(segment.text.slice(
+      0, segment.text.length - segment.text.trimStart().length,
+    ));
+    if (selectedText && segment.text.includes(selectedText)) {
+      const prefixRange = document.createRange();
+      prefixRange.selectNodeContents(textButton);
+      prefixRange.setEnd(selectedRange.startContainer, selectedRange.startOffset);
+      const leadingWhitespace = rawSelection.length - rawSelection.trimStart().length;
+      const utf16Start = prefixRange.toString().length + leadingWhitespace;
+      charStart = codePointLength(segment.text.slice(0, utf16Start));
+      sourceText = selectedText;
+    }
+    segment.decisionDraft = {
+      title: '',
+      source_text: sourceText,
+      char_start: charStart,
+      char_end: charStart + codePointLength(sourceText),
+    };
+    renderSegments();
+    segmentList.querySelector(`[data-index="${index}"] .decision-form [name="title"]`)?.focus();
+  } else if (button.dataset.action === 'add-action-item') {
     const selection = window.getSelection();
     const selectedText = selection && row.querySelector('.segment-body').contains(selection.anchorNode)
       && row.querySelector('.segment-body').contains(selection.focusNode)
@@ -1526,6 +1580,35 @@ segmentList.addEventListener('click', async (event) => {
   } else if (button.dataset.action === 'cancel-action-item') {
     delete segment.actionDraft;
     renderSegments();
+  } else if (button.dataset.action === 'cancel-decision') {
+    delete segment.decisionDraft;
+    renderSegments();
+  } else if (button.matches('[data-decision-create]')) {
+    const form = row.querySelector('.decision-form');
+    const title = form.querySelector('[name="title"]').value.trim();
+    if (!title) {
+      setStatus('请输入决策内容。', true);
+      form.querySelector('[name="title"]').focus();
+      return;
+    }
+    button.disabled = true;
+    try {
+      await saveCurrentTranscript();
+      await postJson('/api/decisions', {
+        segment_index: index,
+        title,
+        source_text: segment.decisionDraft?.source_text || segment.text,
+        char_start: segment.decisionDraft?.char_start ?? 0,
+        char_end: segment.decisionDraft?.char_end ?? codePointLength(segment.text),
+      });
+      delete segment.decisionDraft;
+      await refreshDecisions();
+      renderSegments();
+      setStatus('已从转写中添加决策。');
+    } catch (error) {
+      button.disabled = false;
+      setStatus(error.message || '保存决策失败，请重试。', true);
+    }
   } else if (button.dataset.action === 'seek') {
     seekTo(segment.start);
   } else if (button.dataset.action === 'edit') {
@@ -1874,6 +1957,110 @@ async function refreshActionItems({ refreshAssignees = false } = {}) {
     setStatus(error.message || '读取行动项失败。', true);
   }
 }
+
+async function refreshDecisions() {
+  try {
+    const { decisions: records } = await getJson('/api/decisions');
+    decisions = Array.isArray(records) ? records : [];
+    renderDecisions();
+  } catch (error) {
+    decisions = [];
+    renderDecisions('决策读取失败，请刷新页面重试。');
+    setStatus(error.message || '读取决策失败。', true);
+  }
+}
+
+function renderDecisions(errorMessage = '') {
+  decisionList.replaceChildren();
+  if (!decisions.length) {
+    const empty = document.createElement('p');
+    empty.className = 'decision-empty';
+    empty.textContent = errorMessage || '还没有决策，从已拍板事项对应的转写片段旁添加一条。';
+    decisionList.append(empty);
+    return;
+  }
+
+  for (const decision of decisions) {
+    const row = document.createElement('article');
+    row.className = 'decision-item';
+    row.dataset.decisionId = String(decision.id);
+
+    const editor = document.createElement('div');
+    editor.className = 'decision-editor';
+    const title = document.createElement('input');
+    title.type = 'text';
+    title.name = 'title';
+    title.maxLength = 1000;
+    title.value = decision.title || '';
+    title.dataset.decisionTitle = '';
+    title.setAttribute('aria-label', '决策内容');
+    editor.append(title);
+    const save = document.createElement('button');
+    save.type = 'button';
+    save.className = 'button button-outline';
+    save.dataset.decisionSave = '';
+    save.textContent = '保存修改';
+    editor.append(save);
+
+    const details = document.createElement('div');
+    details.className = 'decision-source';
+    const sourceButton = document.createElement('button');
+    sourceButton.type = 'button';
+    sourceButton.dataset.decisionSeek = '';
+    const location = [decision.speaker, formatTimestamp(decision.start)].filter(Boolean).join(' · ');
+    sourceButton.textContent = `${location ? `${location} · ` : ''}原文：${decision.source_text || decision.segment_text || ''}`;
+    sourceButton.title = '跳转到原声位置';
+    details.append(sourceButton);
+    const remove = document.createElement('button');
+    remove.type = 'button';
+    remove.className = 'button button-outline decision-delete';
+    remove.dataset.decisionDelete = '';
+    remove.textContent = '删除';
+    remove.setAttribute('aria-label', `删除决策：${decision.title || ''}`);
+    details.append(remove);
+    row.append(editor, details);
+    decisionList.append(row);
+  }
+}
+
+decisionList.addEventListener('click', async (event) => {
+  const button = event.target.closest('button');
+  if (!button) return;
+  const row = button.closest('[data-decision-id]');
+  if (!row) return;
+  const decision = decisions.find((item) => String(item.id) === row.dataset.decisionId);
+  if (!decision) return;
+
+  if (button.matches('[data-decision-seek]')) {
+    seekTo(decision.start);
+  } else if (button.matches('[data-decision-save]')) {
+    const title = row.querySelector('[data-decision-title]').value.trim();
+    if (!title) {
+      setStatus('请输入决策内容。', true);
+      row.querySelector('[data-decision-title]').focus();
+      return;
+    }
+    button.disabled = true;
+    try {
+      await patchJson(`/api/decisions/${encodeURIComponent(decision.id)}`, { title });
+      await refreshDecisions();
+      setStatus('已保存决策修改。');
+    } catch (error) {
+      button.disabled = false;
+      setStatus(error.message || '保存决策修改失败，请重试。', true);
+    }
+  } else if (button.matches('[data-decision-delete]')) {
+    button.disabled = true;
+    try {
+      await deleteJson(`/api/decisions/${encodeURIComponent(decision.id)}`);
+      await refreshDecisions();
+      setStatus('已删除决策。');
+    } catch (error) {
+      button.disabled = false;
+      setStatus(error.message || '删除决策失败，请重试。', true);
+    }
+  }
+});
 
 function renderActionItems() {
   actionItemsList.replaceChildren();
@@ -2277,16 +2464,20 @@ async function splitSegment(index, editor) {
   const ratio = Math.min(1, Math.max(0, splitAt / Math.max(1, editor.value.length)));
   const splitTime = current.start + duration * ratio;
 
-  let anchors = [];
+  let actionAnchors = [];
+  let decisionAnchors = [];
   try {
-    const { items } = await getJson('/api/action-items?status=all');
-    anchors = (Array.isArray(items) ? items : [])
+    const [{ items }, { decisions: savedDecisions }] = await Promise.all([
+      getJson('/api/action-items?status=all'),
+      getJson('/api/decisions'),
+    ]);
+    actionAnchors = (Array.isArray(items) ? items : [])
       .filter((item) => Number.isInteger(item.segment_index) && item.segment_index >= index)
       .map((item) => {
         const oldIndex = item.segment_index;
         const oldText = segments[oldIndex]?.text;
         if (typeof oldText !== 'string') throw new Error('行动项关联的原文片段已失效，请刷新后重试。');
-        const [sourceStart, sourceEnd] = actionItemSourceSpan(item, oldText);
+        const [sourceStart, sourceEnd] = sourceSpanForAnchor(item, oldText, '行动项');
         if (oldIndex > index) {
           return {
             id: item.id,
@@ -2314,8 +2505,41 @@ async function splitSegment(index, editor) {
           char_end: codePointLength(editor.value.slice(segmentStart, sourceEnd)),
         };
       });
+    decisionAnchors = (Array.isArray(savedDecisions) ? savedDecisions : [])
+      .filter((decision) => Number.isInteger(decision.segment_index) && decision.segment_index >= index)
+      .map((decision) => {
+        const oldIndex = decision.segment_index;
+        const oldText = segments[oldIndex]?.text;
+        if (typeof oldText !== 'string') throw new Error('决策关联的原文片段已失效，请刷新后重试。');
+        const [sourceStart, sourceEnd] = sourceSpanForAnchor(decision, oldText, '决策');
+        if (oldIndex > index) {
+          return {
+            id: decision.id,
+            segment_index: oldIndex + 1,
+            char_start: codePointLength(oldText.slice(0, sourceStart)),
+            char_end: codePointLength(oldText.slice(0, sourceEnd)),
+          };
+        }
+        if (editor.value.slice(sourceStart, sourceEnd) !== decision.source_text) {
+          throw new Error('请先保存原文修改，再调整决策关联位置。');
+        }
+
+        const fitsLeft = sourceStart >= firstStart && sourceEnd <= firstEnd;
+        const fitsRight = sourceStart >= secondStart && sourceEnd <= secondEnd;
+        if (!fitsLeft && !fitsRight) {
+          throw new Error('拆分位置切开了决策关联的原文，请将光标移到引用范围之外。');
+        }
+        const useLeft = fitsLeft;
+        const segmentStart = useLeft ? firstStart : secondStart;
+        return {
+          id: decision.id,
+          segment_index: useLeft ? index : index + 1,
+          char_start: codePointLength(editor.value.slice(segmentStart, sourceStart)),
+          char_end: codePointLength(editor.value.slice(segmentStart, sourceEnd)),
+        };
+      });
   } catch (error) {
-    setStatus(error.message || '拆分前无法确认行动项关联的原文位置。', true);
+    setStatus(error.message || '拆分前无法确认关联原文位置。', true);
     return;
   }
 
@@ -2333,15 +2557,17 @@ async function splitSegment(index, editor) {
   scheduleSearch();
   try {
     await saveCurrentTranscript();
-    if (anchors.length) await postJson('/api/action-items/reanchor', { anchors });
+    if (actionAnchors.length) await postJson('/api/action-items/reanchor', { anchors: actionAnchors });
+    if (decisionAnchors.length) await postJson('/api/decisions/reanchor', { anchors: decisionAnchors });
     await refreshActionItems();
+    await refreshDecisions();
     setStatus('已拆分段落，可继续调整时间戳。');
   } catch (error) {
-    setStatus(error.message || '段落已拆分，但行动项关联的原文位置保存失败，请重试。', true);
+    setStatus(error.message || '段落已拆分，但关联原文位置保存失败，请重试。', true);
   }
 }
 
-function actionItemSourceSpan(item, segmentText) {
+function sourceSpanForAnchor(item, segmentText, label) {
   const start = item.char_start;
   const end = item.char_end;
   if (item.segment_text === segmentText
@@ -2360,7 +2586,7 @@ function actionItemSourceSpan(item, segmentText) {
     matchAt = segmentText.indexOf(quote, matchAt + Math.max(1, quote.length))) {
     matches.push(matchAt);
   }
-  if (!matches.length) throw new Error('行动项关联的原文与当前片段不匹配，请先更新行动项原文再拆分。');
+  if (!matches.length) throw new Error(`${label}关联的原文与当前片段不匹配，请先更新原文再拆分。`);
   const matchAt = matches.reduce((best, candidate) =>
     Math.abs(candidate - approximateStart) < Math.abs(best - approximateStart) ? candidate : best);
   return [matchAt, matchAt + quote.length];

@@ -14,6 +14,7 @@
 - 根据真实转写片段和片段间隔生成议题章节；可编辑标题与起止时间、拆分或合并章节，并保存到当前会议，点击章节即可同步定位播放器和转写列表。
 - 按片段翻译选中的转写内容，在编辑器中并排查看原文和译文、逐段修改译文，并按原时间轴导出双语 SRT 字幕。
 - 在会议详情从转写生成待审行动项候选，逐条编辑负责人、事项和可选截止日期后保存；每条保留原文及时间位置，可跳回播放器核对，并支持手动新增、完成、删除和导出 Markdown 或 CSV。
+- 在会议详情把已选转写片段整理为独立决策记录。每条保留决策内容、时间戳、说话人和原始片段，支持编辑、删除，点击来源可跳回播放器核对原声。
 - 在转写中选中多段关键发言，按所选顺序拼成一条原声精华；可调整每段前后留白、试听并命名，下载 M4A 音频和包含原会议名称、原始时间范围及文字摘录的 Markdown。
 - 批量修正反复识别错误的姓名、产品名或缩写。先预览匹配，再选择应用；支持撤销最近一次修正。
 - 导出 Markdown、TXT、SRT、VTT 或 JSON；Markdown 和纯文本记录包含发言人、起止时间及校对后的正文。
@@ -192,6 +193,27 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_action_items
 ```
 
 脚本使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型，数据目录和下载目录均为临时目录，不会改动现有会议记录。首次运行会下载 Chromium 和 `tiny.en` 模型，运行时间取决于网络和机器性能。
+
+### 从转写整理会议决策
+
+转写完成后，在转写列表中选中作出决定的片段，点击“添加决策”，填写决策表述后点击“保存决策”。记录会显示在会议详情的“会议决策”区域，可以编辑决策表述或删除记录。每条决策保留来源片段的时间戳和说话人信息。点击决策记录中的时间戳或原文，可让播放器跳到对应位置并播放原声，便于核对当时语境。决策随会议保存，刷新页面或重启工作台后仍可查看。
+
+真实音频浏览器冒烟会启动本地工作台和 Chromium，上传录音并使用 faster-whisper 转写，创建多条决策，验证编辑、删除、重启恢复及播放器回听。默认录音是原创演示样例。要验证真实会议，请先准备本地会议录音，并通过 `MTS_SMOKE_AUDIO` 指定文件；中文录音可设置 `MTS_LANGUAGE=zh`。安装浏览器依赖并准备 Chromium 后，运行以下命令。
+
+```bash
+UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --locked --extra browser-smoke
+UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
+UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_decision_log.py
+```
+
+使用真实会议录音时运行：
+
+```bash
+MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
+  UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_decision_log.py
+```
+
+首次运行需要下载 Chromium 和 faster-whisper 模型，耗时取决于网络、录音长度和机器性能。冒烟脚本将会议数据保存在独立临时目录，并在退出时清理。
 
 ### 选中发言剪出原声
 
