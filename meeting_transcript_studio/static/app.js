@@ -36,6 +36,14 @@ const clearSearchButton = document.querySelector('#search-clear');
 const searchPrevious = document.querySelector('#search-prev');
 const searchNext = document.querySelector('#search-next');
 const emptySearch = document.querySelector('#empty-search');
+const meetingSearchInput = document.querySelector('#meeting-search-query');
+const meetingSearchSelect = document.querySelector('#meeting-search-meeting');
+const meetingSearchDateFrom = document.querySelector('#meeting-search-date-from');
+const meetingSearchDateTo = document.querySelector('#meeting-search-date-to');
+const meetingSearchCount = document.querySelector('#meeting-search-count');
+const meetingSearchStatus = document.querySelector('#meeting-search-status');
+const meetingSearchResults = document.querySelector('#meeting-search-results');
+const meetingSearchEmpty = document.querySelector('#meeting-search-empty');
 const findInput = document.querySelector('#replace-find');
 const replacementInput = document.querySelector('#replace-with');
 const previewButton = document.querySelector('#preview-replacement');
@@ -128,8 +136,15 @@ let previewRequestId = 0;
 let transcriptRevision = 0;
 let searchPending = false;
 let searchTimer = null;
+let meetingSearchTimer = null;
+let meetingSearchRequestId = 0;
+let meetingSelectionRequestId = 0;
+let meetingsRequestId = 0;
+let meetingSearchResultsData = [];
+let activeMeetingId = null;
 let saveTimer = null;
 let saveQueue = Promise.resolve();
+let savedTranscriptRevision = 0;
 let uploadRevision = 0;
 let mediaRevision = 0;
 let transcriptionAbort = null;
@@ -150,6 +165,12 @@ for (const player of [audioPlayer, videoPlayer]) {
 restoreTranscript();
 refreshActionItems({ refreshAssignees: true });
 refreshDecisions();
+refreshMeetings();
+
+meetingSearchInput.addEventListener('input', scheduleMeetingSearch);
+for (const filter of [meetingSearchSelect, meetingSearchDateFrom, meetingSearchDateTo]) {
+  filter.addEventListener('change', scheduleMeetingSearch);
+}
 
 for (const input of [minutesName, minutesDate, minutesSummary]) {
   input.addEventListener('input', renderMinutesPreview);

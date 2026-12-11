@@ -253,6 +253,8 @@ def filter_search_and_verify(
 
 def click_result_and_check_playback(page: Page, result: dict[str, Any]) -> None:
     expected_start = float(result["start"])
+    expected_meeting_id = str(result["meeting_id"])
+    expected_segment_index = int(result["segment_index"])
     buttons = page.locator("#meeting-search-results [data-search-result]")
     matches = [
         buttons.nth(index)
@@ -278,6 +280,16 @@ def click_result_and_check_playback(page: Page, result: dict[str, Any]) -> None:
         }"""
     )
     button.click()
+    page.wait_for_function(
+        """async ({ meetingId, segmentIndex, text }) => {
+          const response = await fetch('/api/transcript');
+          const record = await response.json();
+          return record.meeting_id === meetingId
+            && record.segments?.[segmentIndex]?.text === text;
+        }""",
+        {"meetingId": expected_meeting_id, "segmentIndex": expected_segment_index, "text": result["text"]},
+        timeout=30_000,
+    )
     page.wait_for_function("window.__crossMeetingSeeked !== null", timeout=30_000)
     seeked = page.evaluate("window.__crossMeetingSeeked")
     assert math.isclose(float(seeked["time"]), expected_start, abs_tol=0.15), (
@@ -291,6 +303,72 @@ def click_result_and_check_playback(page: Page, result: dict[str, Any]) -> None:
         {"playerId": seeked["id"], "start": expected_start},
         timeout=30_000,
     )
+
+
+def rename_result_speaker_and_verify_display(
+    page: Page,
+    base_url: str,
+    query: str,
+    result: dict[str, Any],
+) -> dict[str, Any]:
+    meeting_id = str(result["meeting_id"])
+    segment_index = int(result["segment_index"])
+    source_name = "跨会议搜索验证说话人"
+    display_name = "搜索结果显示姓名"
+
+    page.locator("#new-speaker-name").fill(source_name)
+    page.locator("#add-speaker").click()
+    row = page.locator(f'.segment[data-index="{segment_index}"]')
+    row.locator(".speaker-input").select_option(value=source_name)
+    page.wait_for_function(
+        """async ({ meetingId, segmentIndex, speaker }) => {
+          const response = await fetch('/api/transcript');
+          const record = await response.json();
+          return record.meeting_id === meetingId
+            && record.segments?.[segmentIndex]?.speaker === speaker;
+        }""",
+        {"meetingId": meeting_id, "segmentIndex": segment_index, "speaker": source_name},
+        timeout=30_000,
+    )
+
+    renamed = page.evaluate(
+        """async ({ renames }) => {
+          const response = await fetch('/api/speakers/rename', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ renames }),
+          });
+          if (!response.ok) throw new Error(await response.text());
+          return response.json();
+        }""",
+        {"renames": [{"from": source_name, "to": display_name}]},
+    )
+    assert renamed["segments"][segment_index]["speaker"] == display_name
+    updated_results = all_search_results(base_url, query)
+    target = next(
+        item
+        for item in updated_results
+        if item["meeting_id"] == meeting_id
+        and int(item["segment_index"]) == segment_index
+        and item["match"] == result["match"]
+    )
+    assert target["speaker"] == display_name, "跨会议搜索没有沿用保存后的发言人显示名称。"
+
+    page.reload(wait_until="networkidle")
+    page.wait_for_function(
+        """async ({ meetingId, segmentIndex, speaker }) => {
+          const response = await fetch('/api/transcript');
+          const record = await response.json();
+          return record.meeting_id === meetingId
+            && record.segments?.[segmentIndex]?.speaker === speaker;
+        }""",
+        {"meetingId": meeting_id, "segmentIndex": segment_index, "speaker": display_name},
+        timeout=30_000,
+    )
+    page.locator("#meeting-search-query").fill(query)
+    wait_for_search_results(page, updated_results)
+    validate_search_ui(page, base_url, query, updated_results)
+    return target
 
 
 def edit_result_and_verify_search(
@@ -390,6 +468,9 @@ def run() -> None:
 
                     target = initial_results[0]
                     click_result_and_check_playback(page, target)
+                    target = rename_result_speaker_and_verify_display(
+                        page, base_url, args.query, target
+                    )
                     edit_result_and_verify_search(
                         page, base_url, args.query, target, initial_results
                     )

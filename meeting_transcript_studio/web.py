@@ -16,6 +16,7 @@ from difflib import SequenceMatcher
 from email.message import Message
 from email.parser import BytesParser
 from email.policy import default
+from http.cookies import CookieError, SimpleCookie
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -79,7 +80,7 @@ from .terminology_correction import (
     build_undo_patches,
     preview_replacements,
 )
-from .transcript_search import search_transcript
+from .transcript_search import search_meetings, search_transcript
 from .transcript_translation import TranslationError, translate_segments
 from .transcription import transcribe_audio
 
@@ -102,6 +103,20 @@ ALLOWED_EXTENSIONS = {
 READ_CHUNK_SIZE = 64 * 1024
 MAX_QUOTE_PADDING_SECONDS = 5.0
 MEDIA_FILENAME_PATTERN = re.compile(r"audio-[0-9a-f]{32}\.[a-z0-9]{2,5}\Z")
+MEETING_ID_PATTERN = re.compile(r"[0-9a-f]{32}\Z")
+
+
+class _MeetingServerView:
+    """Expose a request's selected meeting through the existing server interface."""
+
+    def __init__(self, server: ThreadingHTTPServer, meeting_id: str, path: Path, lock: object):
+        self._server = server
+        self.meeting_id = meeting_id
+        self.transcript_path = path
+        self.transcript_lock = lock
+
+    def __getattr__(self, name: str) -> object:
+        return getattr(self._server, name)
 
 
 def _finite_number(value: object) -> float | None:
@@ -252,7 +267,125 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
 
     server_version = "MeetingTranscriptStudio/1.0"
 
+    def _bind_meeting_context(self, meeting_id: str | None = None) -> None:
+        root_server = getattr(self, "_base_server", self.server)
+        self._base_server = root_server
+        if meeting_id is None:
+            cookie = SimpleCookie()
+            try:
+                cookie.load(self.headers.get("Cookie", ""))
+            except (CookieError, TypeError):
+                cookie = SimpleCookie()
+            cookie_value = cookie.get("MTS_MEETING_ID")
+            candidate = cookie_value.value if cookie_value is not None else "legacy"
+            meeting_id = candidate if candidate == "legacy" or MEETING_ID_PATTERN.fullmatch(candidate) else "legacy"
+
+        data_dir = Path(getattr(root_server, "data_dir", root_server.transcript_path.parent))
+        if meeting_id == "legacy":
+            transcript_path = root_server.transcript_path
+            lock = root_server.transcript_lock
+        else:
+            transcript_path = data_dir / "meetings" / meeting_id / "transcript.json"
+            locks = getattr(root_server, "meeting_locks", None)
+            if locks is None:
+                locks = {}
+                root_server.meeting_locks = locks
+            with root_server.meeting_locks_lock:
+                lock = locks.setdefault(meeting_id, threading.RLock())
+        self.server = _MeetingServerView(root_server, meeting_id, transcript_path, lock)
+
+    def _available_meeting_sources(self) -> list[tuple[str, Path]]:
+        root_server = getattr(self, "_base_server", self.server)
+        data_dir = Path(getattr(root_server, "data_dir", root_server.transcript_path.parent))
+        sources: list[tuple[str, Path]] = []
+        if root_server.transcript_path.is_file():
+            sources.append(("legacy", root_server.transcript_path))
+        meetings_dir = data_dir / "meetings"
+        if meetings_dir.is_dir():
+            for transcript_path in sorted(meetings_dir.glob("*/transcript.json")):
+                meeting_id = transcript_path.parent.name
+                if MEETING_ID_PATTERN.fullmatch(meeting_id):
+                    sources.append((meeting_id, transcript_path))
+        return sources
+
+    def _set_meeting_cookie(self, meeting_id: str) -> None:
+        self._meeting_cookie = meeting_id
+
+    def _meeting_records(self) -> list[dict[str, object]]:
+        previous_server = self.server
+        records: list[dict[str, object]] = []
+        try:
+            for meeting_id, transcript_path in self._available_meeting_sources():
+                self._bind_meeting_context(meeting_id)
+                if not transcript_path.is_file():
+                    continue
+                record = self._load_record()
+                record["id"] = meeting_id
+                records.append(record)
+        finally:
+            self.server = previous_server
+        return records
+
+    def _list_meetings(self) -> None:
+        try:
+            meetings = [
+                {
+                    "id": record["id"],
+                    "meeting_name": record["meeting_name"],
+                    "meeting_date": record["meeting_date"],
+                }
+                for record in self._meeting_records()
+            ]
+            self._send_json(HTTPStatus.OK, {"meetings": meetings})
+        except (OSError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"读取会议列表失败：{error}")
+
+    def _select_meeting(self) -> None:
+        try:
+            request = self._read_json_request()
+            meeting_id = request.get("meeting_id")
+            if not isinstance(meeting_id, str):
+                raise TypeError("会议 ID 无效")
+            available_ids = {item[0] for item in self._available_meeting_sources()}
+            if meeting_id not in available_ids:
+                self._send_error(HTTPStatus.NOT_FOUND, "未找到该会议")
+                return
+            self._bind_meeting_context(meeting_id)
+            self._set_meeting_cookie(meeting_id)
+            self._send_json(HTTPStatus.OK, {"meeting_id": meeting_id})
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"选择会议失败：{error}")
+
+    def _search_all(self) -> None:
+        try:
+            request = self._read_json_request()
+            query = request.get("query")
+            meeting_id = request.get("meeting_id")
+            date_from = request.get("date_from")
+            date_to = request.get("date_to")
+            if not isinstance(query, str):
+                raise TypeError("请提供搜索关键词")
+            if meeting_id is not None and not isinstance(meeting_id, str):
+                raise TypeError("会议筛选格式无效")
+            if date_from is not None and not isinstance(date_from, str):
+                raise TypeError("开始日期格式无效")
+            if date_to is not None and not isinstance(date_to, str):
+                raise TypeError("结束日期格式无效")
+            result = search_meetings(
+                self._meeting_records(),
+                query,
+                meeting_id=meeting_id,
+                date_from=date_from,
+                date_to=date_to,
+            )
+            self._send_json(HTTPStatus.OK, result)
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"跨会议搜索请求无效：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"跨会议搜索失败：{error}")
+
     def do_GET(self) -> None:
+        self._bind_meeting_context()
         request_url = urlsplit(self.path)
         path = unquote(request_url.path)
         if path in {"/", "/index.html"}:
@@ -284,8 +417,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         and source_path.is_file()
                     ),
                     "meeting_name": record["meeting_name"],
+                    "meeting_id": self.server.meeting_id,
                 },
             )
+            return
+        if path == "/api/meetings":
+            self._list_meetings()
             return
         if path == "/api/minutes":
             record = self._load_record()
@@ -330,8 +467,13 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         self._send_error(HTTPStatus.NOT_FOUND, "未找到该页面")
 
     def do_POST(self) -> None:
+        self._bind_meeting_context()
         path = urlsplit(self.path).path
-        if path == "/api/transcribe":
+        if path == "/api/meetings/select":
+            self._select_meeting()
+        elif path == "/api/search/all":
+            self._search_all()
+        elif path == "/api/transcribe":
             self._transcribe()
         elif path == "/api/transcript/save":
             self._save_transcript()
@@ -375,6 +517,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
 
     def do_PATCH(self) -> None:
+        self._bind_meeting_context()
         path = unquote(urlsplit(self.path).path)
         marker_prefix = "/api/chapter-markers/"
         if path.startswith(marker_prefix):
@@ -391,6 +534,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         self._send_error(HTTPStatus.NOT_FOUND, "未找到该接口")
 
     def do_DELETE(self) -> None:
+        self._bind_meeting_context()
         path = unquote(urlsplit(self.path).path)
         marker_prefix = "/api/chapter-markers/"
         if path.startswith(marker_prefix):
@@ -616,6 +760,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 segments = transcribe_audio(upload_path)
                 duration = probe_duration(upload_path)
                 segments = self._validated_segments(segments)
+                root_server = self._base_server
+                if hasattr(root_server, "data_dir"):
+                    meeting_id = uuid.uuid4().hex
+                    self._bind_meeting_context(meeting_id)
+                else:
+                    meeting_id = self.server.meeting_id
                 source_name = f"audio-{uuid.uuid4().hex}{upload_path.suffix.lower()}"
                 source_path = self.server.transcript_path.parent / source_name
                 self._persist_media(upload_path, source_path)
@@ -646,6 +796,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "audio_source": source_name,
                     "audio_duration": duration,
                     "meeting_name": meeting_name,
+                    "meeting_date": date.today().isoformat(),
                 }
                 try:
                     self._save_record(record)
@@ -658,6 +809,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     raise
                 if previous_source is not None and previous_source != source_path:
                     previous_source.unlink(missing_ok=True)
+            if hasattr(self._base_server, "data_dir"):
+                self._set_meeting_cookie(meeting_id)
             self._send_json(
                 HTTPStatus.OK,
                 {
@@ -1426,6 +1579,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 self.send_header("Accept-Ranges", "bytes")
                 self.send_header("Content-Length", str(end - start + 1 if size else 0))
                 self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "private, no-store")
                 if status == HTTPStatus.PARTIAL_CONTENT:
                     self.send_header("Content-Range", f"bytes {start}-{end}/{size}")
                 self.end_headers()
@@ -1778,6 +1932,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(content)))
         self.send_header("X-Content-Type-Options", "nosniff")
+        meeting_cookie = getattr(self, "_meeting_cookie", None)
+        if meeting_cookie is not None:
+            self.send_header(
+                "Set-Cookie",
+                f"MTS_MEETING_ID={meeting_cookie}; Path=/; HttpOnly; SameSite=Lax",
+            )
         self.end_headers()
         self.wfile.write(content)
 
@@ -1793,6 +1953,9 @@ def serve(host: str = "127.0.0.1", port: int = 8000, data_dir: Path | None = Non
     )
     server.transcript_path = configured_data_dir / "transcript.json"
     server.transcript_lock = threading.RLock()
+    server.data_dir = configured_data_dir
+    server.meeting_locks = {}
+    server.meeting_locks_lock = threading.Lock()
     print(f"会议转写工作台已启动：http://{host}:{server.server_port}")
     try:
         server.serve_forever()

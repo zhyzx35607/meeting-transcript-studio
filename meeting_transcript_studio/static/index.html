@@ -23,6 +23,36 @@
         <p>导入录音，整理对话，再把重要内容带走。</p>
       </section>
 
+      <section class="meeting-search-card" aria-labelledby="meeting-search-title">
+        <div class="meeting-search-heading">
+          <div>
+            <h2 id="meeting-search-title">跨会议搜索</h2>
+            <p>搜索会议原话，点击结果定位并播放对应录音。</p>
+          </div>
+          <span class="meeting-search-count" id="meeting-search-count" aria-live="polite"></span>
+        </div>
+        <div class="meeting-search-controls">
+          <label class="meeting-search-query" for="meeting-search-query">
+            <span>关键词</span>
+            <input id="meeting-search-query" type="search" placeholder="搜索所有会议" autocomplete="off" />
+          </label>
+          <label for="meeting-search-meeting">会议
+            <select id="meeting-search-meeting">
+              <option value="">全部会议</option>
+            </select>
+          </label>
+          <label for="meeting-search-date-from">开始日期
+            <input id="meeting-search-date-from" type="date" />
+          </label>
+          <label for="meeting-search-date-to">结束日期
+            <input id="meeting-search-date-to" type="date" />
+          </label>
+        </div>
+        <div class="meeting-search-status" id="meeting-search-status" role="status" aria-live="polite"></div>
+        <div class="meeting-search-results" id="meeting-search-results" aria-label="跨会议搜索结果" hidden></div>
+        <p class="meeting-search-empty" id="meeting-search-empty" hidden>没有找到匹配内容</p>
+      </section>
+
       <section class="import-card" id="import-card" aria-label="导入会议录音">
         <input id="file-input" type="file" accept="audio/*,video/*,.wav,.mp3,.m4a,.mp4,.aac,.flac,.ogg,.mov,.webm" hidden />
         <div class="upload-icon" aria-hidden="true">

@@ -1,0 +1,104 @@
+"""跨会议搜索、会议切换、真实音频读取及保存后的搜索回归。"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.cookiejar import CookieJar
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.request import HTTPCookieProcessor, Request, build_opener
+
+from meeting_transcript_studio.web import TranscriptRequestHandler
+
+
+@contextmanager
+def _serve_meetings(data_dir: Path) -> Iterator[tuple[str, object]]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TranscriptRequestHandler)
+    server.data_dir = data_dir
+    server.transcript_path = data_dir / "transcript.json"
+    server.transcript_lock = threading.RLock()
+    server.meeting_locks = {}
+    server.meeting_locks_lock = threading.Lock()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}", build_opener(HTTPCookieProcessor(CookieJar()))
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _request_json(opener: object, url: str, payload: dict[str, object] | None = None) -> dict[str, object]:
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8") if payload is not None else None,
+        headers={"Content-Type": "application/json"},
+        method="POST" if payload is not None else "GET",
+    )
+    with opener.open(request) as response:  # type: ignore[attr-defined]
+        return json.loads(response.read())
+
+
+def test_cross_meeting_search_selects_audio_and_tracks_saved_transcript(tmp_path: Path) -> None:
+    meeting_ids = ("a" * 32, "b" * 32)
+    audio_data = (b"meeting-one-audio", b"meeting-two-audio")
+    for meeting_id, title, speaker, start, audio, text in (
+        (meeting_ids[0], "产品评审", "林然（产品）", 12.0, audio_data[0], "下周发布 Aurora。"),
+        (meeting_ids[1], "发布复盘", "周宁", 3.0, audio_data[1], "Aurora 已完成发布。"),
+    ):
+        meeting_dir = tmp_path / "meetings" / meeting_id
+        meeting_dir.mkdir(parents=True)
+        audio_name = f"audio-{'1' if meeting_id == meeting_ids[0] else '2' * 32}.wav"
+        if len(audio_name.removeprefix("audio-").removesuffix(".wav")) != 32:
+            audio_name = f"audio-{'2' * 32}.wav"
+        (meeting_dir / audio_name).write_bytes(audio)
+        (meeting_dir / "transcript.json").write_text(
+            json.dumps(
+                {
+                    "segments": [{"start": start, "end": start + 2, "speaker": speaker, "text": text}],
+                    "speakers": [speaker],
+                    "meeting_name": title,
+                    "meeting_date": "2026-04-10",
+                    "audio_source": audio_name,
+                    "audio_duration": 20,
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+    with _serve_meetings(tmp_path) as (base_url, opener):
+        search = _request_json(opener, f"{base_url}/api/search/all", {"query": "Aurora"})
+        results = search["results"]
+        assert len(results) == 2
+        assert results[0]["context"] == "下周发布 ⟦Aurora⟧。"
+        assert results[0]["speaker"] == "林然（产品）"
+        assert results[0]["meeting_id"] == meeting_ids[0]
+
+        selected = _request_json(
+            opener, f"{base_url}/api/meetings/select", {"meeting_id": meeting_ids[1]}
+        )
+        assert selected["meeting_id"] == meeting_ids[1]
+        transcript = _request_json(opener, f"{base_url}/api/transcript")
+        assert transcript["meeting_name"] == "发布复盘"
+        assert transcript["segments"][0]["speaker"] == "周宁"
+
+        with opener.open(f"{base_url}/api/audio") as response:  # type: ignore[attr-defined]
+            assert response.headers["Cache-Control"] == "private, no-store"
+            assert response.read() == audio_data[1]
+
+        edited = [{"start": 3.0, "end": 5.0, "speaker": "周宁", "text": "Aurora 发布已完成。"}]
+        _request_json(
+            opener,
+            f"{base_url}/api/transcript/save",
+            {"segments": edited, "speakers": ["周宁"]},
+        )
+        old_term = _request_json(opener, f"{base_url}/api/search/all", {"query": "完成发布"})
+        new_term = _request_json(opener, f"{base_url}/api/search/all", {"query": "发布已完成"})
+        assert old_term["count"] == 0
+        assert new_term["count"] == 1
+        assert new_term["results"][0]["meeting_id"] == meeting_ids[1]
