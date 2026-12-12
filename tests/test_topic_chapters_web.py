@@ -126,6 +126,46 @@ def test_manual_chapters_survive_transcript_edits_and_reject_overlap(tmp_path: P
         assert error.value.code == 400
 
 
+def test_manual_chapter_edits_add_rename_adjust_and_delete_persist(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    segments = [
+        {"start": 0.0, "end": 10.0, "text": "Opening discussion."},
+        {"start": 30.0, "end": 40.0, "text": "Planning discussion."},
+        {"start": 60.0, "end": 70.0, "text": "Closing discussion."},
+    ]
+    transcript_path.write_text(
+        json.dumps({"segments": segments, "audio_duration": 90.0}), encoding="utf-8"
+    )
+    initial = [
+        {"title": "Opening", "start": 0.0, "end": 20.0},
+        {"title": "Closing", "start": 60.0, "end": 80.0},
+    ]
+    edited = [
+        {"title": "Introduction", "start": 0.0, "end": 25.0},
+        {"title": "Planning", "start": 30.0, "end": 55.0},
+        {"title": "Closing", "start": 60.0, "end": 80.0},
+    ]
+    final = [edited[0], edited[2]]
+
+    with _serve_record(transcript_path) as base_url:
+        assert _json_request(
+            f"{base_url}/api/topic-chapters", {"chapters": initial}
+        )["chapters"] == initial
+        assert _json_request(
+            f"{base_url}/api/topic-chapters", {"chapters": edited}
+        )["chapters"] == edited
+        assert _json_request(
+            f"{base_url}/api/topic-chapters", {"chapters": final}
+        )["chapters"] == final
+
+    with _serve_record(transcript_path) as base_url:
+        assert _json_request(f"{base_url}/api/topic-chapters")["chapters"] == final
+
+    persisted = json.loads(transcript_path.read_text(encoding="utf-8"))
+    assert persisted["topic_chapters"] == final
+    assert persisted["topic_chapters_generated"] is False
+
+
 def test_replacement_and_undo_refresh_generated_chapters(tmp_path: Path) -> None:
     transcript_path = tmp_path / "transcript.json"
     segments = [

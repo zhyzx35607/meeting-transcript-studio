@@ -39,3 +39,26 @@ def test_generation_omits_zero_duration_segments_and_rejects_bad_order() -> None
             {"start": 5, "end": 6, "text": "后面的片段。"},
             {"start": 1, "end": 2, "text": "前面的片段。"},
         ])
+
+
+def test_generation_keeps_overlapping_speech_inside_a_playable_chapter_range() -> None:
+    segments = [
+        {"start": 0, "end": 80, "text": "开场介绍本次会议目标和产品进度。"},
+        {"start": 1, "end": 3, "text": "同时补充会议目标。"},
+        {"start": 4, "end": 5, "text": "继续介绍产品进度。"},
+        {"start": 70, "end": 75, "text": "预算审查：讨论云服务成本。"},
+        {"start": 130, "end": 135, "text": "预算审查：确认季度支出上限。"},
+    ]
+
+    chapters = generate_chapters(segments)
+
+    assert [(chapter["start"], chapter["end"]) for chapter in chapters] == [
+        (0.0, 80.0),
+        (130.0, 135.0),
+    ]
+    for segment in segments:
+        matching_chapters = [
+            chapter for chapter in chapters
+            if chapter["start"] <= segment["start"] and segment["end"] <= chapter["end"]
+        ]
+        assert len(matching_chapters) == 1
