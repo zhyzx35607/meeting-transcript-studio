@@ -31,6 +31,7 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
 SEARCH_PHRASE = "Orion will launch in April"
+REPLACEMENT_PHRASE = "Aurora will launch in April"
 
 
 def unused_port() -> int:
@@ -283,16 +284,106 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
         hit = choose_search_result(page, base_url, term, result_index)
         assert int(hit["segment_index"]) == segment_index
 
-    page.locator("#replace-find").fill(SEARCH_PHRASE)
-    page.locator("#replace-with").fill("Aurora will launch in April")
-    page.locator("#preview-replacement").click()
-    match_inputs = page.locator("#correction-preview input[data-match-id]")
-    page.wait_for_function(
-        "document.querySelectorAll('#correction-preview input[data-match-id]').length === 1"
+    page.locator("#replace-find").fill("Orion")
+    page.locator("#replace-with").fill("Aurora")
+
+    def preview_and_choose(*, verify_playback: bool) -> tuple[int, int, int]:
+        page.locator("#preview-replacement").click()
+        match_inputs = page.locator("#correction-preview input[data-match-id]")
+        page.wait_for_function(
+            "document.querySelectorAll('#correction-preview input[data-match-id]').length === 2",
+            timeout=30_000,
+        )
+        assert match_inputs.count() == 2, "预览应显示两处 Orion 命中"
+        rows = page.locator("#correction-preview .replacement-row")
+        target_rows = [
+            index
+            for index in range(rows.count())
+            if SEARCH_PHRASE.casefold() in rows.nth(index).inner_text().casefold()
+        ]
+        assert len(target_rows) == 1, "预览应定位到包含完整原话的那处 Orion"
+        selected_index = target_rows[0]
+        selected_row = rows.nth(selected_index)
+        selected_text = selected_row.inner_text()
+        assert SEARCH_PHRASE in selected_text
+        assert REPLACEMENT_PHRASE in selected_text
+        assert all(
+            rows.nth(index).locator("input[data-match-id]").is_checked()
+            for index in range(rows.count())
+        ), "新预览中的命中项应默认选中"
+
+        match_id = selected_row.locator("input[data-match-id]").get_attribute("data-match-id")
+        assert match_id is not None
+        segment_index, match_start, match_end = map(int, match_id.split(":"))
+        target_segment = original[segment_index]
+        seek_button = selected_row.locator("button.replacement-seek")
+        expected_start = float(target_segment["start"])
+        assert math.isclose(
+            float(seek_button.get_attribute("data-match-start")), expected_start, abs_tol=0.001
+        ), "预览行的时间按钮没有指向命中片段"
+        assert seek_button.inner_text() == timestamp(expected_start)
+
+        other_index = next(index for index in range(rows.count()) if index != selected_index)
+        rows.nth(other_index).locator("input[data-match-id]").uncheck()
+        assert selected_row.locator("input[data-match-id]").is_checked()
+        assert not rows.nth(other_index).locator("input[data-match-id]").is_checked()
+
+        if verify_playback:
+            player = page.locator("#audio-player")
+            offset = player.evaluate(
+                """(audio, target) => {
+                  audio.pause();
+                  const candidate = audio.duration * 0.5;
+                  const alternate = audio.duration * 0.8;
+                  const start = Math.abs(candidate - target) > 0.1 ? candidate : alternate;
+                  audio.currentTime = start;
+                  return start;
+                }""",
+                expected_start,
+            )
+            page.wait_for_function(
+                "offset => Math.abs(document.querySelector('#audio-player').currentTime - offset) < 0.05",
+                offset,
+                timeout=10_000,
+            )
+            player.evaluate(
+                """audio => {
+                  window.__smokeCorrectionSeekedTime = null;
+                  audio.addEventListener('seeked', () => {
+                    window.__smokeCorrectionSeekedTime = audio.currentTime;
+                  }, { once: true });
+                }"""
+            )
+            seek_button.click()
+            page.wait_for_function(
+                "window.__smokeCorrectionSeekedTime !== null", timeout=10_000
+            )
+            seeked_time = float(page.evaluate("window.__smokeCorrectionSeekedTime"))
+            assert math.isclose(seeked_time, expected_start, abs_tol=0.05), (
+                f"点击预览时间按钮后定位不正确：{seeked_time} != {expected_start}"
+            )
+            page.wait_for_function(
+                """target => {
+                  const audio = document.querySelector('#audio-player');
+                  return !audio.paused && audio.currentTime > target + 0.02;
+                }""",
+                expected_start,
+                timeout=10_000,
+            )
+            player.evaluate("audio => audio.pause()")
+
+        return segment_index, match_start, match_end
+
+    selected_segment_index, selected_match_start, selected_match_end = preview_and_choose(
+        verify_playback=True
     )
-    assert match_inputs.count() == 1, "预览应只显示待修订的目标发言"
-    assert SEARCH_PHRASE in page.locator("#correction-preview").inner_text()
-    assert "Aurora" in page.locator("#correction-preview").inner_text()
+    expected_texts = [str(segment["text"]) for segment in original]
+    selected_before = expected_texts[selected_segment_index]
+    expected_texts[selected_segment_index] = (
+        selected_before[:selected_match_start]
+        + "Aurora"
+        + selected_before[selected_match_end:]
+    )
     page.locator("#apply-corrections").click()
     page.wait_for_function(
         "document.querySelector('#segment-list').innerText.includes('Aurora')"
@@ -302,10 +393,12 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
     corrected_text = " ".join(str(segment["text"]) for segment in partially_corrected)
     assert corrected_text.casefold().count("aurora") == 1
     assert corrected_text.casefold().count("orion") == 1
+    assert [str(segment["text"]) for segment in partially_corrected] == expected_texts, (
+        "批量修订应只改变选中的一个命中，未选中的片段文字应保持原样"
+    )
     assert_timestamp_metadata_unchanged(original, partially_corrected)
-    assert search_and_check_count(page, base_url, SEARCH_PHRASE) == []
-    new_phrase = "Aurora will launch in April"
-    assert len(search_and_check_count(page, base_url, new_phrase)) == 1
+    assert search_and_check_count(page, base_url, "Orion")
+    assert len(search_and_check_count(page, base_url, "Aurora")) == 1
 
     page.locator("#undo-correction").click()
     page.wait_for_function(
@@ -315,12 +408,12 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
     restored = transcript_segments(base_url)
     restored_text = " ".join(str(segment["text"]) for segment in restored)
     assert restored_text.casefold().count("orion") == 2
+    assert [str(segment["text"]) for segment in restored] == [
+        str(segment["text"]) for segment in original
+    ]
     assert_timestamp_metadata_unchanged(original, restored)
 
-    page.locator("#preview-replacement").click()
-    page.wait_for_function(
-        "document.querySelectorAll('#correction-preview input[data-match-id]').length === 1"
-    )
+    preview_and_choose(verify_playback=False)
     page.locator("#apply-corrections").click()
     page.wait_for_function(
         "document.querySelector('#segment-list').innerText.includes('Aurora')"
@@ -330,10 +423,11 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
     final_text = " ".join(str(segment["text"]) for segment in final_segments)
     assert final_text.casefold().count("aurora") == 1
     assert final_text.casefold().count("orion") == 1
+    assert [str(segment["text"]) for segment in final_segments] == expected_texts
     assert_timestamp_metadata_unchanged(original, final_segments)
 
-    assert search_and_check_count(page, base_url, SEARCH_PHRASE) == []
-    assert len(search_and_check_count(page, base_url, new_phrase)) == 1
+    assert search_and_check_count(page, base_url, "Orion")
+    assert len(search_and_check_count(page, base_url, "Aurora")) == 1
     return original
 
 
@@ -888,7 +982,7 @@ def verify_exports(
         for segment in segments
     ]
 
-    for format_name in ("txt", "srt"):
+    for format_name in ("txt", "srt", "vtt"):
         page.locator("#export-format").select_option(format_name)
         with page.expect_download(timeout=30_000) as download_event:
             page.locator(".export-button").click()
@@ -899,6 +993,7 @@ def verify_exports(
         assert "Aurora" in content and "Orion" in content
         assert content.casefold().count("aurora") == 1
         assert content.casefold().count("orion") == 1
+        assert REPLACEMENT_PHRASE in content
         for speaker in expected_speakers:
             assert content.count(f"{speaker}：") == 1, (
                 f"{format_name.upper()} 未正确导出发言人 {speaker}"
@@ -908,7 +1003,7 @@ def verify_exports(
 
         if format_name == "txt":
             assert all(f"[{start.replace(',', ':')}]" in content for start, _ in expected_times)
-        else:
+        elif format_name == "srt":
             actual_times = re.findall(
                 r"^(\d{2}:\d{2}:\d{2},\d{3}) --> (\d{2}:\d{2}:\d{2},\d{3})$",
                 content,
@@ -916,6 +1011,20 @@ def verify_exports(
             )
             assert actual_times == expected_times, (
                 f"SRT 时间戳与已保存片段不一致：{actual_times} != {expected_times}"
+            )
+        else:
+            assert content.startswith("WEBVTT\n\n"), "VTT 文件缺少标准 WEBVTT 文件头"
+            expected_vtt_times = [
+                (start.replace(",", "."), end.replace(",", "."))
+                for start, end in expected_times
+            ]
+            actual_vtt_times = re.findall(
+                r"^(\d{2}:\d{2}:\d{2}\.\d{3}) --> (\d{2}:\d{2}:\d{2}\.\d{3})$",
+                content,
+                re.MULTILINE,
+            )
+            assert actual_vtt_times == expected_vtt_times, (
+                f"VTT 时间戳与已保存片段不一致：{actual_vtt_times} != {expected_vtt_times}"
             )
 
 
@@ -999,12 +1108,12 @@ def run() -> None:
                 assert persisted_text.casefold().count("aurora") == 1
                 assert persisted_text.casefold().count("orion") == 1
 
-                assert search_and_check_count(page, base_url, SEARCH_PHRASE) == [], (
-                    "重启后旧关键词仍然命中"
+                assert len(search_and_check_count(page, base_url, "Orion")) == 1, (
+                    "重启后未选中的 Orion 命中没有保留"
                 )
-                assert len(
-                    search_and_check_count(page, base_url, "Aurora will launch in April")
-                ) == 1, "重启后新关键词与已保存的转写不一致"
+                assert len(search_and_check_count(page, base_url, REPLACEMENT_PHRASE)) == 1, (
+                    "重启后修订后的转写与保存内容不一致"
+                )
                 verify_exports(
                     page,
                     base_url,
@@ -1026,7 +1135,7 @@ def run() -> None:
         "通过：真实录音转写、议题章节生成/跳转/编辑/拆分/合并/保存与恢复、"
         "手动章节新增/重命名/调时/删除/刷新恢复/转写同步跳转/Markdown 下载、"
         "搜索定位、选择性修订、撤销、发言人标注与筛选回听、"
-        "颜色保存与转写/播放定位一致、改名后颜色恢复、TXT/SRT 导出和重启恢复。"
+        "颜色保存与转写/播放定位一致、改名后颜色恢复、TXT/SRT/VTT 导出和重启恢复。"
     )
 
 

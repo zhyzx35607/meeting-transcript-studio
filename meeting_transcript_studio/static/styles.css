@@ -287,7 +287,8 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .correction-preview { max-height: 250px; overflow: auto; margin-top: 8px; }
 .replacement-row { display: grid; grid-template-columns: 18px 56px minmax(0, 1fr); gap: 8px; align-items: start; padding: 9px 0; border-top: 1px solid #edede7; }
 .replacement-row input { margin: 2px 0 0; accent-color: var(--green); }
-.replacement-row time { color: #76836d; font-size: 9px; padding-top: 2px; font-variant-numeric: tabular-nums; }
+.replacement-seek { border: 0; padding: 2px 0; background: transparent; color: #76836d; cursor: pointer; text-align: left; font: 9px 'DM Sans', sans-serif; font-variant-numeric: tabular-nums; }
+.replacement-seek:hover { color: var(--green-dark); text-decoration: underline; }
 .replacement-copy { min-width: 0; display: grid; gap: 4px; color: #555a51; font-size: 10px; line-height: 1.6; overflow-wrap: anywhere; }
 .replacement-copy del { color: #87877c; text-decoration-color: #ba8c78; }
 .replacement-copy ins { color: #3f6038; text-decoration: none; }

@@ -2891,17 +2891,24 @@ function renderReplacementPreview() {
   previewBox.hidden = !previewMatches.length;
   correctionActions.hidden = !previewMatches.length;
   for (const match of previewMatches) {
-    const row = document.createElement('label');
+    const row = document.createElement('div');
     row.className = 'replacement-row';
     const checkbox = document.createElement('input');
     checkbox.type = 'checkbox';
     checkbox.checked = true;
+    checkbox.id = `replacement-match-${match.id}`;
     checkbox.dataset.matchId = match.id;
     checkbox.setAttribute('aria-label', `选择第 ${match.segment_index + 1} 段第 ${match.occurrence} 处修正`);
-    const timestamp = document.createElement('time');
+    const timestamp = document.createElement('button');
+    timestamp.type = 'button';
+    timestamp.className = 'replacement-seek';
+    timestamp.dataset.matchStart = String(match.start);
     timestamp.textContent = formatTimestamp(match.start);
-    const comparison = document.createElement('span');
+    timestamp.title = `跳转并播放第 ${match.segment_index + 1} 段原声`;
+    timestamp.setAttribute('aria-label', `跳转并播放第 ${match.segment_index + 1} 段原声，${formatTimestamp(match.start)}`);
+    const comparison = document.createElement('label');
     comparison.className = 'replacement-copy';
+    comparison.htmlFor = checkbox.id;
     appendReplacementLine(comparison, '原文', match.before, match.match_start, match.match_end);
     appendReplacementLine(
       comparison,
@@ -2914,6 +2921,12 @@ function renderReplacementPreview() {
     previewBox.append(row);
   }
 }
+
+previewBox.addEventListener('click', (event) => {
+  const timestamp = event.target.closest('button[data-match-start]');
+  if (!timestamp) return;
+  seekTo(timestamp.dataset.matchStart);
+});
 
 function appendReplacementLine(parent, label, text, start, end) {
   const line = document.createElement('span');

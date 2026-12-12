@@ -141,6 +141,21 @@ def verify_editor_correction(page: Page) -> None:
     assert "原文：Orion 团队收到反馈，Orion 计划下月发布。" in rows.nth(2).inner_text()
     assert "修订：天枢 团队收到反馈，天枢 计划下月发布。" in rows.nth(2).inner_text()
 
+    rows.nth(1).locator(".replacement-seek").click()
+    page.wait_for_function(
+        """() => {
+          const player = document.querySelector('#audio-player');
+          return Math.abs(player.currentTime - 3) < 0.5 && !player.paused;
+        }""",
+        timeout=15_000,
+    )
+
+    row_label = rows.nth(2).locator("label.replacement-copy")
+    row_checkbox = rows.nth(2).locator("input[data-match-id]")
+    row_label.click()
+    assert not row_checkbox.is_checked(), "点击命中原文应取消该处勾选。"
+    row_label.click()
+    assert row_checkbox.is_checked(), "再次点击命中预览应恢复该处勾选。"
     rows.nth(2).locator("input[data-match-id]").uncheck()
     page.locator("#apply-corrections").click()
     page.wait_for_function(
@@ -202,6 +217,25 @@ def verify_srt_export(page: Page, downloads_dir: Path) -> None:
     assert srt.count(" --> ") == len(CORRECTED_SEGMENTS), "SRT 片段数量有误。"
 
 
+def verify_vtt_export(page: Page, downloads_dir: Path) -> None:
+    page.locator("#export-format").select_option("vtt")
+    with page.expect_download(timeout=30_000) as download_event:
+        page.locator(".export-button").click()
+    vtt_path = downloads_dir / "transcript.vtt"
+    download_event.value.save_as(vtt_path)
+    vtt = vtt_path.read_text(encoding="utf-8")
+
+    expected_cues = [
+        "00:00:00.400 --> 00:00:02.200\n林青：天枢 产品路线已确认。",
+        "00:00:03.000 --> 00:00:05.400\n周宁：天枢 团队收到反馈，Orion 计划下月发布。",
+        "00:00:07.000 --> 00:00:09.500\n林青：项目组将在周五复盘。",
+    ]
+    assert vtt.startswith("WEBVTT\n\n"), "VTT 文件缺少标准头部。"
+    for cue in expected_cues:
+        assert cue in vtt, f"VTT 内容或时间码不符：{cue}"
+    assert vtt.count(" --> ") == len(CORRECTED_SEGMENTS), "VTT 片段数量有误。"
+
+
 def run() -> None:
     if not RECORDING.is_file():
         raise FileNotFoundError(f"找不到随附冒烟录音：{RECORDING}")
@@ -246,13 +280,14 @@ def run() -> None:
                 wait_for_server(app, base_url)
                 verify_reopen_and_audio(page)
                 verify_srt_export(page, downloads_dir)
+                verify_vtt_export(page, downloads_dir)
             finally:
                 if app.poll() is None:
                     stop_app(app)
                 context.close()
                 browser.close()
 
-    print("批量纠词浏览器冒烟验证通过：排除命中、保存重开、SRT 时间轴和片段回听均已核对。")
+    print("批量纠词浏览器冒烟验证通过：排除命中、保存重开、SRT/VTT 时间轴和片段回听均已核对。")
 
 
 if __name__ == "__main__":

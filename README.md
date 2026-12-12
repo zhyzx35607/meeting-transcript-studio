@@ -120,7 +120,7 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run meeting-transcript-
 2. 在“批量修正术语”中输入反复出现的错词和正确写法，点击“预览匹配”，核对命中数量及每段修改前后的文字。
 3. 取消勾选一处命中，点击“修正所选内容”。刷新页面或关闭并重新打开同一会议，确认已选中的命中已修正、排除的命中仍保留原文。
 4. 点击已修正片段的文字或时间，确认播放器跳到对应位置并能播放原声；核对该片段的发言人和起止时间与修正前一致。
-5. 从格式菜单导出 SRT，确认已选中的字幕文字已更新、排除项未变，所有片段时间戳与修正前一致。
+5. 从格式菜单分别导出 SRT 和 WebVTT，确认已选中的字幕文字已更新、排除项未变，两个文件中的片段时间戳都与修正前一致。
 
 ### 批量纠词浏览器冒烟
 
@@ -132,7 +132,7 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
 UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_terminology_correction.py
 ```
 
-脚本会启动本地工作台和真实 Chromium，打开带有预置转写的示例会议，在纠词面板中排除一处命中并应用其余修正。重启后检查保存结果、片段回听定位和 SRT 字幕。该流程不运行语音识别模型，使用临时数据目录。
+脚本会启动本地工作台和真实 Chromium，打开带有预置转写的示例会议，在纠词面板中排除一处命中并应用其余修正。重启后检查保存结果、片段回听定位以及 SRT 和 WebVTT 字幕。该流程不运行语音识别模型，使用临时数据目录。
 
 ### 发言人更名冒烟流程
 
