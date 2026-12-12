@@ -142,6 +142,7 @@ let meetingSelectionRequestId = 0;
 let meetingsRequestId = 0;
 let meetingSearchResultsData = [];
 let activeMeetingId = null;
+let meetingSelectionQueue = Promise.resolve();
 let saveTimer = null;
 let saveQueue = Promise.resolve();
 let savedTranscriptRevision = 0;
@@ -171,6 +172,12 @@ meetingSearchInput.addEventListener('input', scheduleMeetingSearch);
 for (const filter of [meetingSearchSelect, meetingSearchDateFrom, meetingSearchDateTo]) {
   filter.addEventListener('change', scheduleMeetingSearch);
 }
+meetingSearchResults.addEventListener('click', (event) => {
+  const resultButton = event.target.closest('button[data-result-index]');
+  if (!resultButton) return;
+  const result = meetingSearchResultsData[Number(resultButton.dataset.resultIndex)];
+  if (result) openMeetingSearchResult(result);
+});
 
 for (const input of [minutesName, minutesDate, minutesSummary]) {
   input.addEventListener('input', renderMinutesPreview);
@@ -3067,10 +3074,142 @@ async function deleteJson(path) {
   return result;
 }
 
+async function refreshMeetings() {
+  const requestId = ++meetingsRequestId;
+  try {
+    const result = await getJson('/api/meetings');
+    if (requestId !== meetingsRequestId) return;
+    const selectedId = meetingSearchSelect.value;
+    meetingSearchSelect.replaceChildren(new Option('全部会议', ''));
+    for (const meeting of Array.isArray(result.meetings) ? result.meetings : []) {
+      const option = new Option(
+        [meeting.meeting_name || '未命名会议', meeting.meeting_date].filter(Boolean).join(' · '),
+        meeting.id,
+      );
+      meetingSearchSelect.add(option);
+    }
+    const desiredId = activeMeetingId || selectedId;
+    meetingSearchSelect.value = [...meetingSearchSelect.options]
+      .some((option) => option.value === desiredId) ? desiredId : '';
+  } catch (error) {
+    if (requestId === meetingsRequestId) {
+      meetingSearchStatus.textContent = error.message || '读取会议列表失败。';
+    }
+  }
+}
+
+function scheduleMeetingSearch() {
+  const requestId = ++meetingSearchRequestId;
+  clearTimeout(meetingSearchTimer);
+  const query = meetingSearchInput.value.trim();
+  if (!query) {
+    meetingSearchResultsData = [];
+    meetingSearchResults.replaceChildren();
+    meetingSearchResults.hidden = true;
+    meetingSearchEmpty.hidden = true;
+    meetingSearchCount.textContent = '';
+    meetingSearchStatus.textContent = '';
+    return;
+  }
+  meetingSearchStatus.textContent = '正在搜索会议…';
+  meetingSearchTimer = setTimeout(() => runMeetingSearch(requestId), 180);
+}
+
+async function runMeetingSearch(requestId) {
+  const query = meetingSearchInput.value.trim();
+  if (!query) return;
+  try {
+    const result = await postJson('/api/search/all', {
+      query,
+      meeting_id: meetingSearchSelect.value || null,
+      date_from: meetingSearchDateFrom.value || null,
+      date_to: meetingSearchDateTo.value || null,
+    });
+    if (requestId !== meetingSearchRequestId || query !== meetingSearchInput.value.trim()) return;
+    meetingSearchResultsData = Array.isArray(result.results) ? result.results : [];
+    renderMeetingSearchResults(Number(result.count ?? meetingSearchResultsData.length));
+    meetingSearchStatus.textContent = meetingSearchResultsData.length ? '' : '没有找到匹配内容。';
+  } catch (error) {
+    if (requestId !== meetingSearchRequestId) return;
+    meetingSearchResultsData = [];
+    renderMeetingSearchResults(0);
+    meetingSearchStatus.textContent = error.message || '跨会议搜索失败，请重试。';
+  }
+}
+
+function renderMeetingSearchResults(count) {
+  meetingSearchResults.replaceChildren();
+  meetingSearchCount.textContent = meetingSearchInput.value.trim() ? `${count} 处` : '';
+  meetingSearchResults.hidden = meetingSearchResultsData.length === 0;
+  meetingSearchEmpty.hidden = meetingSearchResultsData.length > 0
+    || !meetingSearchInput.value.trim();
+  meetingSearchResultsData.forEach((result, index) => {
+    const button = document.createElement('button');
+    button.className = 'meeting-search-result';
+    button.type = 'button';
+    button.dataset.resultIndex = String(index);
+    const heading = document.createElement('span');
+    heading.className = 'meeting-search-result-heading';
+    const meeting = document.createElement('strong');
+    meeting.textContent = result.meeting_name || '未命名会议';
+    const date = document.createElement('time');
+    date.textContent = result.meeting_date || '';
+    const time = document.createElement('time');
+    time.className = 'meeting-search-result-time';
+    time.textContent = formatTimestamp(result.start);
+    heading.append(meeting, date, time);
+    const context = document.createElement('span');
+    context.className = 'meeting-search-result-context';
+    appendContextMarkup(context, result.context || result.text || '');
+    if (result.speaker) {
+      const speaker = document.createElement('span');
+      speaker.className = 'meeting-search-result-speaker';
+      speaker.textContent = result.speaker;
+      button.append(heading, speaker, context);
+    } else {
+      button.append(heading, context);
+    }
+    meetingSearchResults.append(button);
+  });
+}
+
+async function selectMeetingForSearch(meetingId) {
+  if (!meetingId || meetingId === activeMeetingId) return;
+  meetingSelectionQueue = meetingSelectionQueue.catch(() => {}).then(async () => {
+    if (meetingId === activeMeetingId) return;
+    await saveCurrentTranscript();
+    await postJson('/api/meetings/select', { meeting_id: meetingId });
+    activeMeetingId = meetingId;
+    if (!await restoreTranscript()) throw new Error('切换会议后无法读取会议记录。');
+    await Promise.all([
+      refreshActionItems({ refreshAssignees: true }),
+      refreshDecisions(),
+    ]);
+    meetingSearchSelect.value = meetingId;
+  });
+  return meetingSelectionQueue;
+}
+
+async function openMeetingSearchResult(result) {
+  try {
+    meetingSearchStatus.textContent = `正在打开“${result.meeting_name || '未命名会议'}”…`;
+    await selectMeetingForSearch(result.meeting_id);
+    if (activeMeetingId !== result.meeting_id) return;
+    seekTo(result.start);
+    meetingSearchStatus.textContent = `已定位到“${result.meeting_name || '未命名会议'}”的 ${formatTimestamp(result.start)}。`;
+  } catch (error) {
+    meetingSearchStatus.textContent = error.message || '打开搜索结果失败。';
+  }
+}
+
 async function restoreTranscript() {
   try {
     const result = await getJson('/api/transcript');
     if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
+    activeMeetingId = result.meeting_id || 'legacy';
+    if ([...meetingSearchSelect.options].some((option) => option.value === activeMeetingId)) {
+      meetingSearchSelect.value = activeMeetingId;
+    }
     audioAvailable = result.audio_available === true;
     if (audioAvailable) restoreSavedPlayer(result.meeting_name);
     restoreSpeakerColors(result.speaker_colors);
@@ -3083,8 +3222,10 @@ async function restoreTranscript() {
     await loadMinutes();
     await loadTopicChapters();
     await loadChapterMarkers();
+    return true;
   } catch (error) {
     setStatus(error.message || '读取已保存的会议记录失败。', true);
+    return false;
   }
 }
 

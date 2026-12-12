@@ -43,6 +43,17 @@ def _request_json(opener: object, url: str, payload: dict[str, object] | None = 
         return json.loads(response.read())
 
 
+def _request_export(opener: object, base_url: str, format_name: str) -> str:
+    request = Request(
+        f"{base_url}/api/export",
+        data=json.dumps({"format": format_name}).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with opener.open(request) as response:  # type: ignore[attr-defined]
+        return response.read().decode("utf-8")
+
+
 def test_cross_meeting_search_selects_audio_and_tracks_saved_transcript(tmp_path: Path) -> None:
     meeting_ids = ("a" * 32, "b" * 32)
     audio_data = (b"meeting-one-audio", b"meeting-two-audio")
@@ -102,3 +113,57 @@ def test_cross_meeting_search_selects_audio_and_tracks_saved_transcript(tmp_path
         assert old_term["count"] == 0
         assert new_term["count"] == 1
         assert new_term["results"][0]["meeting_id"] == meeting_ids[1]
+
+        _request_json(
+            opener, f"{base_url}/api/meetings/select", {"meeting_id": meeting_ids[0]}
+        )
+        first_preview = _request_json(
+            opener,
+            f"{base_url}/api/replace/preview",
+            {"find": "Aurora", "replacement": "Aster"},
+        )
+        assert first_preview["count"] == 1
+        assert first_preview["matches"][0]["before"] == "下周发布 Aurora。"
+
+        _request_json(
+            opener, f"{base_url}/api/meetings/select", {"meeting_id": meeting_ids[1]}
+        )
+        second_preview = _request_json(
+            opener,
+            f"{base_url}/api/replace/preview",
+            {"find": "Aurora", "replacement": "Aster"},
+        )
+        assert second_preview["count"] == 1
+        assert second_preview["matches"][0]["before"] == "Aurora 发布已完成。"
+        applied = _request_json(
+            opener,
+            f"{base_url}/api/replace/apply",
+            {
+                "find": "Aurora",
+                "replacement": "Aster",
+                "selected": [second_preview["matches"][0]["id"]],
+            },
+        )
+        assert applied["replaced"] == 1
+        assert applied["segments"] == [
+            {"start": 3.0, "end": 5.0, "speaker": "周宁", "text": "Aster 发布已完成。"}
+        ]
+
+        _request_json(
+            opener, f"{base_url}/api/meetings/select", {"meeting_id": meeting_ids[0]}
+        )
+        first_transcript = _request_json(opener, f"{base_url}/api/transcript")
+        assert first_transcript["segments"] == [
+            {"start": 12.0, "end": 14.0, "speaker": "林然（产品）", "text": "下周发布 Aurora。"}
+        ]
+
+        _request_json(
+            opener, f"{base_url}/api/meetings/select", {"meeting_id": meeting_ids[1]}
+        )
+        second_transcript = _request_json(opener, f"{base_url}/api/transcript")
+        assert second_transcript["segments"] == applied["segments"]
+        srt = _request_export(opener, base_url, "srt")
+        assert "00:00:03,000 --> 00:00:05,000\n周宁：Aster 发布已完成。" in srt
+        vtt = _request_export(opener, base_url, "vtt")
+        assert vtt.startswith("WEBVTT\n\n")
+        assert "00:00:03.000 --> 00:00:05.000\n周宁：Aster 发布已完成。" in vtt

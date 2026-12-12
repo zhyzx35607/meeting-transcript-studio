@@ -138,8 +138,9 @@ def verify_editor_correction(page: Page) -> None:
     assert rows.count() == 3, "预览应列出三处 Orion 命中。"
     assert "原文：Orion 产品路线已确认。" in rows.nth(0).inner_text()
     assert "修订：天枢 产品路线已确认。" in rows.nth(0).inner_text()
+    assert "修订：天枢 团队收到反馈，Orion 计划下月发布。" in rows.nth(1).inner_text()
     assert "原文：Orion 团队收到反馈，Orion 计划下月发布。" in rows.nth(2).inner_text()
-    assert "修订：天枢 团队收到反馈，天枢 计划下月发布。" in rows.nth(2).inner_text()
+    assert "修订：Orion 团队收到反馈，天枢 计划下月发布。" in rows.nth(2).inner_text()
 
     rows.nth(1).locator(".replacement-seek").click()
     page.wait_for_function(
@@ -166,7 +167,11 @@ def verify_editor_correction(page: Page) -> None:
 def verify_saved_record(base_url: str) -> None:
     with urllib.request.urlopen(f"{base_url}/api/transcript", timeout=10) as response:
         record = json.loads(response.read())
-    assert record["segments"] == CORRECTED_SEGMENTS, "保存后的片段文字或原有时间、发言人不符。"
+    saved_core = [
+        {key: segment[key] for key in ("start", "end", "speaker", "text")}
+        for segment in record["segments"]
+    ]
+    assert saved_core == CORRECTED_SEGMENTS, "保存后的文本、时间戳或说话人信息不符。"
     assert record["can_undo"] is True, "重开前应保留撤销记录。"
 
 
@@ -184,7 +189,9 @@ def verify_reopen_and_audio(page: Page) -> None:
         timeout=30_000,
     )
     player = page.locator("#audio-player")
-    page.locator('#segment-list .segment[data-index="1"] [data-action="seek"]').click()
+    page.locator(
+        '#segment-list .segment[data-index="1"] .segment-time[data-action="seek"]'
+    ).click()
     page.wait_for_function(
         """() => {
           const player = document.querySelector('#audio-player');
