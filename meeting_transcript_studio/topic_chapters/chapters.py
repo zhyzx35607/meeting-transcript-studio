@@ -27,7 +27,7 @@ def generate_chapters(
 ) -> list[dict[str, float | str]]:
     """按长停顿、明显议题变化和最长时长切分转写，并从原文提取标题。
 
-    输入片段需按开始时间排序，时间以秒计。返回的 ``end`` 是最后一条片段的
+    输入片段需按开始时间排序，时间以秒计。返回的 ``end`` 是章节内片段的最晚
     结束时间，章节使用半开时间区间 ``[start, end)``。没有实际时长的片段不能
     映射到可播放位置，因此不会用于生成章节。
     """
@@ -35,24 +35,35 @@ def generate_chapters(
     if not rows:
         return []
 
+    suffix_end = [0.0] * len(rows)
+    suffix_end[-1] = rows[-1]["end"]
+    for index in range(len(rows) - 2, -1, -1):
+        suffix_end[index] = max(rows[index]["end"], suffix_end[index + 1])
+
     boundaries: list[int] = []
     chapter_start = 0
+    chapter_end = rows[0]["end"]
     for index in range(1, len(rows)):
         gap = rows[index]["start"] - rows[index - 1]["end"]
-        duration = rows[index - 1]["end"] - rows[chapter_start]["start"]
-        remaining = rows[-1]["end"] - rows[index]["start"]
-        split_for_gap = gap >= 45
+        duration = chapter_end - rows[chapter_start]["start"]
+        remaining = suffix_end[index] - rows[index]["start"]
+        can_split = rows[index]["start"] >= chapter_end
+        split_for_gap = gap >= 45 and can_split
         split_for_topic = (
-            duration >= 90
+            can_split
+            and duration >= 90
             and remaining >= 60
             and index - chapter_start >= 3
             and len(rows) - index >= 3
             and _topic_similarity(rows[max(chapter_start, index - 3):index], rows[index:index + 3]) <= 0.06
         )
-        split_for_length = duration >= 600
+        split_for_length = duration >= 600 and can_split
         if split_for_gap or split_for_topic or split_for_length:
             boundaries.append(index)
             chapter_start = index
+            chapter_end = rows[index]["end"]
+        else:
+            chapter_end = max(chapter_end, rows[index]["end"])
 
     groups: list[tuple[int, int]] = []
     first = 0
@@ -65,7 +76,7 @@ def generate_chapters(
         {
             "title": _chapter_title(rows[start_index:end_index]),
             "start": rows[start_index]["start"],
-            "end": rows[end_index - 1]["end"],
+            "end": max(row["end"] for row in rows[start_index:end_index]),
         }
         for start_index, end_index in groups
     ]
