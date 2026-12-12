@@ -1,6 +1,6 @@
-"""通过真实浏览器验证批量纠词、重开、字幕导出和片段回听。
+"""通过真实浏览器验证批量纠词、重开、字幕导出和命中片段回听。
 
-脚本在临时数据目录中载入一份已转写会议和随附 WAV 录音，不调用语音识别。
+脚本在临时数据目录中载入随附演示录音及其转写样例，不调用语音识别。
 运行前安装浏览器冒烟依赖并准备 Chromium：
     uv sync --extra browser-smoke
     uv run playwright install chromium
@@ -28,26 +28,17 @@ if TYPE_CHECKING:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
-ORIGINAL_SEGMENTS = [
-    {"start": 0.4, "end": 2.2, "text": "Orion 产品路线已确认。", "speaker": "林青"},
-    {
-        "start": 3.0,
-        "end": 5.4,
-        "text": "Orion 团队收到反馈，Orion 计划下月发布。",
-        "speaker": "周宁",
-    },
-    {"start": 7.0, "end": 9.5, "text": "项目组将在周五复盘。", "speaker": "林青"},
-]
+RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
+TRANSCRIPT_FIXTURE = ROOT / "tests" / "fixtures" / "search-and-correction-transcript.json"
+TRANSCRIPT_RECORD = json.loads(TRANSCRIPT_FIXTURE.read_text(encoding="utf-8"))
+ORIGINAL_SEGMENTS = TRANSCRIPT_RECORD["segments"]
 CORRECTED_SEGMENTS = [
-    {"start": 0.4, "end": 2.2, "text": "天枢 产品路线已确认。", "speaker": "林青"},
     {
-        "start": 3.0,
-        "end": 5.4,
-        "text": "天枢 团队收到反馈，Orion 计划下月发布。",
-        "speaker": "周宁",
-    },
-    {"start": 7.0, "end": 9.5, "text": "项目组将在周五复盘。", "speaker": "林青"},
+        **ORIGINAL_SEGMENTS[0],
+        # The editor normalizes unlabeled speakers to an empty string when loading.
+        "speaker": ORIGINAL_SEGMENTS[0].get("speaker") or "",
+        "text": "The project is called Orion, Aurora will launch in April.",
+    }
 ]
 
 
@@ -106,13 +97,13 @@ def prepare_saved_meeting(data_dir: Path) -> None:
     record = {
         "segments": ORIGINAL_SEGMENTS,
         "chapter_markers": [],
-        "speakers": ["林青", "周宁"],
+        "speakers": [],
         "speaker_colors": {},
         "undo_segments": None,
         "undo_patches": None,
         "audio_source": media_name,
-        "audio_duration": 11.0,
-        "meeting_name": "产品路线评审.wav",
+        "audio_duration": TRANSCRIPT_RECORD["audio_duration"],
+        "meeting_name": "术语纠错演示录音.wav",
         "meeting_date": "2026-12-11",
         "minutes_summary": "",
         "topic_chapters": None,
@@ -126,41 +117,50 @@ def prepare_saved_meeting(data_dir: Path) -> None:
 
 def verify_editor_correction(page: Page) -> None:
     page.goto(page.url, wait_until="networkidle")
-    page.wait_for_function("document.querySelectorAll('#segment-list .segment').length === 3")
-    assert page.locator("#file-name").inner_text() == "产品路线评审.wav"
+    page.wait_for_function("document.querySelectorAll('#segment-list .segment').length === 1")
+    assert page.locator("#file-name").inner_text() == "术语纠错演示录音.wav"
 
     page.locator("#replace-find").fill("Orion")
-    page.locator("#replace-with").fill("天枢")
+    page.locator("#replace-with").fill("Aurora")
     page.locator("#preview-replacement").click()
-    page.wait_for_function("document.querySelectorAll('#correction-preview .replacement-row').length === 3")
+    page.wait_for_function("document.querySelectorAll('#correction-preview .replacement-row').length === 2")
 
     rows = page.locator("#correction-preview .replacement-row")
-    assert rows.count() == 3, "预览应列出三处 Orion 命中。"
-    assert "原文：Orion 产品路线已确认。" in rows.nth(0).inner_text()
-    assert "修订：天枢 产品路线已确认。" in rows.nth(0).inner_text()
-    assert "修订：天枢 团队收到反馈，Orion 计划下月发布。" in rows.nth(1).inner_text()
-    assert "原文：Orion 团队收到反馈，Orion 计划下月发布。" in rows.nth(2).inner_text()
-    assert "修订：Orion 团队收到反馈，天枢 计划下月发布。" in rows.nth(2).inner_text()
+    assert rows.count() == 2, "预览应列出两处 Orion 命中。"
+    assert "原文：The project is called Orion, Orion will launch in April." in rows.nth(0).inner_text()
+    assert "修订：The project is called Aurora, Orion will launch in April." in rows.nth(0).inner_text()
+    assert "修订：The project is called Orion, Aurora will launch in April." in rows.nth(1).inner_text()
 
+    page.wait_for_function(
+        "document.querySelector('#audio-player').readyState >= 1 && document.querySelector('#audio-player').duration > 0",
+        timeout=30_000,
+    )
+    player = page.locator("#audio-player")
+    duration = player.evaluate("element => element.duration")
+    player.evaluate("(element, time) => { element.pause(); element.currentTime = time; }", duration / 2)
+    page.wait_for_function(
+        "time => Math.abs(document.querySelector('#audio-player').currentTime - time) < 0.05",
+        arg=duration / 2,
+    )
     rows.nth(1).locator(".replacement-seek").click()
     page.wait_for_function(
         """() => {
           const player = document.querySelector('#audio-player');
-          return Math.abs(player.currentTime - 3) < 0.5 && !player.paused;
+          return player.currentTime < 0.5 && !player.paused;
         }""",
         timeout=15_000,
     )
 
-    row_label = rows.nth(2).locator("label.replacement-copy")
-    row_checkbox = rows.nth(2).locator("input[data-match-id]")
+    row_label = rows.nth(0).locator("label.replacement-copy")
+    row_checkbox = rows.nth(0).locator("input[data-match-id]")
     row_label.click()
     assert not row_checkbox.is_checked(), "点击命中原文应取消该处勾选。"
     row_label.click()
     assert row_checkbox.is_checked(), "再次点击命中预览应恢复该处勾选。"
-    rows.nth(2).locator("input[data-match-id]").uncheck()
+    rows.nth(0).locator("input[data-match-id]").uncheck()
     page.locator("#apply-corrections").click()
     page.wait_for_function(
-        "document.querySelector('#status').textContent.includes('已修正 2 处')"
+        "document.querySelector('#status').textContent.includes('已修正 1 处')"
     )
 
 
@@ -178,9 +178,9 @@ def verify_saved_record(base_url: str) -> None:
 def verify_reopen_and_audio(page: Page) -> None:
     page.reload(wait_until="networkidle")
     page.wait_for_function(
-        """() => document.querySelectorAll('#segment-list .segment').length === 3
+        """() => document.querySelectorAll('#segment-list .segment').length === 1
           && document.querySelector('#segment-list .segment[data-index="0"] .segment-text')
-            ?.textContent.includes('天枢 产品路线已确认')"""
+            ?.textContent.includes('The project is called Orion, Aurora will launch in April.')"""
     )
     assert page.locator("#undo-correction").is_enabled(), "重开后应仍能撤销这次批量修正。"
 
@@ -189,21 +189,27 @@ def verify_reopen_and_audio(page: Page) -> None:
         timeout=30_000,
     )
     player = page.locator("#audio-player")
+    duration = player.evaluate("element => element.duration")
+    player.evaluate("(element, time) => { element.pause(); element.currentTime = time; }", duration / 2)
+    page.wait_for_function(
+        "time => Math.abs(document.querySelector('#audio-player').currentTime - time) < 0.05",
+        arg=duration / 2,
+    )
     page.locator(
-        '#segment-list .segment[data-index="1"] .segment-time[data-action="seek"]'
+        '#segment-list .segment[data-index="0"] .segment-time[data-action="seek"]'
     ).click()
     page.wait_for_function(
         """() => {
           const player = document.querySelector('#audio-player');
-          return Math.abs(player.currentTime - 3) < 1
+          return player.currentTime < 0.5
             && !player.paused
             && !document.querySelector('#playback-location').hidden;
         }""",
         timeout=15_000,
     )
     actual_time = player.evaluate("element => element.currentTime")
-    assert abs(actual_time - 3.0) < 1, f"片段播放定位错误：{actual_time} 秒。"
-    assert page.locator("#playback-location-text").inner_text() == CORRECTED_SEGMENTS[1]["text"]
+    assert actual_time < 0.5, f"片段播放定位错误：{actual_time} 秒。"
+    assert page.locator("#playback-location-text").inner_text() == CORRECTED_SEGMENTS[0]["text"]
 
 
 def verify_srt_export(page: Page, downloads_dir: Path) -> None:
@@ -215,9 +221,7 @@ def verify_srt_export(page: Page, downloads_dir: Path) -> None:
     srt = srt_path.read_text(encoding="utf-8")
 
     expected_cues = [
-        "00:00:00,400 --> 00:00:02,200\n林青：天枢 产品路线已确认。",
-        "00:00:03,000 --> 00:00:05,400\n周宁：天枢 团队收到反馈，Orion 计划下月发布。",
-        "00:00:07,000 --> 00:00:09,500\n林青：项目组将在周五复盘。",
+        "00:00:00,000 --> 00:00:04,160\nThe project is called Orion, Aurora will launch in April."
     ]
     for cue in expected_cues:
         assert cue in srt, f"SRT 内容或时间码不符：{cue}"
@@ -233,9 +237,7 @@ def verify_vtt_export(page: Page, downloads_dir: Path) -> None:
     vtt = vtt_path.read_text(encoding="utf-8")
 
     expected_cues = [
-        "00:00:00.400 --> 00:00:02.200\n林青：天枢 产品路线已确认。",
-        "00:00:03.000 --> 00:00:05.400\n周宁：天枢 团队收到反馈，Orion 计划下月发布。",
-        "00:00:07.000 --> 00:00:09.500\n林青：项目组将在周五复盘。",
+        "00:00:00.000 --> 00:00:04.160\nThe project is called Orion, Aurora will launch in April."
     ]
     assert vtt.startswith("WEBVTT\n\n"), "VTT 文件缺少标准头部。"
     for cue in expected_cues:
@@ -294,7 +296,7 @@ def run() -> None:
                 context.close()
                 browser.close()
 
-    print("批量纠词浏览器冒烟验证通过：排除命中、保存重开、SRT/VTT 时间轴和片段回听均已核对。")
+    print("演示录音批量纠词浏览器冒烟验证通过：命中播放、单项勾选、保存重开及 SRT/VTT 已核对。")
 
 
 if __name__ == "__main__":

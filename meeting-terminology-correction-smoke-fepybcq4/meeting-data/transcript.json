@@ -1,0 +1,30 @@
+{
+  "segments": [
+    {
+      "start": 0,
+      "end": 4.16,
+      "text": "The project is called Orion, Orion will launch in April.",
+      "speaker": "",
+      "translation": "",
+      "translation_language": ""
+    }
+  ],
+  "chapter_markers": [],
+  "speakers": [],
+  "speaker_colors": {},
+  "undo_segments": null,
+  "undo_patches": null,
+  "audio_source": "audio-abc8714e41e34791b82ee6bc057aa1f7.wav",
+  "audio_duration": 4.16,
+  "meeting_name": "术语纠错演示录音.wav",
+  "meeting_date": "2026-12-11",
+  "minutes_summary": "",
+  "topic_chapters": [
+    {
+      "title": "The project is called Orion, Orion…",
+      "start": 0.0,
+      "end": 4.16
+    }
+  ],
+  "topic_chapters_generated": true
+}
