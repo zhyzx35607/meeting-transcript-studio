@@ -1,10 +1,12 @@
-"""用两段真实录音验证跨会议搜索、原声定位和转写编辑同步。
+"""用真实录音验证跨会议搜索、原声定位和转写编辑同步。
 
 运行示例：
+    uv run python scripts/smoke_cross_meeting_search.py --fixtures
     uv run python scripts/smoke_cross_meeting_search.py \
       --recording ./会议一.wav --recording ./会议二.wav --query 发布计划
 
-脚本不使用预置转写稿。请提供有权处理的录音，并选择两段转写中都能识别到的关键词。
+默认模式使用两段有权处理的录音并现场转写；--fixtures 使用项目内授权样例及配对转写，
+在隔离的临时数据目录运行真实网页和 Chromium，不下载或运行语音识别模型。
 """
 
 from __future__ import annotations
@@ -13,6 +15,7 @@ import argparse
 import json
 import math
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -30,22 +33,43 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 TRANSCRIPTION_TIMEOUT_MS = 900_000
+FIXTURE_MEETINGS = (
+    {
+        "id": "0" * 32,
+        "name": "肯尼迪就职演说片段",
+        "date": "1961-01-20",
+        "transcript": "short-transcript.json",
+    },
+    {
+        "id": "1" * 32,
+        "name": "Orion 产品演示会",
+        "date": "2026-04-10",
+        "transcript": "search-and-correction-transcript.json",
+    },
+)
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="导入两段真实录音，验证跨会议搜索、原声回听和转写修改。"
+        description="验证跨会议搜索、原声回听和转写修改。"
     )
     parser.add_argument(
         "--recording",
         action="append",
         type=Path,
-        required=True,
-        help="会议录音路径；必须提供两次，且两段转写都应包含 --query 关键词。",
+        default=[],
+        help="会议录音路径；现场转写模式须提供两次，且两段转写都应包含 --query。",
     )
-    parser.add_argument("--query", required=True, help="要在两场会议中搜索的转写关键词。")
+    parser.add_argument(
+        "--fixtures",
+        action="store_true",
+        help="使用项目内已授权的真实音频及配对转写，不运行语音识别模型。",
+    )
+    parser.add_argument("--query", default="or", help="要在两场会议中搜索的转写关键词（默认：or）。")
     args = parser.parse_args()
-    if len(args.recording) != 2:
+    if args.fixtures and args.recording:
+        parser.error("--fixtures 与 --recording 不能同时使用。")
+    if not args.fixtures and len(args.recording) != 2:
         parser.error("请通过 --recording 恰好提供两段有授权的会议录音。")
     if not args.query.strip():
         parser.error("--query 不能为空。")
@@ -53,6 +77,35 @@ def parse_args() -> argparse.Namespace:
         if not recording.is_file():
             parser.error(f"找不到录音文件：{recording}")
     return args
+
+
+def prepare_fixture_meetings(data_dir: Path) -> None:
+    fixture_dir = ROOT / "tests" / "fixtures"
+    for fixture in FIXTURE_MEETINGS:
+        meeting_dir = data_dir / "meetings" / str(fixture["id"])
+        meeting_dir.mkdir(parents=True)
+        transcript_path = fixture_dir / str(fixture["transcript"])
+        transcript = json.loads(transcript_path.read_text(encoding="utf-8"))
+        recording = fixture_dir / str(transcript["recording"])
+        audio_name = f"audio-{fixture['id']}{recording.suffix.lower()}"
+        shutil.copyfile(recording, meeting_dir / audio_name)
+        segments = transcript["segments"]
+        speakers = list(dict.fromkeys(
+            str(segment["speaker"])
+            for segment in segments
+            if segment.get("speaker")
+        ))
+        record = {
+            "segments": segments,
+            "speakers": speakers,
+            "meeting_name": fixture["name"],
+            "meeting_date": fixture["date"],
+            "audio_source": audio_name,
+            "audio_duration": transcript["audio_duration"],
+        }
+        (meeting_dir / "transcript.json").write_text(
+            json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+        )
 
 
 def unused_port() -> int:
@@ -441,7 +494,10 @@ def run() -> None:
     base_url = f"http://127.0.0.1:{port}"
     with tempfile.TemporaryDirectory(prefix="cross-meeting-search-smoke-") as temporary:
         temp_dir = Path(temporary)
-        environment["MTS_DATA_DIR"] = str(temp_dir / "meeting-data")
+        data_dir = temp_dir / "meeting-data"
+        environment["MTS_DATA_DIR"] = str(data_dir)
+        if args.fixtures:
+            prepare_fixture_meetings(data_dir)
         log_path = temp_dir / "server.log"
         app = start_app(port, environment, log_path)
         try:
@@ -453,9 +509,10 @@ def run() -> None:
                 page.set_default_timeout(30_000)
                 try:
                     page.goto(base_url, wait_until="networkidle")
-                    for expected_count, recording in enumerate(args.recording, start=1):
-                        wait_for_transcription(page, recording)
-                        wait_for_meeting_count(page, base_url, expected_count)
+                    if not args.fixtures:
+                        for expected_count, recording in enumerate(args.recording, start=1):
+                            wait_for_transcription(page, recording)
+                            wait_for_meeting_count(page, base_url, expected_count)
                     meetings_list = wait_for_meeting_count(page, base_url, 2)
                     page.locator("#meeting-search-query").fill(args.query)
                     initial_results = all_search_results(base_url, args.query)
@@ -484,7 +541,11 @@ def run() -> None:
                 if "Traceback" in log:
                     raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：两段真实录音转写、跨会议关键词命中、日期和会议筛选、关键词高亮、原声定位播放、编辑保存后搜索更新。")
+    mode = "两场授权样例音频及配对转写" if args.fixtures else "两段真实录音转写"
+    print(
+        f"通过：{mode}、跨会议关键词命中、日期和会议筛选、关键词高亮、"
+        "说话人显示、原声定位播放、编辑保存后搜索更新。"
+    )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,24 @@
+{
+  "recording": "short.wav",
+  "audio_duration": 11.0,
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 2.0,
+      "text": "And so, my fellow Americans,",
+      "speaker": "John F. Kennedy"
+    },
+    {
+      "start": 3.0,
+      "end": 5.0,
+      "text": "ask not what your country can do for you",
+      "speaker": "John F. Kennedy"
+    },
+    {
+      "start": 9.0,
+      "end": 11.0,
+      "text": "ask what you can do for your country.",
+      "speaker": "John F. Kennedy"
+    }
+  ]
+}
