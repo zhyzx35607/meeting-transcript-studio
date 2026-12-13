@@ -185,15 +185,16 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_topic_chapte
 3. 在清单中编辑事项或字段，按完成情况勾选状态；不再需要的条目可删除。
 4. 点击行动项的来源或时间戳回听原声，确认上下文后导出 Markdown 清单。
 
-真实浏览器冒烟脚本会启动本地工作台，上传示例音频并调用 faster-whisper 完成转写，再生成候选、修改负责人、点击来源回听并检查 Markdown 下载内容。首次运行需要安装浏览器依赖并准备 Chromium。
+真实浏览器冒烟脚本会启动本地工作台，上传 WAV 音频并调用 faster-whisper 完成真实转写，再验证候选新增、事项/负责人/截止日期编辑、组合筛选、来源定位与播放、标记完成、Markdown/CSV 上下文导出及删除。默认使用原创演示录音；验证真实会议时，可通过 `MTS_SMOKE_AUDIO` 指定本地录音，并按需设置 `MTS_LANGUAGE`、`MTS_MODEL` 和 `MTS_SMOKE_EXPECTED_TEXT`。录音、会议数据及下载均在临时目录中处理。
 
 ```bash
 UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --locked --extra browser-smoke
 UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_action_items.py
+MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=en \
+  UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_action_items.py
 ```
 
-脚本使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型，数据目录和下载目录均为临时目录，不会改动现有会议记录。首次运行会下载 Chromium 和 `tiny.en` 模型，运行时间取决于网络和机器性能。
+英文会议可设置 `MTS_LANGUAGE=en`；中文会议可设置 `MTS_LANGUAGE=zh`。首次运行需要安装浏览器依赖并准备 Chromium，也可能需要下载 faster-whisper 模型。脚本会在成功后报告实际转写片段数、生成并编辑的行动项、来源原文及音频时间段；运行时间取决于录音长度和机器性能。
 
 ### 从转写整理会议决策
 
