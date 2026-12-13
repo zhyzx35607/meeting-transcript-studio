@@ -184,6 +184,8 @@ def test_suggest_action_items_uses_saved_transcript_and_keeps_candidates_editabl
                 "segment_index": 0,
                 "text": segments[0]["text"],
                 "source_text": segments[0]["text"],
+                "char_start": 0,
+                "char_end": len(segments[0]["text"]),
                 "assignee": "王敏",
                 "due_date": "2026-12-20",
             }

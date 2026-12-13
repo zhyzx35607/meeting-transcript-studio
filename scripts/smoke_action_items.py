@@ -9,6 +9,8 @@
 
 from __future__ import annotations
 
+import csv
+import io
 import json
 import os
 import socket
@@ -18,8 +20,6 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
-import csv
-import io
 from pathlib import Path
 from typing import TYPE_CHECKING
 

@@ -59,6 +59,20 @@ def test_candidate_assignee_uses_commitment_speaker_and_explicit_owner() -> None
     ]
 
 
+def test_candidate_extraction_rejects_negated_and_completed_actions() -> None:
+    candidates = extract_candidates(
+        [
+            {"text": "不需要提交预算方案。"},
+            {"text": "预算方案已经完成了。"},
+            {"text": "预算已完成，接下来还需要整理会议纪要。"},
+        ]
+    )
+
+    assert [candidate["text"] for candidate in candidates] == [
+        "预算已完成，接下来还需要整理会议纪要。"
+    ]
+
+
 def test_rename_speaker_references_updates_saved_action_items(tmp_path: Path) -> None:
     path = tmp_path / "action_items.json"
     segments = [

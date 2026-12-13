@@ -31,6 +31,34 @@ _ENGLISH_ACTION = re.compile(
     r"check|test|fix|share|draft|deliver|coordinate|track|launch)\b",
     re.IGNORECASE,
 )
+_NEGATED_ACTION = re.compile(
+    r"(?:不需要|不必|无须|无需|不用|没必要|不要|不能|无法|未能|不再|没|未)"
+    r"\s*(?:再|继续)?\s*(?:需要|负责|跟进|提交|完成|联系|通知|安排|准备|整理|"
+    r"复核|审核|确认|更新|发送|补充|推进|处理|落实|建立|输出|提供|发起|收集|"
+    r"写好|发布|上线|评估|排查|验证|测试|修复|检查|预定|预订|协调|跟踪)|"
+    r"\b(?:do not|don't|does not|doesn't|did not|didn't|cannot|can't|will not|"
+    r"won't|should not|shouldn't|must not|mustn't)\s+(?:(?:need|have)\s+to\s+)?"
+    r"(?:send|submit|prepare|review|confirm|update|contact|schedule|organize|"
+    r"complete|finish|check|test|fix|share|draft|deliver|coordinate|track|launch)\b",
+    re.IGNORECASE,
+)
+_COMPLETED_ACTION = re.compile(
+    r"(?:已经|已)(?:完成|提交|通知|处理|发送)|(?:完成|提交|通知|处理|发送)了"
+)
+_FOLLOWUP_ACTION = re.compile(r"(?:还需要|仍需|接下来|之后需要|还要|后续需要|继续|还得)")
+_ENGLISH_PASSIVE = re.compile(
+    r"\b(?:am|is|are|was|were|be|been|being)\s+"
+    r"(?:[a-z]+(?:ed|en)|done|sent|made|built|known|written|held|given|taken|"
+    r"shown|found|left|put|cut)\s+by\b",
+    re.IGNORECASE,
+)
+_ENGLISH_NON_OWNER_SUBJECTS = frozenset(
+    {
+        "a", "an", "can", "could", "did", "do", "does", "he", "i", "it", "may",
+        "might", "must", "need", "needs", "please", "shall", "she", "should", "that",
+        "the", "they", "this", "those", "these", "we", "will", "would", "you",
+    }
+)
 _CHINESE_SENTENCES = re.compile(r"[^。！？!?；;.\n]+[。！？!?；;.]?|\n+")
 _DATE_IN_TEXT = re.compile(
     r"(?<!\d)(20\d{2})(?:-(\d{1,2})-(\d{1,2})|年(\d{1,2})月(\d{1,2})日?)"
@@ -111,9 +139,7 @@ def _is_action_candidate(text: str) -> bool:
     if not any(cue in text for cue in _ACTION_CUES) and not _ENGLISH_ACTION.search(text):
         return False
     completed = _COMPLETED_ACTION.search(text)
-    if completed and not _FOLLOWUP_ACTION.search(text, completed.end()):
-        return False
-    return True
+    return completed is None or _FOLLOWUP_ACTION.search(text, completed.end()) is not None
 
 
 def _candidate_due_date(text: str) -> str:

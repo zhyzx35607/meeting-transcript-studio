@@ -27,6 +27,8 @@ def test_extract_save_edit_and_export_keeps_source_timestamp(tmp_path: Path) -> 
             "segment_index": 0,
             "text": segments[0]["text"],
             "source_text": segments[0]["text"],
+            "char_start": 0,
+            "char_end": len(segments[0]["text"]),
             "assignee": "王敏",
             "due_date": "2026-12-20",
         }
