@@ -31,7 +31,7 @@ SEGMENTS = [
 @contextmanager
 def _run_real_app(data_dir: Path) -> Iterator[str]:
     """通过正式 CLI 启动工作台，并用示例 WAV 恢复一场可回听的会议。"""
-    data_dir.mkdir(parents=True)
+    data_dir.mkdir(parents=True, exist_ok=True)
     audio_name = "audio-0123456789abcdef0123456789abcdef.wav"
     (data_dir / audio_name).write_bytes(WAV_FIXTURE.read_bytes())
     (data_dir / "transcript.json").write_text(

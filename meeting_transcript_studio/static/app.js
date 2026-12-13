@@ -131,6 +131,7 @@ let searchMatches = [];
 let allSearchMatches = [];
 let activeSearchIndex = -1;
 let previewMatches = [];
+let replacementPreviewMeetingId = null;
 let searchRequestId = 0;
 let previewRequestId = 0;
 let transcriptRevision = 0;
@@ -139,6 +140,7 @@ let searchTimer = null;
 let meetingSearchTimer = null;
 let meetingSearchRequestId = 0;
 let meetingSelectionRequestId = 0;
+let meetingSelectionPending = false;
 let meetingsRequestId = 0;
 let meetingSearchResultsData = [];
 let activeMeetingId = null;
@@ -2792,6 +2794,18 @@ function focusTranscriptAt(time) {
   target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
 }
 
+function clearPlaybackLocation() {
+  activePlaybackRow?.classList.remove('is-playing');
+  activePlaybackRow = null;
+  activePlaybackIndex = -1;
+  playbackLocation.hidden = true;
+  playbackLocationTime.textContent = '';
+  playbackSpeakerName.textContent = '';
+  playbackLocationText.textContent = '';
+  playbackLocation.style.removeProperty('--speaker-color');
+  playbackSpeaker.style.removeProperty('--speaker-color');
+}
+
 function updatePlaybackLocation() {
   const time = Number(activePlayer?.currentTime);
   if (!Number.isFinite(time) || !segments.length) {
@@ -2860,32 +2874,65 @@ undoButton.addEventListener('click', undoReplacements);
 async function previewReplacements() {
   const find = findInput.value;
   const replacement = replacementInput.value;
+  const meetingId = activeMeetingId;
+  const selectionRequestId = meetingSelectionRequestId;
   const requestId = ++previewRequestId;
+  if (meetingSelectionPending) {
+    previewMatches = [];
+    replacementPreviewMeetingId = null;
+    renderReplacementPreview();
+    previewStatus.textContent = '会议切换中，请稍后重新预览。';
+    return;
+  }
   if (!find) {
     previewMatches = [];
+    replacementPreviewMeetingId = null;
     renderReplacementPreview();
     previewStatus.textContent = '请输入要查找的文字。';
     return;
   }
   try {
     await saveCurrentTranscript();
-    if (requestId !== previewRequestId || findInput.value !== find || replacementInput.value !== replacement) return;
+    if (
+      !isReplacementPreviewRequestCurrent(requestId, meetingId, selectionRequestId)
+      || findInput.value !== find
+      || replacementInput.value !== replacement
+    ) return;
     const result = await postJson('/api/replace/preview', {
       find,
       replacement,
     });
-    if (requestId !== previewRequestId || findInput.value !== find || replacementInput.value !== replacement) return;
+    if (
+      !isReplacementPreviewRequestCurrent(requestId, meetingId, selectionRequestId)
+      || findInput.value !== find
+      || replacementInput.value !== replacement
+    ) return;
     previewMatches = Array.isArray(result.matches) ? result.matches : [];
+    replacementPreviewMeetingId = meetingId;
     renderReplacementPreview();
     previewStatus.textContent = `找到 ${Number(result.count ?? previewMatches.length)} 处匹配。`;
   } catch (error) {
-    if (requestId === previewRequestId) previewStatus.textContent = error.message || '预览失败，请重试。';
+    if (isReplacementPreviewRequestCurrent(requestId, meetingId, selectionRequestId)) {
+      previewStatus.textContent = error.message || '预览失败，请重试。';
+    }
   }
+}
+
+function isMeetingSelectionCurrent(meetingId, selectionRequestId) {
+  return !meetingSelectionPending
+    && selectionRequestId === meetingSelectionRequestId
+    && meetingId === activeMeetingId;
+}
+
+function isReplacementPreviewRequestCurrent(requestId, meetingId, selectionRequestId) {
+  return requestId === previewRequestId
+    && isMeetingSelectionCurrent(meetingId, selectionRequestId);
 }
 
 function invalidateReplacementPreview() {
   previewRequestId += 1;
   previewMatches = [];
+  replacementPreviewMeetingId = null;
   renderReplacementPreview();
   previewStatus.textContent = '';
 }
@@ -2910,6 +2957,7 @@ function renderReplacementPreview() {
     timestamp.type = 'button';
     timestamp.className = 'replacement-seek';
     timestamp.dataset.matchStart = String(match.start);
+    timestamp.dataset.meetingId = replacementPreviewMeetingId || '';
     timestamp.textContent = formatTimestamp(match.start);
     timestamp.title = `跳转并播放第 ${match.segment_index + 1} 段原声`;
     timestamp.setAttribute('aria-label', `跳转并播放第 ${match.segment_index + 1} 段原声，${formatTimestamp(match.start)}`);
@@ -2931,7 +2979,13 @@ function renderReplacementPreview() {
 
 previewBox.addEventListener('click', (event) => {
   const timestamp = event.target.closest('button[data-match-start]');
-  if (!timestamp) return;
+  if (
+    !timestamp
+    || meetingSelectionPending
+    || !timestamp.dataset.meetingId
+    || timestamp.dataset.meetingId !== activeMeetingId
+    || timestamp.dataset.meetingId !== replacementPreviewMeetingId
+  ) return;
   seekTo(timestamp.dataset.matchStart);
 });
 
@@ -2953,6 +3007,9 @@ function appendReplacementLine(parent, label, text, start, end) {
 async function applyReplacements() {
   if (applyButton.disabled) return;
   const previewId = previewRequestId;
+  const meetingId = replacementPreviewMeetingId;
+  const selectionRequestId = meetingSelectionRequestId;
+  if (!meetingId || !isMeetingSelectionCurrent(meetingId, selectionRequestId)) return;
   const find = findInput.value;
   const replacement = replacementInput.value;
   const selected = [...previewBox.querySelectorAll('input[data-match-id]:checked')]
@@ -2964,6 +3021,7 @@ async function applyReplacements() {
   applyButton.disabled = true;
   try {
     await saveCurrentTranscript();
+    if (!isMeetingSelectionCurrent(meetingId, selectionRequestId)) return;
     const selectedNow = [...previewBox.querySelectorAll('input[data-match-id]:checked')]
       .map((checkbox) => checkbox.dataset.matchId);
     if (
@@ -2982,6 +3040,10 @@ async function applyReplacements() {
       replacement,
       selected,
     });
+    if (
+      !isMeetingSelectionCurrent(meetingId, selectionRequestId)
+      || previewId !== previewRequestId
+    ) return;
     if (!Array.isArray(result.segments)) throw new Error('服务未返回修订后的会议记录。');
     replaceCurrentSegments(result.segments);
     const replaced = Number(result.replaced ?? selected.length);
@@ -2991,6 +3053,7 @@ async function applyReplacements() {
     renderSegments();
     scheduleSearch();
     if (result.topic_chapters_invalidated && !chaptersDirty) await loadTopicChapters();
+    if (!isMeetingSelectionCurrent(meetingId, selectionRequestId)) return;
     setStatus(`已修正 ${replaced} 处，时间戳和说话人信息保持原样。`);
   } catch (error) {
     setStatus(error.message || '修正失败，请重试。', true);
@@ -3175,17 +3238,27 @@ function renderMeetingSearchResults(count) {
 
 async function selectMeetingForSearch(meetingId) {
   if (!meetingId || meetingId === activeMeetingId) return;
+  const selectionRequestId = ++meetingSelectionRequestId;
+  meetingSelectionPending = true;
+  invalidateReplacementPreview();
+  mediaRevision += 1;
+  activePlayer?.pause();
+  clearPlaybackLocation();
   meetingSelectionQueue = meetingSelectionQueue.catch(() => {}).then(async () => {
-    if (meetingId === activeMeetingId) return;
+    if (selectionRequestId !== meetingSelectionRequestId || meetingId === activeMeetingId) return;
     await saveCurrentTranscript();
+    if (selectionRequestId !== meetingSelectionRequestId) return;
     await postJson('/api/meetings/select', { meeting_id: meetingId });
     activeMeetingId = meetingId;
     if (!await restoreTranscript()) throw new Error('切换会议后无法读取会议记录。');
+    if (selectionRequestId !== meetingSelectionRequestId) return;
     await Promise.all([
       refreshActionItems({ refreshAssignees: true }),
       refreshDecisions(),
     ]);
     meetingSearchSelect.value = meetingId;
+  }).finally(() => {
+    if (selectionRequestId === meetingSelectionRequestId) meetingSelectionPending = false;
   });
   return meetingSelectionQueue;
 }
@@ -3212,6 +3285,7 @@ async function restoreTranscript() {
     }
     audioAvailable = result.audio_available === true;
     if (audioAvailable) restoreSavedPlayer(result.meeting_name);
+    else clearSavedPlayer();
     restoreSpeakerColors(result.speaker_colors);
     speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : []));
     replaceCurrentSegments(result.segments);
@@ -3244,6 +3318,24 @@ function restoreSavedPlayer(meetingName) {
   playerCard.hidden = false;
   fileName.textContent = name;
   fileSize.textContent = '';
+}
+
+function clearSavedPlayer() {
+  mediaRevision += 1;
+  invalidateQuotePreview();
+  if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+  mediaUrl = null;
+  for (const player of [audioPlayer, videoPlayer]) {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+  }
+  activePlayer = audioPlayer;
+  audioPlayer.hidden = false;
+  videoPlayer.hidden = true;
+  playerCard.hidden = true;
+  fileSize.textContent = '';
+  clearPlaybackLocation();
 }
 
 function scheduleSave() {
