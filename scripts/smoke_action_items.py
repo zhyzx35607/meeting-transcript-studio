@@ -18,6 +18,8 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import csv
+import io
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -29,6 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
 SMOKE_ASSIGNEE = "行动项冒烟负责人"
 EDITED_ASSIGNEE = "会议行动项验证人"
+SMOKE_DUE_DATE = "2027-04-30"
 
 
 def unused_port() -> int:
@@ -145,13 +148,16 @@ def edit_saved_assignee(page: Page, base_url: str, item: dict[str, object]) -> d
         """async expected => {
           const response = await fetch('/api/action-items?status=all');
           const data = await response.json();
-          return data.items.length === 1 && data.items[0].assignee === expected;
+          return data.items.length === 1
+            && data.items[0].assignee === expected.assignee
+            && data.items[0].due_date === expected.due_date;
         }""",
-        arg=EDITED_ASSIGNEE,
+        arg={"assignee": EDITED_ASSIGNEE, "due_date": SMOKE_DUE_DATE},
         timeout=30_000,
     )
     edited = action_items(base_url)[0]
     assert edited["assignee"] == EDITED_ASSIGNEE
+    assert edited["due_date"] == SMOKE_DUE_DATE
     return edited
 
 
@@ -175,6 +181,25 @@ def click_source_and_verify_audio(page: Page, item: dict[str, object]) -> None:
     assert page.locator("#playback-location-text").inner_text() == item["source_text"]
 
 
+def mark_item_done(page: Page, base_url: str, item: dict[str, object]) -> dict[str, object]:
+    row = page.locator("#action-items-list .action-item").filter(has_text=str(item["text"]))
+    row.locator("[data-action-item-status]").check()
+    page.wait_for_function(
+        """async () => {
+          const response = await fetch('/api/action-items?status=all');
+          const data = await response.json();
+          return data.items.length === 1 && data.items[0].status === 'done';
+        }""",
+        timeout=30_000,
+    )
+    row = page.locator("#action-items-list .action-item").filter(has_text=str(item["text"]))
+    assert "is-done" in row.get_attribute("class").split()
+    assert row.locator('[name="text"]').evaluate(
+        "element => getComputedStyle(element).textDecorationLine.includes('line-through')"
+    )
+    return action_items(base_url)[0]
+
+
 def verify_markdown_export(page: Page, download_dir: Path, item: dict[str, object]) -> None:
     with page.expect_download(timeout=30_000) as event:
         page.locator("#action-items-export-markdown").click()
@@ -183,11 +208,38 @@ def verify_markdown_export(page: Page, download_dir: Path, item: dict[str, objec
     markdown = markdown_path.read_text(encoding="utf-8")
     assert str(item["text"]) in markdown
     assert f"负责人：{EDITED_ASSIGNEE}" in markdown
+    assert f"截止日期：{SMOKE_DUE_DATE}" in markdown
+    assert "状态：已完成" in markdown
     assert str(item["source_text"]) in markdown
     total_seconds = round(float(item["start"]))
     hours, remainder = divmod(total_seconds, 3_600)
     minutes, seconds = divmod(remainder, 60)
     assert f"{hours:02}:{minutes:02}:{seconds:02}" in markdown
+
+    with page.expect_download(timeout=30_000) as event:
+        page.locator("#action-items-export-csv").click()
+    csv_path = download_dir / "meeting-action-items.csv"
+    event.value.save_as(csv_path)
+    rows = list(csv.DictReader(io.StringIO(csv_path.read_text(encoding="utf-8-sig"))))
+    assert len(rows) == 1
+    assert rows[0]["负责人"] == EDITED_ASSIGNEE
+    assert rows[0]["截止日期"] == SMOKE_DUE_DATE
+    assert rows[0]["状态"] == "已完成"
+    assert rows[0]["原文片段"] == item["source_text"]
+
+
+def delete_item(page: Page, base_url: str, item: dict[str, object]) -> None:
+    row = page.locator("#action-items-list .action-item").filter(has_text=str(item["text"]))
+    row.locator("[data-action-item-delete]").click()
+    page.wait_for_function(
+        """async () => {
+          const response = await fetch('/api/action-items?status=all');
+          const data = await response.json();
+          return data.items.length === 0;
+        }""",
+        timeout=30_000,
+    )
+    assert action_items(base_url) == []
 
 
 def run() -> None:
@@ -219,6 +271,13 @@ def run() -> None:
             context = browser.new_context(accept_downloads=True)
             page = context.new_page()
             page.set_default_timeout(30_000)
+            browser_errors: list[str] = []
+            page.on("console", lambda message: browser_errors.append(message.text)
+                    if message.type == "error" else None)
+            page.on("pageerror", lambda error: browser_errors.append(str(error)))
+            page.on("response", lambda response: browser_errors.append(
+                f"HTTP {response.status}: {response.url}"
+            ) if response.status >= 500 else None)
             app = start_app(port, environment, log_path)
             try:
                 wait_for_server(app, base_url)
@@ -242,7 +301,10 @@ def run() -> None:
 
                 item = edit_saved_assignee(page, base_url, item)
                 click_source_and_verify_audio(page, item)
+                item = mark_item_done(page, base_url, item)
                 verify_markdown_export(page, downloads, item)
+                delete_item(page, base_url, item)
+                assert browser_errors == [], f"浏览器控制台或服务响应异常：{browser_errors}"
             finally:
                 if app.poll() is None:
                     stop_app(app)

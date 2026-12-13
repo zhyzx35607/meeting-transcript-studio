@@ -1927,6 +1927,7 @@ function renderActionItemCandidates() {
     taskLabel.textContent = '行动项内容';
     const taskText = document.createElement('textarea');
     taskText.name = 'text';
+    taskText.className = 'action-item-text';
     taskText.maxLength = 1000;
     taskText.value = candidate.text || '';
     taskLabel.append(taskText);

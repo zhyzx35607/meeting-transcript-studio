@@ -80,7 +80,9 @@ def extract_candidates(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
 
         for match in _CHINESE_SENTENCES.finditer(segment_text):
-            source_text = match.group().strip()
+            raw_text = match.group()
+            leading_whitespace = len(raw_text) - len(raw_text.lstrip())
+            source_text = raw_text.strip()
             if not source_text or not _is_action_candidate(source_text):
                 continue
             key = (segment_index, source_text)
@@ -92,6 +94,8 @@ def extract_candidates(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
                     "segment_index": segment_index,
                     "text": source_text,
                     "source_text": source_text,
+                    "char_start": match.start() + leading_whitespace,
+                    "char_end": match.start() + leading_whitespace + len(source_text),
                     "assignee": _candidate_assignee(source_text, segment),
                     "due_date": _candidate_due_date(source_text),
                 }
@@ -102,10 +106,13 @@ def extract_candidates(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
 def _is_action_candidate(text: str) -> bool:
     if text.lstrip().startswith("请问"):
         return False
+    if _NEGATED_ACTION.search(text):
+        return False
     if not any(cue in text for cue in _ACTION_CUES) and not _ENGLISH_ACTION.search(text):
         return False
-    if re.search(r"(?:已经|已)(?:完成|提交|通知|处理|发送)|(?:完成|提交|通知|处理|发送)了", text):
-        return bool(re.search(r"(?:还需要|仍需|接下来|之后需要|还要)", text))
+    completed = _COMPLETED_ACTION.search(text)
+    if completed and not _FOLLOWUP_ACTION.search(text, completed.end()):
+        return False
     return True
 
 
@@ -135,8 +142,10 @@ def _candidate_assignee(text: str, segment: dict[str, Any]) -> str:
         if owner:
             return _clean_owner(owner)
     english = _ENGLISH_OWNER.search(text)
-    if english:
-        return english.group("name").strip()
+    if english and not _ENGLISH_PASSIVE.search(text):
+        owner = english.group("name").strip()
+        if owner.split()[0].casefold() not in _ENGLISH_NON_OWNER_SUBJECTS:
+            return owner
     return ""
 
 
@@ -182,6 +191,8 @@ def create_item(
     due_date: str = "",
     selected_text: str | None = None,
     source_text: str | None = None,
+    char_start: int | None = None,
+    char_end: int | None = None,
 ) -> dict[str, Any]:
     """从一条原始转写片段创建行动项，并记录片段和字符位置。"""
     if not isinstance(segment_index, int) or isinstance(segment_index, bool):
@@ -205,9 +216,26 @@ def create_item(
     source_quote = (source_text if source_text is not None else task_text).strip()
     if not source_quote:
         raise ValueError("请选择转写原文作为摘录")
-    char_start = segment_text.find(source_quote)
-    if char_start < 0:
+    if char_start is None and char_end is None:
+        matches = [
+            index for index in range(len(segment_text))
+            if segment_text.startswith(source_quote, index)
+        ]
+        if not matches:
+            raise ValueError("原文摘录必须来自所选转写片段")
+        if len(matches) != 1:
+            raise ValueError("原文摘录重复，请指定原文字符位置")
+        char_start = matches[0]
+        char_end = char_start + len(source_quote)
+    elif (
+        not isinstance(char_start, int) or isinstance(char_start, bool)
+        or not isinstance(char_end, int) or isinstance(char_end, bool)
+    ):
+        raise TypeError("原文字符位置无效")
+    if char_start < 0 or char_end <= char_start or char_end > len(segment_text):
         raise ValueError("原文摘录必须来自所选转写片段")
+    if segment_text[char_start:char_end] != source_quote:
+        raise ValueError("原文摘录必须与所选转写位置一致")
     clean_assignee = _text(assignee, "负责人", limit=100)
     clean_due_date = _due_date(due_date)
     start = _timestamp(segment.get("start", 0), "开始时间")
@@ -228,7 +256,7 @@ def create_item(
         "start": start,
         "end": end,
         "char_start": char_start,
-        "char_end": char_start + len(source_quote),
+        "char_end": char_end,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     items = list_items(path)
