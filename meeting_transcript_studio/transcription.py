@@ -6,17 +6,40 @@ import os
 from functools import lru_cache
 from pathlib import Path
 from tempfile import gettempdir
-from typing import TYPE_CHECKING
+from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     from faster_whisper import WhisperModel
+
+
+class _PyAV19Compatibility:
+    def __init__(self, av_module: Any) -> None:
+        self._av_module = av_module
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._av_module, name)
+
+    def open(self, *args: Any, **kwargs: Any) -> Any:
+        kwargs.pop("metadata_errors", None)
+        return self._av_module.open(*args, **kwargs)
+
+
+def _compatible_av_module(av_module: Any) -> Any:
+    major_version = int(av_module.__version__.split(".", maxsplit=1)[0])
+    if major_version >= 19:
+        return _PyAV19Compatibility(av_module)
+    return av_module
 
 
 @lru_cache(maxsize=2)
 def _model(model_size: str, download_root: str) -> WhisperModel:
     # Import the native speech stack only when a recording is actually opened.
     # This keeps `--help` and the local web server startup lightweight.
+    import av
     from faster_whisper import WhisperModel
+    from faster_whisper import audio as faster_whisper_audio
+
+    faster_whisper_audio.av = _compatible_av_module(av)
 
     return WhisperModel(
         model_size,

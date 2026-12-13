@@ -25,6 +25,10 @@ include = ["meeting_transcript_studio*"]
 [tool.setuptools.package-data]
 meeting_transcript_studio = ["static/*.html", "static/*.css", "static/*.js", "static/*.md"]
 
+[[tool.uv.index]]
+url = "https://mirrors.aliyun.com/pypi/simple"
+default = true
+
 [tool.ruff]
 line-length = 100
 target-version = "py310"

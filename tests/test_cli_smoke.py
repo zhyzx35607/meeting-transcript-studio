@@ -10,6 +10,24 @@ from meeting_transcript_studio.cli import main
 FIXTURE = Path(__file__).parent / "fixtures" / "short.wav"
 
 
+def test_pyav_19_compatibility_removes_unsupported_metadata_errors_keyword() -> None:
+    calls: dict[str, object] = {}
+
+    class PyAV:
+        __version__ = "19.0.2"
+
+        @staticmethod
+        def open(*args: object, **options: object) -> str:
+            calls["args"] = args
+            calls["options"] = options
+            return "container"
+
+    compatible_av = transcription._compatible_av_module(PyAV)
+
+    assert compatible_av.open("recording.wav", mode="r", metadata_errors="ignore") == "container"
+    assert calls == {"args": ("recording.wav",), "options": {"mode": "r"}}
+
+
 def test_cli_exports_transcription_without_downloading_a_model(
     tmp_path: Path, monkeypatch
 ) -> None:
