@@ -389,7 +389,7 @@ def test_replacement_preview_cannot_seek_across_meetings_and_clears_missing_audi
             page.locator("#meeting-search-results .meeting-search-result").first.wait_for()
             page.locator("#meeting-search-results .meeting-search-result").first.click()
             page.wait_for_function(
-                "document.querySelector('#meeting-search-status').textContent.includes('已定位到')"
+                "document.querySelector('#meeting-search-status').textContent.includes('没有可播放的录音')"
             )
             page.wait_for_function("""() =>
                 !document.querySelector('#audio-player').hasAttribute('src')

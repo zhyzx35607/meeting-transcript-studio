@@ -3268,6 +3268,10 @@ async function openMeetingSearchResult(result) {
     meetingSearchStatus.textContent = `正在打开“${result.meeting_name || '未命名会议'}”…`;
     await selectMeetingForSearch(result.meeting_id);
     if (activeMeetingId !== result.meeting_id) return;
+    if (!activePlayer.src) {
+      meetingSearchStatus.textContent = `已打开“${result.meeting_name || '未命名会议'}”，但该会议没有可播放的录音。`;
+      return;
+    }
     seekTo(result.start);
     meetingSearchStatus.textContent = `已定位到“${result.meeting_name || '未命名会议'}”的 ${formatTimestamp(result.start)}。`;
   } catch (error) {
