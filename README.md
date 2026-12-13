@@ -1,6 +1,6 @@
 # 听记：本地会议转写工作台
 
-听记是一款在本机运行的会议音视频转写与记录工具。导入录音后，它会生成带时间戳的文字稿；你可以在浏览器中校对内容、调整片段、标记说话人、搜索原话并定位回听，最后导出为常用文档和字幕格式。
+听记是一款在本机运行的会议音视频转写与记录工具。导入录音后，它会生成带时间戳的文字稿；你可以在浏览器中校对内容、调整片段、标注发言人、搜索原话并定位回听，最后导出为常用文档和字幕格式。
 
 ## 功能
 
@@ -10,45 +10,49 @@
 - 为每位发言人设置专属颜色；颜色同步显示在转写片段、发言人标签和音频定位视图中，并随当前会议保存。
 - 在会议详情的“发言统计”中查看每位发言人的发言时长、片段数（轮次）、时长占比和轮次占比；点击统计条目可跳到对应转写片段并定位音频。
 - 在播放器时间轴或转写位置添加“预算讨论”“发布计划”等手工章节标记，可重命名、调整时间或删除；章节随会议保存。点击章节目录可同步跳转音频和对应转写位置，并可导出带时间戳的 Markdown 目录。
-- 跨会议搜索转写关键词，可按日期范围和会议筛选；结果展示会议、说话人、命中上下文并高亮关键词，点击后可切换到对应会议并从命中片段的真实时间点播放原声。保存转写修改后，搜索会使用更新后的文字；也可复制单个片段或全文。
+- 跨会议搜索转写关键词，可按日期范围和会议筛选；结果展示会议、发言人、命中上下文并高亮关键词，点击后可切换到对应会议并从命中片段的真实时间点播放原声。保存转写修改后，搜索会使用更新后的文字；也可复制单个片段或全文。
 - 根据真实转写片段和片段间隔生成议题章节；可编辑标题与起止时间、拆分或合并章节，并保存到当前会议，点击章节即可同步定位播放器和转写列表。
 - 按片段翻译选中的转写内容，在编辑器中并排查看原文和译文、逐段修改译文，并按原时间轴导出双语 SRT 字幕。
 - 在会议详情从转写生成待审行动项候选，逐条编辑负责人、事项和可选截止日期后保存；每条保留原文及时间位置，可跳回播放器核对，并支持手动新增、完成、删除和导出 Markdown 或 CSV。
-- 在会议详情把已选转写片段整理为独立决策记录。每条保留决策内容、时间戳、说话人和原始片段，支持编辑、删除，点击来源可跳回播放器核对原声。
+- 在会议详情把已选转写片段整理为独立决策记录。每条保留决策内容、时间戳、发言人和原始片段，支持编辑、删除，点击来源可跳回播放器核对原声。
 - 在转写中选中多段关键发言，按所选顺序拼成一条原声精华；可调整每段前后留白、试听并命名，下载 M4A 音频和包含原会议名称、原始时间范围及文字摘录的 Markdown。
 - 批量修正反复识别错误的姓名、产品名或缩写。先预览匹配，再选择应用；支持撤销最近一次修正。
 - 导出 Markdown、TXT、SRT、VTT 或 JSON；Markdown 和纯文本记录包含发言人、起止时间及校对后的正文。
-- 在会议详情页打开“会议纪要”，可预览带会议名称、日期、说话人和段落时间戳的打印版纪要；摘要可直接编辑，段落显示选项会随预览同步更新，并可导出 PDF 归档或发送给参会者。
+- 在会议详情页打开“会议纪要”，可预览带会议名称、日期、发言人和段落时间戳的打印版纪要；摘要可直接编辑，段落显示选项会随预览同步更新，并可导出 PDF 归档或发送给参会者。
 
 ## 安装与启动
 
-需要 Python 3.10 或更新版本，以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在项目目录执行下面这条命令即可启动：
+需要 Python 3.10 或更新版本，以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在项目目录执行以下命令，按仓库中的 `uv.lock` 安装并启动：
 
 ```bash
-uv run meeting-transcript-studio
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
+export UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-venv"
+uv sync --locked
+uv run --locked meeting-transcript-studio
 ```
 
-`uv run` 会自动准备项目依赖。首次导入文件并开始转写时，会下载默认的多语言 `tiny` 语音模型，因此需要网络连接；下载完成后，后续转写可在本机离线进行。终端会显示本地地址，通常是 <http://127.0.0.1:8000>。服务默认只监听本机。
+`--locked` 要求使用 `uv.lock` 中锁定的依赖；如果锁文件与 `pyproject.toml` 不一致，命令会报错而不会自动改写锁文件。首次导入文件并开始转写时，会下载默认的多语言 `tiny` 语音模型，因此需要网络连接；下载完成后，后续转写可在本机离线进行。终端会显示本地地址，通常是 <http://127.0.0.1:8000>。服务默认只监听本机。
 
 要试听和导出选段音频，还需安装 FFmpeg（包含 `ffmpeg` 和 `ffprobe`）。例如 Debian 或 Ubuntu 可运行 `sudo apt install ffmpeg`，macOS 可运行 `brew install ffmpeg`。
 
 更换端口：
 
 ```bash
-uv run meeting-transcript-studio --port 8080
+uv run --locked meeting-transcript-studio --port 8080
 ```
 
 打开页面后，点击“选择文件”或将音视频拖入页面即可开始转写。转写时间取决于录音时长、模型大小和电脑性能。
 
 ## 校对与导出
 
-转写完成后，可以点击“校对”修改片段文字，调整开始和结束时间，或拆分片段。需要标注新发言人时，可在单段的发言人选项中选择，也可先勾选连续片段再批量指定姓名。需要把“说话人 1”“说话人 2”等临时名称换成真实姓名或角色时，在工作台当前会议的“发言统计与标注”区域修改姓名并保存；无需逐段编辑姓名，工作台会同步更新该会议的关联转写片段、发言统计、行动项中的发言人引用和后续字幕导出。刷新页面后更名仍会保留。没有标注姓名的片段会显示为“未标注”。
+转写完成后，可以点击“校对”修改片段文字，调整开始和结束时间，或拆分片段。需要标注新发言人时，可在单段的发言人选项中选择，也可先勾选连续片段再批量指定姓名。需要把“说话人 1”“说话人 2”等默认名称换成真实姓名或角色时，在工作台当前会议的“发言统计与标注”区域修改姓名并保存；无需逐段编辑姓名，工作台会同步更新该会议的关联转写片段、发言统计、行动项中的发言人引用和后续字幕导出。刷新页面后更名仍会保留。没有标注姓名的片段会显示为“未标注”。
 
 ### 跨会议搜索与回听
 
 从工作台现有的“选择音频”入口分别导入各场会议录音，每个文件会保存为一场独立会议，原有会议会保留。会议名称默认使用文件名，日期默认设为导入当天；如需按会议实际日期筛选，可在纪要面板中修改日期。
 
-在工作台的跨会议搜索表单中输入人名、产品名或短语，可设置开始日期、结束日期，并选择特定会议缩小范围。结果会显示命中的会议名称和日期、沿用该会议已保存的说话人名称、命中片段及其上下文，并高亮关键词。点击结果会打开对应会议，将播放器定位到命中片段的真实起始时间并播放原声。转写编辑保存后，搜索结果会读取更新后的文字；因此修正错字后重新搜索即可确认新内容。
+在工作台的跨会议搜索表单中输入人名、产品名或短语，可设置开始日期、结束日期，并选择特定会议缩小范围。结果会显示命中的会议名称和日期、沿用该会议已保存的发言人名称、命中片段及其上下文，并高亮关键词。点击结果会打开对应会议，将播放器定位到命中片段的真实起始时间并播放原声。转写编辑保存后，搜索结果会读取更新后的文字；因此修正错字后重新搜索即可确认新内容。
 
 会议详情中的“搜索会议原话”仍可用于在当前会议内查找。输入关键词后，结果会显示命中数量、片段时间和带关键词高亮的上下文；点击命中或使用“上一个”和“下一个”按钮，可跳到对应片段并播放原声。也可通过“筛选发言人”限定当前会议中的搜索范围。
 
@@ -65,9 +69,9 @@ uv run meeting-transcript-studio --port 8080
 可使用真实本地工作台和示例会议运行浏览器冒烟，核对统计数据并点击统计项验证片段与音频定位：
 
 ```bash
-UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/venv" uv sync --locked --extra browser-smoke
-UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/venv" uv run playwright install chromium
-UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/venv" uv run pytest -q tests/test_speaker_stats_web.py
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv sync --locked --extra browser-smoke
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked playwright install chromium
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked pytest -q tests/test_speaker_stats_web.py
 ```
 
 示例会议中，乙方有 5 秒发言、2 个片段，时长占比为 50%，轮次占比为 33.3%；点击乙方统计项会跳到首个乙方片段，并定位到 1 秒处。测试通过正式 CLI 启动工作台并加载示例录音和预置转写，不运行语音识别模型。
@@ -87,7 +91,7 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/venv" uv run pytest -q tests/test_speake
 翻译默认使用 MyMemory 免费服务，需要联网并受其服务可用性和额度限制。也可通过 `MTS_TRANSLATION_URL` 指向兼容 MyMemory `/get` 接口的自建翻译服务：
 
 ```bash
-MTS_TRANSLATION_URL=https://translate.example.com/get uv run meeting-transcript-studio
+MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-transcript-studio
 ```
 
 在“发言人标注”区域为每位发言人选择颜色，保存后，该发言人的转写片段和标签会使用同一颜色；音频定位视图也会显示对应颜色及发言人姓名，便于在较长的会议中辨认正在回听的对话。颜色属于当前会议，刷新页面或重启工作台后会恢复。点击片段或时间跳转播放时，可结合颜色和姓名确认定位到的发言人。
@@ -102,7 +106,7 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run meeting-transcript-
 
 ### 导出 SRT 或 WebVTT 字幕
 
-在会议详情页完成转写校对和说话人标注后，在记录列表右上方的格式菜单选择“字幕 SRT”或“WebVTT 字幕”，点击“导出”即可下载字幕文件。导出前工作台会保存当前编辑，字幕使用最新片段的起止时间和文字；已标注说话人的条目会以“说话人：正文”显示，没有说话人标注时则只显示正文。SRT 文件使用序号和逗号毫秒时间戳，WebVTT 文件以 `WEBVTT` 标记开头并使用点号毫秒时间戳。下载的 `.srt` 或 `.vtt` 文件可直接导入支持相应字幕格式的视频播放器或剪辑软件。
+在会议详情页完成转写校对和发言人标注后，在记录列表右上方的格式菜单选择“字幕 SRT”或“WebVTT 字幕”，点击“导出”即可下载字幕文件。导出前工作台会保存当前编辑，字幕使用最新片段的起止时间和文字；已标注发言人的条目会以“发言人：正文”显示，没有发言人标注时则只显示正文。SRT 文件使用序号和逗号毫秒时间戳，WebVTT 文件以 `WEBVTT` 标记开头并使用点号毫秒时间戳。下载的 `.srt` 或 `.vtt` 文件可直接导入支持相应字幕格式的视频播放器或剪辑软件。
 
 格式菜单也可导出 Markdown、TXT 和 JSON。Markdown 和 TXT 会为每段列出发言人、起止时间和校对后的正文；未标注片段会注明状态。
 
@@ -110,7 +114,7 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run meeting-transcript-
 
 在会议详情页打开“会议纪要”面板即可整理打印版纪要。预览会沿用当前会议名称、日期、已校对的转写片段和发言人标注，并把每段的开始时间显示在正文旁边。摘要编辑框支持直接输入会议背景、结论和后续安排，修改会保留在当前会议记录中。
 
-在“段落显示”选项中选择是否显示时间戳、说话人和空白段落，再查看右侧预览确认分页和内容。点击“导出 PDF”会下载适合 A4 打印的中文纪要文件，文件名包含会议名称和日期。导出前可先完成发言人更名和转写校对，预览与 PDF 会读取最新内容；需要重新整理时，回到面板编辑摘要或显示选项后再次导出即可。
+在“段落显示”选项中选择是否显示时间戳、发言人和空白段落，再查看右侧预览确认分页和内容。点击“导出 PDF”会下载适合 A4 打印的中文纪要文件，文件名包含会议名称和日期。导出前可先完成发言人更名和转写校对，预览与 PDF 会读取最新内容；需要重新整理时，回到面板编辑摘要或显示选项后再次导出即可。
 
 ### 批量纠词冒烟流程
 
@@ -127,9 +131,9 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run meeting-transcript-
 安装浏览器测试依赖并准备 Chromium 后，在项目根目录运行：
 
 ```bash
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --locked --extra browser-smoke
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_terminology_correction.py
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv sync --locked --extra browser-smoke
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked playwright install chromium
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_terminology_correction.py
 ```
 
 脚本会启动本地工作台和真实 Chromium，打开带有预置转写的示例会议，在纠词面板中排除一处命中并应用其余修正。重启后检查保存结果、片段回听定位以及 SRT 和 WebVTT 字幕。该流程不运行语音识别模型，使用临时数据目录。
@@ -141,9 +145,9 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_terminology_
 也可用真实 Chromium、项目服务和 faster-whisper 执行端到端冒烟。首次运行需准备浏览器依赖和 Chromium：
 
 ```bash
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --locked --extra browser-smoke
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_speaker_renaming.py
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv sync --locked --extra browser-smoke
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked playwright install chromium
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_speaker_renaming.py
 ```
 
 脚本使用两段脱敏示例录音完成真实语音转写，添加两位发言人和一条行动项，再批量改名、刷新页面并检查统计、行动项、SRT 与 WebVTT。数据保存在独立临时目录，不会修改已有记录；首次运行可能需要下载 Chromium 和 `tiny.en` 模型。
@@ -153,9 +157,9 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_speaker_rena
 安装 `browser-smoke` 依赖并准备 Chromium 后，运行：
 
 ```bash
-uv sync --extra browser-smoke
-uv run playwright install chromium
-uv run python scripts/smoke_chapter_markers.py
+uv sync --locked --extra browser-smoke
+uv run --locked playwright install chromium
+uv run --locked python scripts/smoke_chapter_markers.py
 ```
 
 该流程使用真实 Chromium、本地工作台和 `tests/fixtures/short.wav`，验证点击转写定位、章节新增/改名/调时/删除、刷新持久化、章节跳转及 Markdown 下载；它预置转写数据，不需要下载或运行语音识别模型。脚本使用并自动清理独立临时目录。
@@ -165,16 +169,16 @@ uv run python scripts/smoke_chapter_markers.py
 使用真实 Chromium、项目本地服务和 faster-whisper 验证音频导入、议题章节编辑与逐章回听定位：
 
 ```bash
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --locked --extra browser-smoke
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_topic_chapters.py
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv sync --locked --extra browser-smoke
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked playwright install chromium
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_topic_chapters.py
 ```
 
-脚本会上传原创录音 `tests/fixtures/search-and-correction.wav` 并完成真实转写，再验证生成至少两章、改名、调时、拆分、合并、删除、新增、保存恢复以及逐章播放器和转写列表定位。脚本使用独立临时数据目录，不读取预置转写 JSON 或模拟接口。首次运行需要下载 Chromium 与 `tiny.en` 模型。项目服务基于 Python 标准库 `ThreadingHTTPServer`。
+脚本会上传仓库提供的演示录音 `tests/fixtures/search-and-correction.wav` 并完成真实转写，再验证生成至少两章、改名、调时、拆分、合并、删除、新增、保存恢复以及逐章播放器和转写列表定位。脚本使用独立临时数据目录，不读取预置转写 JSON 或模拟接口。首次运行需要下载 Chromium 与 `tiny.en` 模型。项目服务基于 Python 标准库 `ThreadingHTTPServer`。
 
 ### 从转写整理会议行动项
 
-转写完成后，在会议详情的“会议行动项”面板点击“从转写生成候选”。系统会从任务要求和明确承诺中整理候选，并附上对应的转写原文。候选需要人工确认，不会自动写入清单。你可以在添加前修改事项、负责人和截止日期，再勾选要保存的候选并点击“添加所选”。负责人只会从明确的指派表述或带说话人信息的第一人称承诺中推断；转写中出现的完整日期会填入截止日期，相对日期和无法确认的信息请手动补充。
+转写完成后，在会议详情的“会议行动项”面板点击“从转写生成候选”。系统会从任务要求和明确承诺中整理候选，并附上对应的转写原文。候选需要人工确认，不会自动写入清单。你可以在添加前修改事项、负责人和截止日期，再勾选要保存的候选并点击“添加所选”。负责人只会从明确的指派表述或带发言人信息的第一人称承诺中推断；转写中出现的完整日期会填入截止日期，相对日期和无法确认的信息请手动补充。
 
 已保存的行动项包含事项、负责人、可选截止日期、完成状态、来源原文及其音频时间戳。点击来源原文或时间戳可在播放器中跳到对应位置并回听上下文。每条都可编辑、标记完成或删除；你也可以在转写片段中选中文字，点击“添加行动项”创建手工条目。行动项保存在当前会议中，刷新页面或重启工作台后仍可查看。清单可按状态、负责人和截止日期筛选，筛选后的结果可分别导出为 Markdown 或 CSV。
 
@@ -188,30 +192,30 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_topic_chapte
 真实浏览器冒烟脚本会启动本地工作台，上传示例音频并调用 faster-whisper 完成转写，再生成候选、修改负责人、点击来源回听并检查 Markdown 下载内容。首次运行需要安装浏览器依赖并准备 Chromium。
 
 ```bash
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --locked --extra browser-smoke
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_action_items.py
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv sync --locked --extra browser-smoke
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked playwright install chromium
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_action_items.py
 ```
 
 脚本使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型，数据目录和下载目录均为临时目录，不会改动现有会议记录。首次运行会下载 Chromium 和 `tiny.en` 模型，运行时间取决于网络和机器性能。
 
 ### 从转写整理会议决策
 
-转写完成后，在转写列表中选中作出决定的片段，点击“添加决策”，填写决策表述后点击“保存决策”。记录会显示在会议详情的“会议决策”区域，可以编辑决策表述或删除记录。每条决策保留来源片段的时间戳和说话人信息。点击决策记录中的时间戳或原文，可让播放器跳到对应位置并播放原声，便于核对当时语境。决策随会议保存，刷新页面或重启工作台后仍可查看。
+转写完成后，在转写列表中选中作出决定的片段，点击“添加决策”，填写决策表述后点击“保存决策”。记录会显示在会议详情的“会议决策”区域，可以编辑决策表述或删除记录。每条决策保留来源片段的时间戳和发言人信息。点击决策记录中的时间戳或原文，可让播放器跳到对应位置并播放原声，便于核对当时语境。决策随会议保存，刷新页面或重启工作台后仍可查看。
 
 真实音频浏览器冒烟会启动本地工作台和 Chromium，上传录音并使用 faster-whisper 转写，创建多条决策，验证编辑、删除、重启恢复及播放器回听。默认录音是原创演示样例。要验证真实会议，请先准备本地会议录音，并通过 `MTS_SMOKE_AUDIO` 指定文件；中文录音可设置 `MTS_LANGUAGE=zh`。安装浏览器依赖并准备 Chromium 后，运行以下命令。
 
 ```bash
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --locked --extra browser-smoke
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
-UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_decision_log.py
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv sync --locked --extra browser-smoke
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked playwright install chromium
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_decision_log.py
 ```
 
 使用真实会议录音时运行：
 
 ```bash
 MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
-  UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_decision_log.py
+  UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_decision_log.py
 ```
 
 首次运行需要下载 Chromium 和 faster-whisper 模型，耗时取决于网络、录音长度和机器性能。冒烟脚本将会议数据保存在独立临时目录，并在退出时清理。
@@ -227,12 +231,27 @@ MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
 不启动网页时，也可以直接转写文件。以下命令使用仓库内的真实短音频样例：
 
 ```bash
-uv run meeting-transcript-studio \
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-venv"
+export MTS_MODEL_CACHE="$TMPDIR/meeting-transcript-studio-models"
+export MTS_MODEL=tiny.en
+export MTS_LANGUAGE=en
+OUTPUT_DIR="$TMPDIR/meeting-transcript-studio-output"
+
+uv sync --locked
+uv run --locked meeting-transcript-studio \
   --input tests/fixtures/short.wav \
-  --output ./会议记录
+  --output "$OUTPUT_DIR"
+
+for file in transcript.md transcript.txt transcript.srt transcript.vtt transcript.json; do
+  test -s "$OUTPUT_DIR/$file"
+done
+rg -iq 'ask not what your country can do for you' "$OUTPUT_DIR/transcript.txt"
+TRANSCRIPT_JSON="$OUTPUT_DIR/transcript.json" uv run --locked python -c 'import json, os; segments = json.load(open(os.environ["TRANSCRIPT_JSON"], encoding="utf-8")); assert segments and all(segment["text"].strip() for segment in segments); print(f"已核对 {len(segments)} 段有效转写")'
 ```
 
-输出目录会生成 `transcript.md`、`transcript.txt`、`transcript.srt`、`transcript.vtt` 和 `transcript.json`。替换 `--input` 后的路径即可处理自己的音视频文件。
+这条路径先按 `uv.lock` 冷安装，再通过正式 CLI 对仓库内 11 秒英语会议录音调用真实 `tiny.en` 模型，不使用预置转写 JSON 或模拟接口。首次运行需要联网下载模型。成功时会生成 `transcript.md`、`transcript.txt`、`transcript.srt`、`transcript.vtt` 和 `transcript.json`；命令会检查五个文件非空、TXT 中含有 JFK 演讲的 “ask not what your country can do for you”，并确认 JSON 中存在有效片段。替换 `--input` 后的路径即可处理自己的音视频文件。
 
 ## 模型设置
 
@@ -240,7 +259,7 @@ uv run meeting-transcript-studio \
 
 ```bash
 MTS_MODEL=base MTS_MODEL_CACHE=./models MTS_LANGUAGE=zh \
-  uv run meeting-transcript-studio
+  uv run --locked meeting-transcript-studio
 ```
 
 `MTS_MODEL` 可设为 faster-whisper 支持的模型名称，例如 `tiny`、`base`、`small` 或 `medium`。模型越大通常需要更多内存、磁盘空间和转写时间。默认模型缓存在系统临时目录下的 `meeting-transcript-studio/models`。
@@ -250,7 +269,7 @@ MTS_MODEL=base MTS_MODEL_CACHE=./models MTS_LANGUAGE=zh \
 语音识别在本机完成。网页上传时使用系统临时目录处理；转写成功后，工作台会在启动目录下的 `.meeting-transcript-studio/` 保存会议库。每场会议都有独立记录，包含自己的文字稿、译文、校对内容和源录音，供重启后继续搜索、校对、预听和生成摘录。导入其他会议会新增记录并保留已有会议。可通过 `MTS_DATA_DIR` 指定会议库及录音的存储目录：
 
 ```bash
-MTS_DATA_DIR=./会议数据 uv run meeting-transcript-studio
+MTS_DATA_DIR=./会议数据 uv run --locked meeting-transcript-studio
 ```
 
 首次安装依赖和下载模型时需要网络；语音识别在本机运行，不会将录音发送到远程转写服务。翻译是可选的在线功能：只有你选中并提交翻译的片段文字会发送给配置的翻译服务，音视频文件不会发送。使用默认设置时，该服务为 MyMemory。请勿提交不适合发送到第三方服务的敏感内容。
@@ -258,6 +277,6 @@ MTS_DATA_DIR=./会议数据 uv run meeting-transcript-studio
 ## 开发与验证
 
 ```bash
-uv run ruff check .
-uv run pytest -q
+uv run --locked ruff check .
+uv run --locked pytest -q
 ```
