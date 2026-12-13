@@ -1,9 +1,8 @@
 """通过真实浏览器验证批量纠词、重开、字幕导出和命中片段回听。
 
 脚本在临时数据目录中载入随附演示录音及其转写样例，不调用语音识别。
-运行前安装浏览器冒烟依赖并准备 Chromium：
+运行前安装浏览器冒烟依赖，并将 PLAYWRIGHT_BROWSERS_PATH 指向已有 Chromium：
     uv sync --extra browser-smoke
-    uv run playwright install chromium
     uv run python scripts/smoke_terminology_correction.py
 """
 
@@ -252,11 +251,11 @@ def run() -> None:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
         raise RuntimeError(
-            "缺少 Playwright，请运行 `uv sync --extra browser-smoke` 并执行 `uv run playwright install chromium`。"
+            "缺少 Playwright，请运行 `uv sync --extra browser-smoke` 后重试。"
         ) from error
 
     with tempfile.TemporaryDirectory(
-        prefix="meeting-terminology-correction-smoke-", dir=ROOT
+        prefix="meeting-terminology-correction-smoke-"
     ) as temporary:
         temp_dir = Path(temporary)
         data_dir = temp_dir / "meeting-data"
@@ -277,6 +276,22 @@ def run() -> None:
             context = browser.new_context(accept_downloads=True)
             page = context.new_page()
             page.set_default_timeout(30_000)
+            browser_errors: list[str] = []
+            page.on(
+                "console",
+                lambda message: browser_errors.append(f"console.error: {message.text}")
+                if message.type == "error"
+                else None,
+            )
+            page.on("pageerror", lambda error: browser_errors.append(f"pageerror: {error}"))
+            page.on(
+                "response",
+                lambda response: browser_errors.append(
+                    f"HTTP {response.status}: {response.url}"
+                )
+                if response.status >= 500
+                else None,
+            )
             app = start_app(port, environment, log_path)
             try:
                 wait_for_server(app, base_url)
@@ -290,6 +305,7 @@ def run() -> None:
                 verify_reopen_and_audio(page)
                 verify_srt_export(page, downloads_dir)
                 verify_vtt_export(page, downloads_dir)
+                assert not browser_errors, "浏览器或服务端错误：\n" + "\n".join(browser_errors)
             finally:
                 if app.poll() is None:
                     stop_app(app)

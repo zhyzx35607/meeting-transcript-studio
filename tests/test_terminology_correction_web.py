@@ -246,3 +246,158 @@ def test_editing_segment_invalidates_preview_and_keeps_latest_selected_text(
             assert editor.input_value() == "乙方提出建议"
         finally:
             browser.close()
+
+
+def test_replacement_preview_cannot_seek_across_meetings_and_clears_missing_audio(
+    tmp_path: Path,
+) -> None:
+    playwright = pytest.importorskip(
+        "playwright.sync_api", reason="安装 browser-smoke 依赖后运行浏览器纠词验证"
+    )
+    data_dir = tmp_path / "meeting-data"
+    audio_meeting_id = "a" * 32
+    no_audio_meeting_id = "b" * 32
+    audio_meeting_dir = data_dir / "meetings" / audio_meeting_id
+    audio_meeting_dir.mkdir(parents=True)
+    audio_name = f"audio-{audio_meeting_id}.wav"
+    (audio_meeting_dir / audio_name).write_bytes(
+        (Path(__file__).parent / "fixtures" / "short.wav").read_bytes()
+    )
+    (audio_meeting_dir / "transcript.json").write_text(
+        json.dumps(
+            {
+                "segments": [
+                    {"start": 2.0, "end": 4.0, "text": "Aurora 项目已经启动。", "speaker": "林然"}
+                ],
+                "speakers": ["林然"],
+                "speaker_colors": {},
+                "audio_source": audio_name,
+                "audio_duration": 11.0,
+                "meeting_name": "音频搜索会议",
+                "meeting_date": "2026-04-10",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    no_audio_meeting_dir = data_dir / "meetings" / no_audio_meeting_id
+    no_audio_meeting_dir.mkdir(parents=True)
+    (no_audio_meeting_dir / "transcript.json").write_text(
+        json.dumps(
+            {
+                "segments": [
+                    {"start": 1.0, "end": 2.0, "text": "NoAudioMarker 会议记录。", "speaker": "周宁"}
+                ],
+                "speakers": ["周宁"],
+                "speaker_colors": {},
+                "meeting_name": "无录音搜索会议",
+                "meeting_date": "2026-04-11",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _run_real_app(data_dir) as base_url, playwright.sync_playwright() as runtime:
+
+        try:
+            browser = runtime.chromium.launch(headless=True)
+        except playwright.Error as error:
+            pytest.skip(f"未安装 Playwright Chromium：{error}")
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+            page.locator("#meeting-search-meeting option").filter(
+                has_text="音频搜索会议"
+            ).wait_for(state="attached")
+
+            page.locator("#replace-find").fill("乙方")
+            page.locator("#replace-with").fill("合作方")
+            page.locator("#preview-replacement").click()
+            page.wait_for_function(
+                "document.querySelector('#replacement-status').textContent.includes('找到 2 处匹配')"
+            )
+            page.evaluate(
+                "window.__staleReplacementTimestamp = "
+                "document.querySelector('#correction-preview button[data-match-start]')"
+            )
+
+            page.locator("#meeting-search-meeting").select_option(audio_meeting_id)
+            page.locator("#meeting-search-query").fill("Aurora")
+            page.wait_for_function(
+                "document.querySelector('#meeting-search-results').textContent.includes('Aurora')"
+            )
+            page.locator("#meeting-search-results .meeting-search-result").first.wait_for()
+            page.locator("#meeting-search-results .meeting-search-result").first.click()
+            page.wait_for_function(
+                "document.querySelector('#meeting-search-status').textContent.includes('已定位到')"
+            )
+            page.wait_for_function(
+                "document.querySelector('#audio-player').readyState >= 1 "
+                "&& document.querySelector('#audio-player').duration > 5"
+            )
+            assert page.locator("#segment-list .segment").first.inner_text().find("Aurora") >= 0
+
+            stale_click = page.evaluate("""() => {
+                const audio = document.querySelector('#audio-player');
+                audio.pause();
+                audio.currentTime = 5;
+                let prototype = audio;
+                while (prototype && !Object.getOwnPropertyDescriptor(prototype, 'currentTime')) {
+                    prototype = Object.getPrototypeOf(prototype);
+                }
+                const descriptor = Object.getOwnPropertyDescriptor(prototype, 'currentTime');
+                window.__replacementSeekCalls = [];
+                window.__replacementPlayCalls = 0;
+                Object.defineProperty(audio, 'currentTime', {
+                    configurable: true,
+                    get() { return descriptor.get.call(this); },
+                    set(value) {
+                        window.__replacementSeekCalls.push(Number(value));
+                        descriptor.set.call(this, value);
+                    },
+                });
+                const originalPlay = audio.play.bind(audio);
+                audio.play = (...args) => {
+                    window.__replacementPlayCalls += 1;
+                    return originalPlay(...args);
+                };
+                const stale = window.__staleReplacementTimestamp;
+                document.querySelector('#correction-preview').append(stale);
+                stale.click();
+                return {
+                    meetingId: stale.dataset.meetingId,
+                    time: audio.currentTime,
+                    paused: audio.paused,
+                    seekCalls: window.__replacementSeekCalls,
+                    playCalls: window.__replacementPlayCalls,
+                };
+            }""")
+            assert stale_click["meetingId"] == "legacy"
+            assert stale_click["time"] == pytest.approx(5.0, abs=0.1)
+            assert stale_click["paused"] is True
+            assert stale_click["seekCalls"] == []
+            assert stale_click["playCalls"] == 0
+
+            page.locator("#meeting-search-meeting").select_option(no_audio_meeting_id)
+            page.locator("#meeting-search-query").fill("NoAudioMarker")
+            page.wait_for_function(
+                "document.querySelector('#meeting-search-results').textContent.includes('NoAudioMarker')"
+            )
+            page.locator("#meeting-search-results .meeting-search-result").first.wait_for()
+            page.locator("#meeting-search-results .meeting-search-result").first.click()
+            page.wait_for_function(
+                "document.querySelector('#meeting-search-status').textContent.includes('已定位到')"
+            )
+            page.wait_for_function("""() =>
+                !document.querySelector('#audio-player').hasAttribute('src')
+                && !document.querySelector('#video-player').hasAttribute('src')
+                && document.querySelector('#player-card').hidden
+            """)
+            assert page.locator("#player-card").is_hidden()
+            assert page.locator("#audio-player").get_attribute("src") is None
+            assert page.locator("#video-player").get_attribute("src") is None
+        finally:
+            browser.close()
