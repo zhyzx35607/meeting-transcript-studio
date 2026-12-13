@@ -1219,13 +1219,16 @@ function renderSpeakerSummary() {
 }
 
 function calculateSpeakerStats() {
-  const names = [...new Set([...speakers, ...segments.map((segment) => segment.speaker).filter(Boolean)])];
+  const names = [...new Set([
+    ...speakers,
+    ...segments.map((segment) => String(segment.speaker ?? '').trim()).filter(Boolean),
+  ])];
   const totals = new Map(names.map((name) => [name, { speaker: name, count: 0, duration_seconds: 0 }]));
   totals.set(null, { speaker: null, count: 0, duration_seconds: 0 });
   let totalCount = 0;
   let totalDuration = 0;
   for (const segment of segments) {
-    const name = segment.speaker || null;
+    const name = String(segment.speaker ?? '').trim() || null;
     const row = totals.get(name) || { speaker: name, count: 0, duration_seconds: 0 };
     const duration = Math.max(0, Number(segment.end) - Number(segment.start));
     row.count += 1;
@@ -1261,7 +1264,7 @@ speakerSummary.addEventListener('click', (event) => {
   const button = event.target.closest('.speaker-stat-item');
   if (!button) return;
   const speaker = button.dataset.speakerStatUnlabeled === 'true' ? '' : button.dataset.speakerStat;
-  const index = segments.findIndex((segment) => (segment.speaker || '') === speaker);
+  const index = segments.findIndex((segment) => String(segment.speaker ?? '').trim() === speaker);
   if (index < 0) return;
   if (speakerFilter.value !== 'all') speakerFilter.value = 'all';
   if (searchInput.value) {

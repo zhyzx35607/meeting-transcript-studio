@@ -29,7 +29,9 @@ SEGMENTS = [
 
 
 @contextmanager
-def _run_real_app(data_dir: Path) -> Iterator[str]:
+def _run_real_app(
+    data_dir: Path, segments: list[dict[str, object]] | None = None
+) -> Iterator[str]:
     """通过正式 CLI 启动工作台，并用示例 WAV 恢复一场可回听的会议。"""
     data_dir.mkdir(parents=True, exist_ok=True)
     audio_name = "audio-0123456789abcdef0123456789abcdef.wav"
@@ -37,7 +39,7 @@ def _run_real_app(data_dir: Path) -> Iterator[str]:
     (data_dir / "transcript.json").write_text(
         json.dumps(
             {
-                "segments": SEGMENTS,
+                "segments": SEGMENTS if segments is None else segments,
                 "speakers": ["甲方", "乙方"],
                 "speaker_colors": {},
                 "audio_source": audio_name,
@@ -105,13 +107,32 @@ def test_live_app_serves_speaker_stats_for_saved_example(tmp_path: Path) -> None
 
 def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -> None:
     playwright = pytest.importorskip("playwright.sync_api", reason="安装 browser-smoke 依赖后运行浏览器定位验证")
-    with _run_real_app(tmp_path / "meeting-data") as base_url, playwright.sync_playwright() as runtime:
+    segments = [dict(segment) for segment in SEGMENTS]
+    segments[1]["speaker"] = " 乙方 "
+    segments[3]["speaker"] = " 乙方 "
+    with _run_real_app(tmp_path / "meeting-data", segments) as base_url, playwright.sync_playwright() as runtime:
         try:
             browser = runtime.chromium.launch(headless=True)
         except playwright.Error as error:
             pytest.skip(f"未安装 Playwright Chromium：{error}")
         try:
             page = browser.new_page()
+            console_errors = []
+            page_errors = []
+            server_errors = []
+            page.on(
+                "console",
+                lambda message: console_errors.append(message.text)
+                if message.type == "error"
+                else None,
+            )
+            page.on("pageerror", lambda error: page_errors.append(str(error)))
+            page.on(
+                "response",
+                lambda response: server_errors.append(f"{response.status} {response.url}")
+                if response.status >= 500
+                else None,
+            )
             page.goto(base_url)
             page.locator("#segment-list .segment").first.wait_for()
             statistic = page.locator('.speaker-stat-item[data-speaker-stat="乙方"]')
@@ -134,6 +155,9 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             target_segment.wait_for(state="visible")
             page.wait_for_function("window.speakerStatSeekTime !== undefined")
             assert abs(page.evaluate("window.speakerStatSeekTime") - 1) < 0.25
+            assert console_errors == []
+            assert page_errors == []
+            assert server_errors == []
         finally:
             browser.close()
 
