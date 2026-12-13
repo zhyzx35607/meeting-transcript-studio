@@ -9,6 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
+    timeout-minutes: 6
     env:
       UV_HTTP_TIMEOUT: "180"
       UV_HTTP_RETRIES: "10"
