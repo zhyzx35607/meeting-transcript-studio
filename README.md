@@ -219,9 +219,10 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv
 UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv sync --locked --extra browser-smoke
 UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked playwright install chromium
 UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_action_items.py
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_action_items.py --offline
 ```
 
-脚本使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型，数据目录和下载目录均为临时目录，不会改动现有会议记录。首次运行会下载 Chromium 和 `tiny.en` 模型，运行时间取决于网络和机器性能。
+默认脚本使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型；`--offline` 则用脱敏预置转写与真实 WAV，跳过模型下载和 ASR，但仍通过真实 Chromium 页面验证生成、编辑、标记、重启保留、来源定位/播放及 Markdown 下载。两种模式的数据目录和下载目录均为临时目录，不会改动现有会议记录；Markdown 断言会对照持久化 `action_items.json` 中的事项、状态、负责人、来源原文及起止时间戳。
 
 ### 从转写整理会议决策
 

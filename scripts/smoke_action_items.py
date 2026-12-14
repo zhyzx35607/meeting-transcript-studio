@@ -1,16 +1,19 @@
-"""通过真实浏览器验证转写生成行动项、修改负责人、回听和 Markdown 导出。
+"""通过真实浏览器验证行动项生成、修改、回听和 Markdown 导出。
 
-脚本会上传原创 WAV 录音并调用真实转写模型，不使用预置转写稿或模拟接口。
+默认模式会上传原创 WAV 录音并调用真实转写模型；--offline 使用脱敏预置转写稿，
+但仍通过真实 Chromium 页面和 WAV 播放器验证完整流程。
 运行前安装浏览器冒烟依赖并准备 Chromium：
     uv sync --extra browser-smoke
     uv run playwright install chromium
-    uv run python scripts/smoke_action_items.py
+    uv run python scripts/smoke_action_items.py [--offline]
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import os
+import shutil
 import socket
 import subprocess
 import sys
@@ -18,6 +21,7 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -27,8 +31,10 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
+OFFLINE_RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
 SMOKE_ASSIGNEE = "行动项冒烟负责人"
 EDITED_ASSIGNEE = "会议行动项验证人"
+OFFLINE_ACTION_TEXT = "王敏负责在2026年12月20日前提交预算方案。"
 
 
 def unused_port() -> int:
@@ -88,6 +94,37 @@ def transcript_record(base_url: str) -> dict[str, object]:
 def action_items(base_url: str) -> list[dict[str, object]]:
     with urllib.request.urlopen(f"{base_url}/api/action-items?status=all", timeout=10) as response:
         return json.loads(response.read())["items"]
+
+
+def prepare_offline_meeting(data_dir: Path) -> None:
+    data_dir.mkdir(parents=True)
+    audio_name = f"audio-{uuid.uuid4().hex}.wav"
+    shutil.copyfile(OFFLINE_RECORDING, data_dir / audio_name)
+    transcript = {
+        "segments": [
+            {
+                "start": 4.0,
+                "end": 7.0,
+                "text": OFFLINE_ACTION_TEXT,
+                "speaker": "脱敏发言人甲",
+            }
+        ],
+        "chapter_markers": [],
+        "topic_chapters": None,
+        "topic_chapters_generated": False,
+        "speakers": ["脱敏发言人甲"],
+        "speaker_colors": {},
+        "undo_segments": None,
+        "undo_patches": None,
+        "audio_source": audio_name,
+        "audio_duration": 11.0,
+        "meeting_name": "行动项脱敏离线冒烟",
+        "meeting_date": "2026-12-14",
+        "minutes_summary": "",
+    }
+    (data_dir / "transcript.json").write_text(
+        json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
 
 
 def wait_for_transcription(page: Page) -> None:
@@ -198,36 +235,56 @@ def click_source_and_verify_audio(page: Page, item: dict[str, object]) -> None:
     row = page.locator(
         f'#action-items-list .action-item[data-item-id="{item["id"]!s}"]'
     )
+    page.evaluate(
+        """() => {
+          const player = document.querySelector('#audio-player');
+          window.__actionItemSeekTimes = [];
+          player.addEventListener('seeked', () => {
+            window.__actionItemSeekTimes.push(player.currentTime);
+          }, { once: true });
+        }"""
+    )
     row.locator("[data-action-item-seek]").click()
     page.wait_for_function(
-        """expected => {
+        """() => {
           const player = document.querySelector('#audio-player');
-          return Math.abs(player.currentTime - expected) < 1
+          return window.__actionItemSeekTimes?.length > 0
             && !player.paused
             && !document.querySelector('#playback-location').hidden;
         }""",
-        arg=float(item["start"]),
         timeout=15_000,
     )
-    actual = page.locator("#audio-player").evaluate("player => player.currentTime")
-    assert abs(actual - float(item["start"])) < 1, (
-        f"行动项未跳转到对应录音位置：{actual} != {item['start']}"
+    seek_times = page.evaluate("() => window.__actionItemSeekTimes")
+    assert abs(float(seek_times[0]) - float(item["start"])) < 1, (
+        f"行动项未跳转到对应录音位置：{seek_times[0]} != {item['start']}"
     )
     assert page.locator("#playback-location-text").inner_text() == item["source_text"]
 
 
-def verify_markdown_export(page: Page, download_dir: Path, item: dict[str, object]) -> None:
+def verify_markdown_export(
+    page: Page,
+    download_dir: Path,
+    action_items_path: Path,
+    item: dict[str, object],
+) -> None:
+    persisted = json.loads(action_items_path.read_text(encoding="utf-8"))
+    assert persisted == [item], "持久化清单与页面/API 返回的行动项不一致。"
+    persisted_item = persisted[0]
     with page.expect_download(timeout=30_000) as event:
         page.locator("#action-items-export-markdown").click()
     markdown_path = download_dir / "meeting-action-items.md"
     event.value.save_as(markdown_path)
     markdown = markdown_path.read_text(encoding="utf-8")
-    checked = "x" if item.get("status") == "done" else " "
-    assert f"- [{checked}] {item['text']}" in markdown
-    assert str(item["text"]) in markdown
-    assert f"负责人：{item['assignee']}" in markdown
-    assert str(item["source_text"]) in markdown
-    total_seconds = round(float(item["start"]))
+    checked = "x" if persisted_item.get("status") == "done" else " "
+    assert f"- [{checked}] {persisted_item['text']}" in markdown
+    assert str(persisted_item["text"]) in markdown
+    assert f"负责人：{persisted_item['assignee']}" in markdown
+    assert str(persisted_item["source_text"]) in markdown
+    total_seconds = round(float(persisted_item["start"]))
+    hours, remainder = divmod(total_seconds, 3_600)
+    minutes, seconds = divmod(remainder, 60)
+    assert f"{hours:02}:{minutes:02}:{seconds:02}" in markdown
+    total_seconds = round(float(persisted_item["end"]))
     hours, remainder = divmod(total_seconds, 3_600)
     minutes, seconds = divmod(remainder, 60)
     assert f"{hours:02}:{minutes:02}:{seconds:02}" in markdown
@@ -252,9 +309,10 @@ def assert_restored_item(
         assert restored[field] == expected[field], f"服务重启后行动项字段未保留：{field}"
 
 
-def run() -> None:
-    if not RECORDING.is_file():
-        raise FileNotFoundError(f"找不到原创冒烟录音：{RECORDING}")
+def run(offline: bool = False) -> None:
+    recording = OFFLINE_RECORDING if offline else RECORDING
+    if not recording.is_file():
+        raise FileNotFoundError(f"找不到冒烟录音：{recording}")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
@@ -266,10 +324,15 @@ def run() -> None:
         temp_dir = Path(temporary)
         environment = os.environ.copy()
         environment["TMPDIR"] = str(temp_dir)
-        environment["MTS_DATA_DIR"] = str(temp_dir / "meeting-data")
-        environment.setdefault("MTS_MODEL_CACHE", str(temp_dir / "models"))
-        environment["MTS_LANGUAGE"] = "en"
-        environment["MTS_MODEL"] = environment.get("MTS_MODEL", "tiny.en")
+        data_dir = temp_dir / "meeting-data"
+        environment["MTS_DATA_DIR"] = str(data_dir)
+        if offline:
+            prepare_offline_meeting(data_dir)
+        else:
+            environment.setdefault("MTS_MODEL_CACHE", str(temp_dir / "models"))
+            environment["MTS_LANGUAGE"] = "en"
+            environment["MTS_MODEL"] = environment.get("MTS_MODEL", "tiny.en")
+        action_items_path = data_dir / "action_items.json"
         port = unused_port()
         base_url = f"http://127.0.0.1:{port}"
         log_path = temp_dir / "server.log"
@@ -285,15 +348,20 @@ def run() -> None:
             try:
                 wait_for_server(app, base_url)
                 page.goto(base_url, wait_until="networkidle")
-                page.locator("#file-input").set_input_files(RECORDING)
+                if not offline:
+                    page.locator("#file-input").set_input_files(recording)
                 wait_for_transcription(page)
 
                 record = transcript_record(base_url)
                 segments = record["segments"]
-                recognized = " ".join(str(segment["text"]) for segment in segments)
-                assert "Orion will launch in April".casefold() in recognized.casefold(), (
-                    f"真实转写未包含预期原话：{recognized}"
-                )
+                if offline:
+                    assert len(segments) == 1
+                    assert segments[0]["text"] == OFFLINE_ACTION_TEXT
+                else:
+                    recognized = " ".join(str(segment["text"]) for segment in segments)
+                    assert "Orion will launch in April".casefold() in recognized.casefold(), (
+                        f"真实转写未包含预期原话：{recognized}"
+                    )
 
                 item = add_generated_candidate(page, base_url)
                 assert 0 <= int(item["segment_index"]) < len(segments)
@@ -305,7 +373,7 @@ def run() -> None:
                 item = edit_saved_assignee(page, base_url, item)
                 item = mark_item_done(page, base_url, item)
                 click_source_and_verify_audio(page, item)
-                verify_markdown_export(page, downloads, item)
+                verify_markdown_export(page, downloads, action_items_path, item)
 
                 stop_app(app)
                 app = start_app(port, environment, log_path)
@@ -324,7 +392,7 @@ def run() -> None:
                 restored = restored_items[0]
                 assert_restored_item(restored, item)
                 click_source_and_verify_audio(page, restored)
-                verify_markdown_export(page, downloads, restored)
+                verify_markdown_export(page, downloads, action_items_path, restored)
             finally:
                 if app is not None and app.poll() is None:
                     stop_app(app)
@@ -335,8 +403,23 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：真实录音转写、生成候选、修改负责人、标记完成、重启恢复、回听来源片段及 Markdown 导出。")
+    if offline:
+        print(
+            "通过：脱敏离线浏览器冒烟、候选生成、编辑负责人、标记完成、"
+            "重启保留、来源音频跳转播放及持久化 Markdown 导出断言。"
+        )
+    else:
+        print(
+            "通过：真实录音转写、生成候选、修改负责人、标记完成、"
+            "重启恢复、回听来源片段及持久化 Markdown 导出断言。"
+        )
 
 
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--offline",
+        action="store_true",
+        help="使用脱敏预置转写和真实 WAV，通过 Chromium 页面验证而不运行 ASR。",
+    )
+    run(offline=parser.parse_args().offline)
