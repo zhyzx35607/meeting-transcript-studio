@@ -176,7 +176,7 @@ def search_and_check_count(
     results = search_results(base_url, query)
     page.wait_for_function(
         "expected => document.querySelector('#search-count').textContent.trim() === `${expected} 处`",
-        len(results),
+        arg=len(results),
         timeout=30_000,
     )
     result_buttons = page.locator("#search-results button[data-result-index]")
@@ -210,7 +210,7 @@ def choose_search_result(
     )
     page.wait_for_function(
         "offset => Math.abs(document.querySelector('#audio-player').currentTime - offset) < 0.05",
-        offset,
+        arg=offset,
     )
     player.evaluate(
         """audio => {
@@ -234,7 +234,7 @@ def choose_search_result(
           const bounds = row.getBoundingClientRect();
           return bounds.top >= 0 && bounds.bottom <= window.innerHeight;
         }""",
-        segment_index,
+        arg=segment_index,
         timeout=10_000,
     )
     page.wait_for_function(
@@ -242,7 +242,7 @@ def choose_search_result(
           const audio = document.querySelector('#audio-player');
           return !audio.paused && audio.currentTime > target + 0.02;
         }""",
-        expected_start,
+        arg=expected_start,
         timeout=10_000,
     )
     return expected
@@ -343,7 +343,7 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
             )
             page.wait_for_function(
                 "offset => Math.abs(document.querySelector('#audio-player').currentTime - offset) < 0.05",
-                offset,
+                arg=offset,
                 timeout=10_000,
             )
             player.evaluate(
@@ -367,7 +367,7 @@ def verify_search_and_replacement(page: Page, base_url: str) -> list[dict[str, o
                   const audio = document.querySelector('#audio-player');
                   return !audio.paused && audio.currentTime > target + 0.02;
                 }""",
-                expected_start,
+                arg=expected_start,
                 timeout=10_000,
             )
             player.evaluate("audio => audio.pause()")
@@ -490,7 +490,7 @@ def verify_topic_chapters(
     expected_count_after_split = len(generated) + 1
     page.wait_for_function(
         "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
-        expected_count_after_split,
+        arg=expected_count_after_split,
     )
     midpoint = round((edited_start + edited_end) / 2, 2)
     assert float(
@@ -511,7 +511,7 @@ def verify_topic_chapters(
     ).click()
     page.wait_for_function(
         "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
-        len(generated),
+        arg=len(generated),
     )
     merged_title = f"{edited_title} / {edited_title}（续）"
     assert page.locator(
@@ -523,7 +523,7 @@ def verify_topic_chapters(
     ).click()
     page.wait_for_function(
         "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
-        expected_count_after_split,
+        arg=expected_count_after_split,
     )
     page.locator("#save-chapters").click()
     page.wait_for_function(
@@ -548,7 +548,7 @@ def verify_topic_chapters(
             && rows[0]?.querySelector('[data-chapter-field="title"]')?.value === title
             && document.querySelector('#topic-chapter-status').textContent.includes('已载入');
         }""",
-        {"count": expected_count_after_split, "title": merged_title},
+        arg={"count": expected_count_after_split, "title": merged_title},
         timeout=30_000,
     )
     restored = topic_chapters(base_url)
@@ -576,7 +576,7 @@ def verify_topic_chapters(
     ).click()
     page.wait_for_function(
         "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
-        len(saved) - 1,
+        arg=len(saved) - 1,
     )
     recreated_title = f"{deleted_chapter['title']}（重建）"
     page.locator("#new-topic-chapter-title").fill(recreated_title)
@@ -585,7 +585,7 @@ def verify_topic_chapters(
     page.locator("#add-topic-chapter").click()
     page.wait_for_function(
         "count => document.querySelectorAll('#topic-chapter-list .chapter-item').length === count",
-        len(saved),
+        arg=len(saved),
     )
     page.locator("#save-chapters").click()
     page.wait_for_function(
@@ -644,7 +644,7 @@ def verify_topic_chapters(
               const player = document.querySelector('#audio-player');
               return !player.paused && Math.abs(player.currentTime - start) < 0.4;
             }""",
-            {"start": chapter_start},
+            arg={"start": chapter_start},
             timeout=15_000,
         )
         page.wait_for_function(
@@ -654,7 +654,7 @@ def verify_topic_chapters(
               const rect = row.getBoundingClientRect();
               return rect.top >= 0 && rect.bottom <= window.innerHeight;
             }""",
-            {"index": expected_segment_index},
+            arg={"index": expected_segment_index},
             timeout=10_000,
         )
         transcript_row = page.locator(
@@ -698,7 +698,7 @@ def verify_manual_chapter_markers(
     player.evaluate("(player, time) => { player.pause(); player.currentTime = time; }", marker_time)
     page.wait_for_function(
         "time => Math.abs(document.querySelector('#audio-player').currentTime - time) < 0.1",
-        marker_time,
+        arg=marker_time,
         timeout=10_000,
     )
     page.locator("#new-chapter-title").fill("发布安排")
@@ -734,7 +734,7 @@ def verify_manual_chapter_markers(
           const marker = document.querySelector(`#chapter-list [data-marker-id="${id}"]`);
           return marker?.querySelector('[data-chapter-field="title"]')?.value === title;
         }""",
-        {"id": marker_id, "title": "产品发布时间表"},
+        arg={"id": marker_id, "title": "产品发布时间表"},
     )
     wait_for_chapter_markers(
         base_url,
@@ -757,7 +757,7 @@ def verify_manual_chapter_markers(
           const row = document.querySelector(`#chapter-list [data-marker-id="${id}"]`);
           return Number(row?.querySelector('[data-chapter-field="time"]')?.value) === time;
         }""",
-        {"id": marker_id, "time": adjusted_time},
+        arg={"id": marker_id, "time": adjusted_time},
     )
     wait_for_chapter_markers(
         base_url,
@@ -777,7 +777,7 @@ def verify_manual_chapter_markers(
             && document.querySelector('#chapter-list [data-marker-id] [data-chapter-field="title"]')?.value === title
             && Number(document.querySelector('#chapter-list [data-marker-id] [data-chapter-field="time"]')?.value) === time;
         }""",
-        {"id": marker_id, "title": "产品发布时间表", "time": adjusted_time},
+        arg={"id": marker_id, "title": "产品发布时间表", "time": adjusted_time},
     )
     remaining_markers = wait_for_chapter_markers(
         base_url,
@@ -791,7 +791,7 @@ def verify_manual_chapter_markers(
           return row?.querySelector('[data-chapter-field="title"]')?.value === title
             && Number(row?.querySelector('[data-chapter-field="time"]')?.value) === time;
         }""",
-        {"id": marker_id, "title": "产品发布时间表", "time": adjusted_time},
+        arg={"id": marker_id, "title": "产品发布时间表", "time": adjusted_time},
         timeout=30_000,
     )
     restored_markers = chapter_markers(base_url)
@@ -810,7 +810,7 @@ def verify_manual_chapter_markers(
             && row?.classList.contains('is-playing')
             && start <= time && time <= end;
         }""",
-        {
+        arg={
             "time": adjusted_time,
             "start": segment_start,
             "end": segment_end,
@@ -889,7 +889,7 @@ def verify_speaker_labels_filter_replay_rename(page: Page, base_url: str) -> Non
                 && document.querySelector('#playback-speaker-name').textContent === speaker
                 && document.querySelector('#playback-location-text').textContent === text;
             }""",
-            {"speaker": name, "text": str(original[index]["text"])},
+            arg={"speaker": name, "text": str(original[index]["text"])},
             timeout=15_000,
         )
         assert abs(
