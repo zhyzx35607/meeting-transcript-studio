@@ -1,0 +1,176 @@
+"""发言人筛选 TXT 导出的 HTTP 持久化验证。"""
+
+from __future__ import annotations
+
+import json
+import threading
+from collections.abc import Iterator
+from contextlib import contextmanager
+from http.client import HTTPMessage
+from http.server import ThreadingHTTPServer
+from pathlib import Path
+from urllib.error import HTTPError
+from urllib.parse import unquote
+from urllib.request import Request, urlopen
+
+from meeting_transcript_studio.web import TranscriptRequestHandler
+
+
+@contextmanager
+def _serve_record(path: Path) -> Iterator[str]:
+    server = ThreadingHTTPServer(("127.0.0.1", 0), TranscriptRequestHandler)
+    server.transcript_path = path
+    server.transcript_lock = threading.RLock()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    try:
+        yield f"http://127.0.0.1:{server.server_port}"
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+def _post_export(url: str, payload: dict[str, object]) -> tuple[str, HTTPMessage]:
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=10) as response:
+        return response.read().decode("utf-8"), response.headers
+
+
+def _assert_bad_request(url: str, payload: dict[str, object], expected_detail: str) -> None:
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urlopen(request, timeout=10) as response:
+            response.read()
+    except HTTPError as error:
+        assert error.code == 400
+        response = json.loads(error.read().decode("utf-8"))
+        assert isinstance(response.get("error"), str)
+        assert expected_detail in response["error"]
+    else:
+        raise AssertionError("Invalid speaker export request should return HTTP 400")
+
+
+def test_txt_export_filters_persisted_segments_and_uses_safe_unicode_filename(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "meeting_date": "2026-12-14",
+                "segments": [
+                    {
+                        "start": 63.25,
+                        "end": 68.5,
+                        "text": "确认新版本周五发布。",
+                        "speaker": "林然（产品）",
+                    },
+                    {
+                        "start": 70.0,
+                        "end": 74.0,
+                        "text": "研发团队提交测试结果。",
+                        "speaker": "周宁",
+                    },
+                    {"start": 75.0, "end": 76.0, "text": "开场补充。", "speaker": None},
+                    {"start": 77.0, "end": 78.0, "text": "未标注的结尾。"},
+                    {
+                        "start": 91.125,
+                        "end": 92.0,
+                        "text": "我再补充一项。",
+                        "speaker": "林然（产品）",
+                    },
+                    {
+                        "start": 93.0,
+                        "end": 94.0,
+                        "text": "恶意标签测试。",
+                        "speaker": "赵敏\r\nX-Injected: forged",
+                    },
+                ],
+                "speakers": ["林然（产品）", "周宁", "赵敏\r\nX-Injected: forged"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        content, headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "txt", "speaker": "林然（产品）"},
+        )
+        _, hostile_headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "txt", "speaker": "赵敏\r\nX-Injected: forged"},
+        )
+
+    assert content.splitlines() == [
+        "[00:01:03:250–00:01:08:500] 林然（产品）：确认新版本周五发布。",
+        "[00:01:31:125–00:01:32:000] 林然（产品）：我再补充一项。",
+    ]
+    disposition = headers["Content-Disposition"]
+    assert "attachment" in disposition
+    assert "filename*=UTF-8''" in disposition
+    encoded_filename = disposition.split("filename*=UTF-8''", 1)[1]
+    readable_filename = unquote(encoded_filename)
+    assert "林然（产品）" in readable_filename
+    assert readable_filename.endswith(".txt")
+    assert "\r" not in readable_filename and "\n" not in readable_filename
+    assert "\r" not in disposition and "\n" not in disposition
+    assert headers.get_all("X-Injected") is None
+
+    hostile_disposition = hostile_headers["Content-Disposition"]
+    hostile_filename = unquote(
+        hostile_disposition.split("filename*=UTF-8''", 1)[1]
+    )
+    assert "赵敏" in hostile_filename
+    assert "\r" not in hostile_filename and "\n" not in hostile_filename
+    assert "\r" not in hostile_disposition and "\n" not in hostile_disposition
+    assert hostile_headers.get_all("X-Injected") is None
+
+
+def test_txt_export_rejects_empty_unknown_and_unlabelled_speakers(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "segments": [
+                    {"start": 0, "end": 1, "text": "已标注发言。", "speaker": "林然"},
+                    {"start": 1, "end": 2, "text": "未标注发言。", "speaker": None},
+                ],
+                "speakers": ["林然"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        url = f"{base_url}/api/export"
+        _assert_bad_request(url, {"format": "txt", "speaker": "   "}, "发言人")
+        _assert_bad_request(url, {"format": "txt", "speaker": "不存在的人"}, "发言人")
+
+        transcript_path.write_text(
+            json.dumps(
+                {
+                    "meeting_name": "无发言人标注的评审",
+                    "segments": [{"start": 0, "end": 1, "text": "尚未标注的发言。"}],
+                    "speakers": [],
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+        _assert_bad_request(url, {"format": "txt", "speaker": "林然"}, "发言人")
