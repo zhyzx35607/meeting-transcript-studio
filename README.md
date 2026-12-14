@@ -339,7 +339,7 @@ uv sync --locked --extra browser-smoke
 uv run --locked python scripts/smoke_ci_transcript_recovery.py
 ```
 
-其中恢复冒烟会通过真实浏览器检查会议打开、行动项生成与编辑、状态更新、服务重启后的数据恢复、来源音频定位及 Markdown 导出，并断言没有浏览器错误或 HTTP 5xx。脚本输出的证据目录包含本次完整差异；运行前后还需保存下方 CI 检查命令的终端日志，并单独核对该完整提交 SHA 的 GitHub Actions 状态。若要检查会议详情、转写与发言统计入口的恢复，可使用前文的 `scripts/smoke_meeting_view_recovery.sh` 命令。
+其中恢复冒烟会先在跨会议搜索框输入脱敏转写内容，再点击搜索结果打开已保存会议；随后通过真实浏览器检查行动项生成与编辑、状态更新、服务重启后的数据恢复、来源音频定位及 Markdown 导出，并断言没有浏览器错误或 HTTP 5xx。脚本输出的证据目录包含页面操作与核验记录、相对 `origin/main` 的完整差异、截图、服务日志和导出文件；运行前后还需保存下方 CI 检查命令的终端日志，并单独核对该完整提交 SHA 的 GitHub Actions 状态。若要检查会议详情、转写与发言统计入口的恢复，可使用前文的 `scripts/smoke_meeting_view_recovery.sh` 命令。
 
 以上检查也可在已安装项目依赖的环境中分别运行：
 

@@ -9,6 +9,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import os
 import subprocess
@@ -35,33 +36,74 @@ def git_output(*arguments: str) -> str:
     return result.stdout.strip()
 
 
-def capture_diff(evidence_dir: Path) -> None:
-    if git_output("status", "--porcelain"):
-        tracked = subprocess.run(
-            ["git", "diff", "--binary", "HEAD"],
+def capture_diff(evidence_dir: Path) -> tuple[str, str]:
+    base = git_output("merge-base", "HEAD", "origin/main")
+    base_sha = git_output("rev-parse", base)
+    tracked = subprocess.run(
+        ["git", "diff", "--binary", base],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    )
+    diff_parts = [tracked.stdout]
+    untracked_result = subprocess.run(
+        ["git", "ls-files", "--others", "--exclude-standard", "-z"],
+        cwd=ROOT,
+        check=True,
+        capture_output=True,
+    )
+    untracked_paths = untracked_result.stdout.split(b"\0")
+    for raw_path in untracked_paths:
+        if not raw_path:
+            continue
+        relative_path = os.fsdecode(raw_path)
+        untracked = subprocess.run(
+            ["git", "diff", "--binary", "--no-index", "/dev/null", relative_path],
             cwd=ROOT,
-            check=True,
+            check=False,
             capture_output=True,
         )
-        diff = tracked.stdout
-        untracked_paths = git_output("ls-files", "--others", "--exclude-standard").splitlines()
-        for relative_path in untracked_paths:
-            untracked = subprocess.run(
-                ["git", "diff", "--binary", "--no-index", "/dev/null", relative_path],
-                cwd=ROOT,
-                check=False,
-                capture_output=True,
+        if untracked.returncode not in {0, 1}:
+            raise RuntimeError(
+                f"采集未跟踪文件差异失败：{relative_path}: "
+                f"{untracked.stderr.decode(errors='replace')}"
             )
-            diff += untracked.stdout
-    else:
-        committed = subprocess.run(
-            ["git", "show", "--format=", "--binary", "HEAD"],
-            cwd=ROOT,
-            check=True,
-            capture_output=True,
-        )
-        diff = committed.stdout
-    (evidence_dir / "changes.diff").write_bytes(diff)
+        diff_parts.append(untracked.stdout)
+    diff = b"\n".join(part.rstrip(b"\n") for part in diff_parts if part)
+    diff_path = evidence_dir / "changes.diff"
+    diff_path.write_bytes(diff + (b"\n" if diff else b""))
+    return base_sha, hashlib.sha256(diff_path.read_bytes()).hexdigest()
+
+
+def capture_prior_logs(evidence_dir: Path) -> list[str]:
+    source_dir = os.environ.get("MTS_RECOVERY_BEFORE_LOG_DIR")
+    if not source_dir:
+        return []
+    source = Path(source_dir).resolve()
+    if not source.is_dir():
+        raise FileNotFoundError(f"修复前日志目录不存在：{source}")
+    destination = evidence_dir / "before-logs"
+    destination.mkdir()
+    copied: list[str] = []
+    for path in sorted(source.glob("*.log")):
+        content = path.read_text(encoding="utf-8", errors="replace")
+        content = content.replace(str(ROOT), "[项目根目录]")
+        content = content.replace(str(source.parent), "[临时目录]")
+        (destination / path.name).write_text(content, encoding="utf-8")
+        copied.append(f"before-logs/{path.name}")
+    return copied
+
+
+def write_metadata(evidence_dir: Path, metadata: dict[str, object]) -> None:
+    (evidence_dir / "metadata.json").write_text(
+        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
+
+
+def redact_local_paths(value: str, temporary_root: Path) -> str:
+    return value.replace(str(ROOT), "[项目根目录]").replace(
+        str(temporary_root), "[临时目录]"
+    )
 
 
 def main() -> None:
@@ -77,6 +119,10 @@ def main() -> None:
         "started_at": started_at,
         "head_sha": git_output("rev-parse", "HEAD"),
         "branch": git_output("branch", "--show-current"),
+        "diff_base_ref": "origin/main",
+        "diff_base_sha": None,
+        "diff_sha256": None,
+        "before_logs": [],
         "workflow": ".github/workflows/ci.yml",
         "github_actions": {
             "status": "not verified locally; verify this exact head SHA before acceptance",
@@ -91,33 +137,32 @@ def main() -> None:
             ),
         },
     }
-    (evidence_dir / "metadata.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
-    capture_diff(evidence_dir)
     log_path = evidence_dir / "recovery-smoke.log"
+    write_metadata(evidence_dir, metadata)
     try:
+        metadata["before_logs"] = capture_prior_logs(evidence_dir)
+        metadata["diff_base_sha"], metadata["diff_sha256"] = capture_diff(evidence_dir)
+        write_metadata(evidence_dir, metadata)
         with (
             log_path.open("w", encoding="utf-8") as log_file,
             redirect_stdout(log_file),
             redirect_stderr(log_file),
         ):
             run(offline=True, evidence_dir=evidence_dir)
-    except BaseException:
+    except BaseException as error:
         with log_path.open("a", encoding="utf-8") as log_file:
-            traceback.print_exc(file=log_file)
+            log_file.write(redact_local_paths(traceback.format_exc(), temp_root))
         metadata["status"] = "failed"
-        metadata["finished_at"] = datetime.now(UTC).isoformat()
-        (evidence_dir / "metadata.json").write_text(
-            json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        metadata["failure"] = redact_local_paths(
+            f"{type(error).__name__}: {error}", temp_root
         )
+        metadata["finished_at"] = datetime.now(UTC).isoformat()
+        write_metadata(evidence_dir, metadata)
         print(f"恢复冒烟失败；完整证据保留在：{evidence_dir}", file=sys.stderr)
         raise
     metadata["status"] = "passed"
     metadata["finished_at"] = datetime.now(UTC).isoformat()
-    (evidence_dir / "metadata.json").write_text(
-        json.dumps(metadata, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
-    )
+    write_metadata(evidence_dir, metadata)
     print(f"恢复冒烟通过；证据目录：{evidence_dir}")
 
 

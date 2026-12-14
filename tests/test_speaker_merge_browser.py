@@ -324,15 +324,26 @@ def test_speaker_merge_browser_workflow_persists_across_refresh_and_restart(
             target_stat = page.locator('.speaker-stat-item[data-speaker-stat="发言人乙"]')
             assert "轮次 3" in target_stat.inner_text()
             assert "时长 3.90秒" in target_stat.inner_text()
+            page.locator("#audio-player").evaluate(
+                """player => {
+                  player.dataset.statSeekedTime = '';
+                  player.addEventListener('seeked', () => {
+                    player.dataset.statSeekedTime = String(player.currentTime);
+                  }, { once: true });
+                }"""
+            )
             target_stat.click()
             page.wait_for_function(
                 """() => {
                   const player = document.querySelector('#audio-player');
                   const row = document.querySelector('#segment-list .segment[data-index="0"]');
-                  return Math.abs(player.currentTime - 0.25) < 0.1
+                  return player.dataset.statSeekedTime !== ''
                     && row?.classList.contains('is-stat-target');
                 }"""
             )
+            assert float(
+                page.locator("#audio-player").get_attribute("data-stat-seeked-time") or "nan"
+            ) == pytest.approx(0.25, abs=0.1)
 
             page.locator("#export-format").select_option("json")
             with page.expect_download() as download_info:
