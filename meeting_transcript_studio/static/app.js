@@ -76,6 +76,8 @@ const translateSelectedButton = document.querySelector('#translate-selected');
 const selectAllTranslationButton = document.querySelector('#select-all-for-translation');
 const exportBilingualButton = document.querySelector('#export-bilingual');
 const speakerFilter = document.querySelector('#speaker-filter');
+const speakerExportButton = document.querySelector('#speaker-export');
+const speakerExportStatus = document.querySelector('#speaker-export-status');
 const speakerSummary = document.querySelector('#speaker-summary');
 const speakerNameInput = document.querySelector('#new-speaker-name');
 const addSpeakerButton = document.querySelector('#add-speaker');
@@ -131,6 +133,8 @@ let speakerMergeRequestId = 0;
 let speakerMergePreviewData = null;
 let speakerMergeLoading = false;
 let speakerMergeSaving = false;
+let speakerExporting = false;
+let speakerExportStatusMessage = '';
 const speakerColorPalette = ['#C96F57', '#4F7C91', '#8B6EAD', '#7B8E46', '#B2783D', '#4D8A78', '#B15F82', '#6B75A8'];
 let actionItems = [];
 let decisions = [];
@@ -1156,6 +1160,48 @@ function restoreSpeakerColors(value) {
   });
 }
 
+function setSpeakerExportStatus(message, isError = false) {
+  speakerExportStatusMessage = message;
+  speakerExportStatus.textContent = message;
+  speakerExportStatus.classList.toggle('error', isError);
+  setStatus(message, isError);
+}
+
+function clearSpeakerExportStatus() {
+  const previousMessage = speakerExportStatusMessage;
+  speakerExportStatusMessage = '';
+  speakerExportStatus.textContent = '';
+  speakerExportStatus.classList.remove('error');
+  if (previousMessage && statusBox.textContent === previousMessage) setStatus('');
+}
+
+function updateSpeakerExportControls(announce = false) {
+  const namedSpeakers = speakers.filter((name) => typeof name === 'string' && name.trim());
+  const filterValue = speakerFilter.value || 'all';
+  const selectedSpeaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
+  const canExport = namedSpeakers.includes(selectedSpeaker);
+  speakerExportButton.disabled = !canExport || speakerExporting;
+
+  let message = '';
+  if (filterValue === 'unlabeled') {
+    message = '未标注片段没有发言人信息，无法按发言人导出。';
+  } else if (!namedSpeakers.length) {
+    message = '暂无已标注发言人，请先添加发言人后再导出。';
+  } else if (!canExport) {
+    message = '请选择一位具体发言人，再导出该发言人的 TXT。';
+  }
+
+  if (message) {
+    speakerExportStatus.textContent = message;
+    speakerExportStatus.classList.remove('error');
+    if (announce || !statusBox.textContent || statusBox.textContent === speakerExportStatusMessage) {
+      setSpeakerExportStatus(message);
+    }
+  } else {
+    clearSpeakerExportStatus();
+  }
+}
+
 function renderSpeakerControls() {
   const previousFilter = speakerFilter.value || 'all';
   const previousBulkSpeaker = bulkSpeaker.value;
@@ -1172,6 +1218,7 @@ function renderSpeakerControls() {
   speakerFilter.value = [...speakerFilter.options].some((option) => option.value === previousFilter)
     ? previousFilter
     : 'all';
+  updateSpeakerExportControls();
 
   speakerList.replaceChildren();
   speakers.forEach((name) => {
@@ -2852,6 +2899,7 @@ searchInput.addEventListener('input', () => {
 speakerFilter.addEventListener('change', () => {
   updateSearchVisibility();
   filterSearchResultsBySpeaker();
+  updateSpeakerExportControls(true);
 });
 function updateSearchVisibility() {
   const query = searchInput.value.trim().toLocaleLowerCase();
@@ -3625,6 +3673,7 @@ document.querySelector('#copy-all').addEventListener('click', async () => {
 });
 
 document.querySelector('.export-button').addEventListener('click', exportTranscript);
+speakerExportButton.addEventListener('click', exportSpeakerTranscript);
 
 chapterList.addEventListener('click', (event) => {
   const button = event.target.closest('[data-chapter-action="seek"]');
@@ -3778,6 +3827,81 @@ function setTranslationStatus(message, isError = false) {
 
 function translationLanguageName(code) {
   return ({ en: '英语', zh: '简体中文', 'zh-CN': '简体中文', ja: '日语', ko: '韩语', fr: '法语', de: '德语', es: '西班牙语' })[code] || code;
+}
+
+function sanitizeSpeakerExportFilename(value, fallback) {
+  const filename = String(value || '')
+    .replace(/[\u0000-\u001f\u007f/\\:*?"<>|]/g, '_')
+    .replace(/^\.+/, '')
+    .trim()
+    .replace(/[. ]+$/, '')
+    .slice(0, 160);
+  return filename || fallback;
+}
+
+function speakerExportFilename(response, speaker) {
+  const fallback = sanitizeSpeakerExportFilename(`${speaker}-transcript.txt`, 'speaker-transcript.txt');
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const encodedFilename = disposition.match(/(?:^|;)\s*filename\*\s*=\s*([^;]+)/i)?.[1];
+  if (encodedFilename) {
+    const encodedValue = encodedFilename.trim().replace(/^"|"$/g, '');
+    const encodedParts = encodedValue.match(/^([^']*)'[^']*'(.*)$/);
+    if (encodedParts?.[1].toLowerCase() === 'utf-8') {
+      try {
+        return sanitizeSpeakerExportFilename(decodeURIComponent(encodedParts[2]), fallback);
+      } catch {
+      }
+    }
+  }
+
+  const plainFilename = disposition.match(/(?:^|;)\s*filename\s*=\s*("(?:\\.|[^"])*"|[^;]+)/i)?.[1];
+  if (plainFilename) {
+    const unquoted = plainFilename.trim().replace(/^"|"$/g, '').replace(/\\(.)/g, '$1');
+    return sanitizeSpeakerExportFilename(unquoted, fallback);
+  }
+  return fallback;
+}
+
+async function exportSpeakerTranscript() {
+  const filterValue = speakerFilter.value || 'all';
+  const speaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
+  if (!speaker || !speakers.includes(speaker)) {
+    updateSpeakerExportControls(true);
+    return;
+  }
+
+  speakerExporting = true;
+  speakerExportButton.disabled = true;
+  setSpeakerExportStatus(`正在导出“${speaker}”的 TXT…`);
+  try {
+    await saveCurrentTranscript();
+    const response = await fetch('/api/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ format: 'txt', speaker }),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.detail || result.error || '按发言人导出失败，请重试。');
+    }
+    const blob = await response.blob();
+    const filename = speakerExportFilename(response, speaker);
+    downloadUrl(URL.createObjectURL(blob), filename, true);
+    if (speakerFilter.value === `speaker:${speaker}`) {
+      setSpeakerExportStatus(`已导出“${speaker}”的 TXT。`);
+    }
+  } catch (error) {
+    const message = error.message || '按发言人导出失败，请重试。';
+    if (speakerFilter.value === `speaker:${speaker}`) setSpeakerExportStatus(message, true);
+    else setStatus(message, true);
+  } finally {
+    speakerExporting = false;
+    if (speakerFilter.value === `speaker:${speaker}`) {
+      speakerExportButton.disabled = !speakers.includes(speaker);
+    } else {
+      updateSpeakerExportControls();
+    }
+  }
 }
 
 async function exportTranscript() {

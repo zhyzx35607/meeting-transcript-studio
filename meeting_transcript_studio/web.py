@@ -1480,9 +1480,46 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             format_name = request.get("format")
             if format_name == "md":
                 format_name = "markdown"
-            segments = self._load_record()["segments"]
-            if not segments:
-                segments = self._validated_segments(request.get("segments", []))
+            speaker_export = "speaker" in request
+            speaker_filename: str | None = None
+            if speaker_export:
+                requested_speaker = request.get("speaker")
+                if not isinstance(requested_speaker, str) or not requested_speaker.strip():
+                    raise ValueError("请指定要导出的发言人姓名")
+                speaker = requested_speaker.strip()
+                try:
+                    speaker.encode("utf-8")
+                except UnicodeEncodeError as error:
+                    raise ValueError("发言人姓名包含无效字符，请重新选择") from error
+                if format_name != "txt":
+                    raise ValueError("按发言人导出仅支持 TXT 格式，请选择 TXT")
+
+                saved_segments = self._load_record()["segments"]
+                if not saved_segments:
+                    raise ValueError("没有已保存的转写片段，请先保存转写后再导出")
+                actual_speakers = {
+                    segment["speaker"].strip()
+                    for segment in saved_segments
+                    if isinstance(segment.get("speaker"), str) and segment["speaker"].strip()
+                }
+                if speaker not in actual_speakers:
+                    raise ValueError("未找到该发言人的转写片段，请检查姓名后重试")
+                segments = [
+                    segment
+                    for segment in saved_segments
+                    if isinstance(segment.get("speaker"), str)
+                    and segment["speaker"].strip() == speaker
+                ]
+                if not segments:
+                    raise ValueError("该发言人没有可导出的转写片段，请先保存转写内容")
+
+                safe_speaker = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', "_", speaker)
+                safe_speaker = safe_speaker.strip(" .")[:120].rstrip(" .") or "speaker"
+                speaker_filename = f"{safe_speaker}-transcript.txt"
+            else:
+                segments = self._load_record()["segments"]
+                if not segments:
+                    segments = self._validated_segments(request.get("segments", []))
             if format_name not in {"markdown", "txt", "srt", "vtt", "json"}:
                 raise ValueError("请提供转写片段和有效的导出格式")
             content = render_export(segments, format_name)
@@ -1496,7 +1533,14 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 "json": "application/json; charset=utf-8",
             }
             self.send_header("Content-Type", content_types[format_name])
-            self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
+            if speaker_filename is not None:
+                self.send_header(
+                    "Content-Disposition",
+                    'attachment; filename="speaker-transcript.txt"; '
+                    f"filename*=UTF-8''{quote(speaker_filename, safe='')}",
+                )
+            else:
+                self.send_header("Content-Disposition", f'attachment; filename="{filename}"')
             self.send_header("Content-Length", str(len(content.encode("utf-8"))))
             self.send_header("X-Content-Type-Options", "nosniff")
             self.end_headers()
