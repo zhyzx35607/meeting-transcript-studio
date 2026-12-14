@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 import json
 import math
 import mimetypes
@@ -73,7 +74,7 @@ from .selected_audio_clips import (
 )
 from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
-from .speaker_names import rename_speaker_segments, rename_speakers
+from .speaker_names import merge_speakers, rename_speaker_segments, rename_speakers
 from .speaker_stats import summarize_speaker_stats
 from .terminology_correction import (
     apply_selected_replacements,
@@ -483,6 +484,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._export_minutes()
         elif path == "/api/speakers/rename":
             self._rename_speakers()
+        elif path == "/api/speakers/merge/preview":
+            self._preview_speaker_merge()
+        elif path == "/api/speakers/merge":
+            self._merge_speakers()
         elif path == "/api/topic-chapters":
             self._save_topic_chapters()
         elif path == "/api/chapter-markers":
@@ -995,6 +1000,152 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, f"发言人改名失败：{error}")
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存发言人改名失败：{error}")
+
+    def _preview_speaker_merge(self) -> None:
+        try:
+            request = self._read_json_request()
+            source, target = self._validated_speaker_merge(request)
+            with self.server.transcript_lock:
+                record = self._load_record()
+                _segments, _ = merge_speakers(
+                    record["segments"], record["speakers"], source, target
+                )
+                affected_segments = [
+                    {
+                        "index": index,
+                        "start": segment.get("start"),
+                        "end": segment.get("end"),
+                        "text": segment.get("text", ""),
+                        "speaker": segment.get("speaker"),
+                    }
+                    for index, segment in enumerate(record["segments"])
+                    if segment.get("speaker") == source
+                ]
+                source_stats = next(
+                    row
+                    for row in summarize_speaker_stats(
+                        record["segments"], record["speakers"]
+                    )
+                    if row["speaker"] == source
+                )
+                preview_token = self._speaker_merge_fingerprint(record, source, target)
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "source": source,
+                    "target": target,
+                    "preview_token": preview_token,
+                    "affected_segments": affected_segments,
+                    "count": source_stats["count"],
+                    "duration_seconds": source_stats["duration_seconds"],
+                },
+            )
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"合并预览请求无效：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"读取合并预览失败：{error}")
+
+    def _merge_speakers(self) -> None:
+        try:
+            request = self._read_json_request()
+            source, target = self._validated_speaker_merge(request)
+            preview_token = request.get("preview_token")
+            if not isinstance(preview_token, str) or not preview_token:
+                raise ValueError("请先预览合并内容")
+            with self.server.transcript_lock:
+                record = self._load_record()
+                if preview_token != self._speaker_merge_fingerprint(record, source, target):
+                    self._send_error(
+                        HTTPStatus.CONFLICT,
+                        "会议内容在预览后已变化，请重新预览合并内容。",
+                    )
+                    return
+
+                segments, speakers = merge_speakers(
+                    record["segments"], record["speakers"], source, target
+                )
+                action_items_path = self._action_items_path()
+                decisions_path = self._decisions_path()
+                paths = (self.server.transcript_path, action_items_path, decisions_path)
+                originals = {
+                    path: path.read_bytes() if path.exists() else None for path in paths
+                }
+
+                record["segments"] = segments
+                record["speakers"] = speakers
+                if record["undo_segments"] is not None:
+                    record["undo_segments"] = rename_speaker_segments(
+                        record["undo_segments"], {source: target}
+                    )
+                colors = record["speaker_colors"]
+                merged_colors = {
+                    name: color for name, color in colors.items() if name != source
+                }
+                if target not in merged_colors and source in colors:
+                    merged_colors[target] = colors[source]
+                record["speaker_colors"] = normalize_speaker_colors(
+                    merged_colors, speakers
+                )
+                try:
+                    items = rename_speaker_references(
+                        action_items_path, {source: target}
+                    )
+                    decisions = rename_decision_speakers(
+                        decisions_path, {source: target}
+                    )
+                    self._save_record(record)
+                except (OSError, TypeError, ValueError):
+                    for path, contents in originals.items():
+                        _restore_file(path, contents)
+                    raise
+
+            self._send_json(
+                HTTPStatus.OK,
+                {
+                    "segments": segments,
+                    "speakers": speakers,
+                    "speaker_colors": record["speaker_colors"],
+                    "speaker_summary": summarize_speakers(segments, speakers),
+                    "speaker_stats": summarize_speaker_stats(segments, speakers),
+                    "action_items": items,
+                    "decisions": decisions,
+                },
+            )
+        except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"发言人合并失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"保存发言人合并失败：{error}")
+
+    @staticmethod
+    def _validated_speaker_merge(request: dict[str, object]) -> tuple[str, str]:
+        source = request.get("source")
+        target = request.get("target")
+        if not isinstance(source, str) or not isinstance(target, str):
+            raise TypeError("发言人和目标发言人必须是文字")
+        source = source.strip()
+        target = target.strip()
+        if not source or not target:
+            raise ValueError("请选择要合并的发言人和目标发言人")
+        if source == target:
+            raise ValueError("要合并的发言人与目标发言人不能相同")
+        return source, target
+
+    def _speaker_merge_fingerprint(
+        self, record: dict[str, object], source: str, target: str
+    ) -> str:
+        snapshot = {
+            "meeting_id": self.server.meeting_id,
+            "source": source,
+            "target": target,
+            "segments": record["segments"],
+            "speakers": record["speakers"],
+            "speaker_colors": record["speaker_colors"],
+            "undo_segments": record["undo_segments"],
+        }
+        serialized = json.dumps(
+            snapshot, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+        ).encode("utf-8")
+        return hashlib.sha256(serialized).hexdigest()
 
     def _topic_chapters(self) -> None:
         try:
