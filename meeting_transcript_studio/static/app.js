@@ -127,6 +127,8 @@ const speakerColors = {};
 let speakerStats = null;
 let speakerMergeRequestId = 0;
 let speakerMergePreviewData = null;
+let speakerMergeLoading = false;
+let speakerMergeSaving = false;
 const speakerColorPalette = ['#C96F57', '#4F7C91', '#8B6EAD', '#7B8E46', '#B2783D', '#4D8A78', '#B15F82', '#6B75A8'];
 let actionItems = [];
 let decisions = [];
@@ -1142,6 +1144,9 @@ function restoreSpeakerColors(value) {
 function renderSpeakerControls() {
   const previousFilter = speakerFilter.value || 'all';
   const previousBulkSpeaker = bulkSpeaker.value;
+  const previousMergeSource = speakerMergeSource.value;
+  const previousMergeTarget = speakerMergeTarget.value;
+  const mergeSpeakers = [...new Set(speakers.filter((name) => typeof name === 'string' && name.trim()))];
   const renameDrafts = new Map([...speakerList.querySelectorAll('[data-original-speaker]')]
     .map((input) => [input.dataset.originalSpeaker, input.value]));
   speakerFilter.replaceChildren(
@@ -1186,9 +1191,164 @@ function renderSpeakerControls() {
   }
   if (speakers.includes(previousBulkSpeaker)) bulkSpeaker.value = previousBulkSpeaker;
   applySpeakerButton.disabled = !speakers.length || !bulkSpeaker.value || !selectedSpeakerSegments.size;
+
+  speakerMergeSource.replaceChildren(speakerOption('', '选择发言人'));
+  speakerMergeTarget.replaceChildren(speakerOption('', '选择目标发言人'));
+  mergeSpeakers.forEach((name) => {
+    speakerMergeSource.append(speakerOption(name, name));
+    speakerMergeTarget.append(speakerOption(name, name));
+  });
+  if (mergeSpeakers.includes(previousMergeSource)) {
+    speakerMergeSource.value = previousMergeSource;
+  } else if (mergeSpeakers.length) {
+    speakerMergeSource.value = mergeSpeakers[0];
+  }
+  if (mergeSpeakers.includes(previousMergeTarget) && previousMergeTarget !== speakerMergeSource.value) {
+    speakerMergeTarget.value = previousMergeTarget;
+  } else {
+    speakerMergeTarget.value = mergeSpeakers.find((name) => name !== speakerMergeSource.value) || '';
+  }
+  updateSpeakerMergeControls();
   renderSpeakerSummary();
   updateSpeakerRenameButton();
 }
+
+function updateSpeakerMergeControls() {
+  const hasDistinctSpeakers = speakers.length > 1
+    && speakers.includes(speakerMergeSource.value)
+    && speakers.includes(speakerMergeTarget.value)
+    && speakerMergeSource.value !== speakerMergeTarget.value;
+  speakerMergeSource.disabled = speakers.length < 2 || speakerMergeSaving;
+  speakerMergeTarget.disabled = speakers.length < 2 || speakerMergeSaving;
+  previewSpeakerMergeButton.disabled = !hasDistinctSpeakers || speakerMergeLoading || speakerMergeSaving;
+  confirmSpeakerMergeButton.disabled = !speakerMergePreviewData?.preview_token || speakerMergeSaving;
+  cancelSpeakerMergeButton.disabled = speakerMergeSaving;
+}
+
+function invalidateSpeakerMergePreview() {
+  speakerMergeRequestId += 1;
+  speakerMergePreviewData = null;
+  speakerMergeLoading = false;
+  speakerMergePreview.hidden = true;
+  speakerMergeStatus.textContent = '';
+  speakerMergeSegments.replaceChildren();
+  updateSpeakerMergeControls();
+}
+
+function renderSpeakerMergeSegments(affectedSegments) {
+  speakerMergeSegments.replaceChildren();
+  if (!affectedSegments.length) {
+    const empty = document.createElement('p');
+    empty.textContent = '该发言人没有可调整的片段。';
+    speakerMergeSegments.append(empty);
+    return;
+  }
+
+  affectedSegments.forEach((segment) => {
+    const row = document.createElement('div');
+    const start = Number(segment.start);
+    const timestamp = document.createElement('button');
+    timestamp.className = 'segment-time speaker-merge-segment-time';
+    timestamp.type = 'button';
+    timestamp.textContent = formatTimestamp(start);
+    timestamp.title = '跳转到这一段';
+    timestamp.dataset.speakerMergeSeek = Number.isFinite(start) ? String(start) : '';
+    timestamp.disabled = !Number.isFinite(start);
+    const text = document.createElement('p');
+    text.textContent = String(segment.text ?? '');
+    row.append(timestamp, text);
+    speakerMergeSegments.append(row);
+  });
+}
+
+async function previewSpeakerMerge() {
+  const source = speakerMergeSource.value;
+  const target = speakerMergeTarget.value;
+  if (!source || !target || source === target || !speakers.includes(source) || !speakers.includes(target)) return;
+
+  const requestId = ++speakerMergeRequestId;
+  speakerMergePreviewData = null;
+  speakerMergeLoading = true;
+  speakerMergePreview.hidden = false;
+  speakerMergeStatus.textContent = '正在生成合并预览…';
+  speakerMergeSegments.replaceChildren();
+  updateSpeakerMergeControls();
+  try {
+    await saveCurrentTranscript();
+    if (requestId !== speakerMergeRequestId) return;
+    const result = await postJson('/api/speakers/merge/preview', { source, target });
+    if (requestId !== speakerMergeRequestId) return;
+    if (typeof result.preview_token !== 'string' || !result.preview_token) {
+      throw new Error('服务未返回有效的合并预览。');
+    }
+    speakerMergePreviewData = { ...result, source, target };
+    speakerMergeLoading = false;
+    renderSpeakerMergeSegments(Array.isArray(result.affected_segments) ? result.affected_segments : []);
+    speakerMergeStatus.textContent = `将把“${source}”合并到“${target}”，涉及 ${Number(result.count) || 0} 段，时长 ${formatDuration(Number(result.duration_seconds))}。`;
+    updateSpeakerMergeControls();
+  } catch (error) {
+    if (requestId !== speakerMergeRequestId) return;
+    speakerMergePreviewData = null;
+    speakerMergeLoading = false;
+    speakerMergeStatus.textContent = error.message || '生成合并预览失败，请重试。';
+    speakerMergeSegments.replaceChildren();
+    updateSpeakerMergeControls();
+    setStatus(speakerMergeStatus.textContent, true);
+  }
+}
+
+async function confirmSpeakerMerge() {
+  const preview = speakerMergePreviewData;
+  if (!preview?.preview_token || preview.source !== speakerMergeSource.value || preview.target !== speakerMergeTarget.value) return;
+
+  speakerMergeRequestId += 1;
+  speakerMergeSaving = true;
+  speakerMergeStatus.textContent = '正在保存并合并发言人…';
+  updateSpeakerMergeControls();
+  try {
+    await saveCurrentTranscript();
+    if (speakerMergePreviewData !== preview) {
+      throw new Error('会议内容已变化，请重新预览合并内容。');
+    }
+    const result = await postJson('/api/speakers/merge', {
+      source: preview.source,
+      target: preview.target,
+      preview_token: preview.preview_token,
+    });
+    restoreSpeakerColors(result.speaker_colors);
+    speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : []));
+    if (Array.isArray(result.segments)) replaceCurrentSegments(result.segments);
+    speakerStats = Array.isArray(result.speaker_stats) ? result.speaker_stats : null;
+    invalidateReplacementPreview();
+    invalidateSpeakerMergePreview();
+    renderSegments();
+    scheduleSearch();
+    updatePlaybackLocation();
+    await refreshActionItems({ refreshAssignees: true });
+    await refreshDecisions();
+    setStatus(`已将“${preview.source}”合并到“${preview.target}”。`);
+  } catch (error) {
+    speakerMergePreviewData = null;
+    speakerMergeStatus.textContent = error.message || '合并发言人失败，请重新预览后重试。';
+    speakerMergeSegments.replaceChildren();
+    updateSpeakerMergeControls();
+    setStatus(speakerMergeStatus.textContent, true);
+  } finally {
+    speakerMergeSaving = false;
+    updateSpeakerMergeControls();
+  }
+}
+
+speakerMergeSource.addEventListener('change', invalidateSpeakerMergePreview);
+speakerMergeTarget.addEventListener('change', invalidateSpeakerMergePreview);
+previewSpeakerMergeButton.addEventListener('click', previewSpeakerMerge);
+cancelSpeakerMergeButton.addEventListener('click', invalidateSpeakerMergePreview);
+confirmSpeakerMergeButton.addEventListener('click', confirmSpeakerMerge);
+speakerMergeSegments.addEventListener('click', (event) => {
+  const timestamp = event.target.closest('[data-speaker-merge-seek]');
+  if (!timestamp || timestamp.disabled) return;
+  seekTo(Number(timestamp.dataset.speakerMergeSeek));
+});
 
 function renderSpeakerSummary() {
   const entries = speakerStats || calculateSpeakerStats();
@@ -3098,6 +3258,7 @@ async function undoReplacements() {
 
 function replaceCurrentSegments(receivedSegments) {
   invalidateQuotePreview();
+  invalidateSpeakerMergePreview();
   invalidateSpeakerStats();
   selectedQuoteSegments.clear();
   selectedTranslationSegments.clear();
@@ -3356,6 +3517,7 @@ function clearSavedPlayer() {
 }
 
 function scheduleSave() {
+  invalidateSpeakerMergePreview();
   transcriptRevision += 1;
   clearTimeout(saveTimer);
   saveTimer = setTimeout(() => {
