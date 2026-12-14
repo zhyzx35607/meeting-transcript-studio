@@ -269,6 +269,26 @@
             <button class="button button-outline" id="add-speaker" type="button">添加发言人</button>
           </div>
           <div class="speaker-list" id="speaker-list" aria-label="发言人姓名"></div>
+          <div class="speaker-merge-tools" aria-label="合并发言人">
+            <label for="speaker-merge-source">合并发言人</label>
+            <select id="speaker-merge-source" aria-label="选择要合并的发言人">
+              <option value="">选择发言人</option>
+            </select>
+            <span aria-hidden="true">→</span>
+            <label for="speaker-merge-target">合并到</label>
+            <select id="speaker-merge-target" aria-label="选择合并目标">
+              <option value="">选择目标发言人</option>
+            </select>
+            <button class="button button-outline" id="preview-speaker-merge" type="button" disabled>预览合并</button>
+          </div>
+          <div class="speaker-merge-preview" id="speaker-merge-preview" hidden>
+            <p id="speaker-merge-status" role="status" aria-live="polite"></p>
+            <div class="speaker-merge-segments" id="speaker-merge-segments" aria-label="受影响的转写片段"></div>
+            <div class="speaker-merge-actions">
+              <button class="button button-outline" id="cancel-speaker-merge" type="button">取消</button>
+              <button class="button button-dark" id="confirm-speaker-merge" type="button" disabled>确认合并</button>
+            </div>
+          </div>
           <div class="speaker-rename-tools">
             <span>可同时修改多位发言人的姓名，并同步整场会议。</span>
             <button class="button button-outline" id="apply-speaker-renames" type="button" disabled>保存姓名并同步</button>
