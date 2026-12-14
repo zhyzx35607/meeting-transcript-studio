@@ -245,6 +245,7 @@ def test_speaker_merge_browser_workflow_persists_across_refresh_and_restart(
             page.locator("#preview-speaker-merge").click()
             preview = page.locator("#speaker-merge-preview")
             preview.wait_for(state="visible")
+            page.locator("#speaker-merge-segments .speaker-merge-segment-time").first.wait_for()
             preview_text = preview.inner_text()
             assert "源发言第一段" in preview_text
             assert "源发言第二段" in preview_text
@@ -275,6 +276,7 @@ def test_speaker_merge_browser_workflow_persists_across_refresh_and_restart(
 
             page.locator("#preview-speaker-merge").click()
             preview.wait_for(state="visible")
+            page.locator("#speaker-merge-segments .speaker-merge-segment-time").first.wait_for()
             page.locator("#confirm-speaker-merge").click()
             page.wait_for_function(
                 """() => {

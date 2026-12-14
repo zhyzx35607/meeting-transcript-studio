@@ -36,11 +36,28 @@ def git_output(*arguments: str) -> str:
     return result.stdout.strip()
 
 
-def capture_diff(evidence_dir: Path) -> tuple[str, str]:
-    base = git_output("merge-base", "HEAD", "origin/main")
-    base_sha = git_output("rev-parse", base)
+def select_diff_base() -> tuple[str, str]:
+    """Choose the best available committed baseline for the evidence diff."""
+    for ref in ("origin/main", "main", "HEAD^"):
+        result = subprocess.run(
+            ["git", "merge-base", "HEAD", ref],
+            cwd=ROOT,
+            check=False,
+            capture_output=True,
+            text=True,
+        )
+        base_sha = result.stdout.strip()
+        if result.returncode == 0 and base_sha:
+            return ref, base_sha
+
+    empty_tree = git_output("hash-object", "-t", "tree", "/dev/null")
+    return "empty-tree", empty_tree
+
+
+def capture_diff(evidence_dir: Path) -> tuple[str, str, str]:
+    base_ref, base_sha = select_diff_base()
     tracked = subprocess.run(
-        ["git", "diff", "--binary", base],
+        ["git", "diff", "--binary", base_sha],
         cwd=ROOT,
         check=True,
         capture_output=True,
@@ -72,7 +89,7 @@ def capture_diff(evidence_dir: Path) -> tuple[str, str]:
     diff = b"\n".join(part.rstrip(b"\n") for part in diff_parts if part)
     diff_path = evidence_dir / "changes.diff"
     diff_path.write_bytes(diff + (b"\n" if diff else b""))
-    return base_sha, hashlib.sha256(diff_path.read_bytes()).hexdigest()
+    return base_ref, base_sha, hashlib.sha256(diff_path.read_bytes()).hexdigest()
 
 
 def capture_prior_logs(evidence_dir: Path) -> list[str]:
@@ -119,7 +136,7 @@ def main() -> None:
         "started_at": started_at,
         "head_sha": git_output("rev-parse", "HEAD"),
         "branch": git_output("branch", "--show-current"),
-        "diff_base_ref": "origin/main",
+        "diff_base_ref": None,
         "diff_base_sha": None,
         "diff_sha256": None,
         "before_logs": [],
@@ -141,7 +158,11 @@ def main() -> None:
     write_metadata(evidence_dir, metadata)
     try:
         metadata["before_logs"] = capture_prior_logs(evidence_dir)
-        metadata["diff_base_sha"], metadata["diff_sha256"] = capture_diff(evidence_dir)
+        (
+            metadata["diff_base_ref"],
+            metadata["diff_base_sha"],
+            metadata["diff_sha256"],
+        ) = capture_diff(evidence_dir)
         write_metadata(evidence_dir, metadata)
         with (
             log_path.open("w", encoding="utf-8") as log_file,
