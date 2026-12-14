@@ -14,3 +14,5 @@ def test_help_explains_batch_terminology_correction(capsys: pytest.CaptureFixtur
     assert "批量修正术语" in help_text
     assert "排除个别片段后应用" in help_text
     assert "撤销上次批量修正" in help_text
+    assert "会议纪要”查看摘要" in help_text
+    assert "发言统计与标注”可查看发言时长、轮次和占比" in help_text
