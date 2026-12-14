@@ -155,8 +155,49 @@ def edit_saved_assignee(page: Page, base_url: str, item: dict[str, object]) -> d
     return edited
 
 
+def mark_item_done(page: Page, base_url: str, item: dict[str, object]) -> dict[str, object]:
+    """通过行动项复选框标记完成，并确认状态已写入服务端。"""
+    item_id = str(item["id"])
+    row = page.locator(f'#action-items-list .action-item[data-item-id="{item_id}"]')
+    checkbox = row.locator("[data-action-item-status]")
+    if not checkbox.is_checked():
+        checkbox.check()
+    page.wait_for_function(
+        """expected => {
+          const row = document.querySelector(
+            `#action-items-list .action-item[data-item-id="${expected}"]`,
+          );
+          return row?.classList.contains('is-done')
+            && row.querySelector('[data-action-item-status]')?.checked === true;
+        }""",
+        arg=item_id,
+        timeout=30_000,
+    )
+    page.wait_for_function(
+        """async expected => {
+          const response = await fetch('/api/action-items?status=all');
+          const data = await response.json();
+          return data.items.length === 1
+            && String(data.items[0].id) === expected
+            && data.items[0].status === 'done';
+        }""",
+        arg=item_id,
+        timeout=30_000,
+    )
+    updated = action_items(base_url)
+    assert len(updated) == 1
+    completed = updated[0]
+    assert str(completed["id"]) == item_id
+    assert completed["status"] == "done"
+    for field in ("text", "assignee", "source_text", "segment_index", "start", "end"):
+        assert completed[field] == item[field], f"标记完成后行动项字段发生变化：{field}"
+    return completed
+
+
 def click_source_and_verify_audio(page: Page, item: dict[str, object]) -> None:
-    row = page.locator("#action-items-list .action-item").filter(has_text=str(item["text"]))
+    row = page.locator(
+        f'#action-items-list .action-item[data-item-id="{item["id"]!s}"]'
+    )
     row.locator("[data-action-item-seek]").click()
     page.wait_for_function(
         """expected => {
@@ -181,13 +222,34 @@ def verify_markdown_export(page: Page, download_dir: Path, item: dict[str, objec
     markdown_path = download_dir / "meeting-action-items.md"
     event.value.save_as(markdown_path)
     markdown = markdown_path.read_text(encoding="utf-8")
+    checked = "x" if item.get("status") == "done" else " "
+    assert f"- [{checked}] {item['text']}" in markdown
     assert str(item["text"]) in markdown
-    assert f"负责人：{EDITED_ASSIGNEE}" in markdown
+    assert f"负责人：{item['assignee']}" in markdown
     assert str(item["source_text"]) in markdown
     total_seconds = round(float(item["start"]))
     hours, remainder = divmod(total_seconds, 3_600)
     minutes, seconds = divmod(remainder, 60)
     assert f"{hours:02}:{minutes:02}:{seconds:02}" in markdown
+
+
+def assert_restored_item(
+    restored: dict[str, object], expected: dict[str, object]
+) -> None:
+    """确认重启后行动项的内容、状态和原文锚点全部保留。"""
+    for field in (
+        "id",
+        "text",
+        "assignee",
+        "status",
+        "source_text",
+        "segment_index",
+        "char_start",
+        "char_end",
+        "start",
+        "end",
+    ):
+        assert restored[field] == expected[field], f"服务重启后行动项字段未保留：{field}"
 
 
 def run() -> None:
@@ -219,7 +281,7 @@ def run() -> None:
             context = browser.new_context(accept_downloads=True)
             page = context.new_page()
             page.set_default_timeout(30_000)
-            app = start_app(port, environment, log_path)
+            app: subprocess.Popen[bytes] | None = start_app(port, environment, log_path)
             try:
                 wait_for_server(app, base_url)
                 page.goto(base_url, wait_until="networkidle")
@@ -241,10 +303,30 @@ def run() -> None:
                 assert item["end"] == source_segment["end"]
 
                 item = edit_saved_assignee(page, base_url, item)
+                item = mark_item_done(page, base_url, item)
                 click_source_and_verify_audio(page, item)
                 verify_markdown_export(page, downloads, item)
+
+                stop_app(app)
+                app = start_app(port, environment, log_path)
+                wait_for_server(app, base_url)
+                page.goto(base_url, wait_until="networkidle")
+                wait_for_transcription(page)
+                page.wait_for_function(
+                    "document.querySelectorAll('#action-items-list .action-item').length === 1",
+                    timeout=30_000,
+                )
+
+                restored_items = action_items(base_url)
+                assert len(restored_items) == 1, (
+                    f"服务重启后应恢复 1 条行动项，实际为 {len(restored_items)} 条。"
+                )
+                restored = restored_items[0]
+                assert_restored_item(restored, item)
+                click_source_and_verify_audio(page, restored)
+                verify_markdown_export(page, downloads, restored)
             finally:
-                if app.poll() is None:
+                if app is not None and app.poll() is None:
                     stop_app(app)
                 context.close()
                 browser.close()
@@ -253,7 +335,7 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：真实录音转写、生成候选、修改负责人、回听来源片段及 Markdown 导出。")
+    print("通过：真实录音转写、生成候选、修改负责人、标记完成、重启恢复、回听来源片段及 Markdown 导出。")
 
 
 if __name__ == "__main__":

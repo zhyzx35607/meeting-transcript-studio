@@ -114,3 +114,25 @@ def test_reanchor_rejects_mismatched_quote_without_partial_save(tmp_path: Path) 
 
     assert path.read_text(encoding="utf-8") == saved_before
     assert list_items(path) == [first, second]
+
+
+def test_invalid_create_does_not_partially_write_action_items(tmp_path: Path) -> None:
+    """创建请求的任何原文校验失败时都保留原有清单。"""
+    path = tmp_path / "action_items.json"
+    segments = [
+        {"start": 4, "end": 8, "text": "先完成预算方案并通知项目组。", "speaker": "甲"},
+    ]
+    existing = create_item(path, segments, 0, selected_text="完成预算方案", source_text="预算方案")
+    saved_before = path.read_bytes()
+
+    with pytest.raises(ValueError, match="原文摘录必须来自所选转写片段"):
+        create_item(
+            path,
+            segments,
+            0,
+            selected_text="通知项目组",
+            source_text="不存在的原文",
+        )
+
+    assert path.read_bytes() == saved_before
+    assert list_items(path) == [existing]
