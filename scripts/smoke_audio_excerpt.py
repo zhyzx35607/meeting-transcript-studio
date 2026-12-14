@@ -55,16 +55,16 @@ def record_console_error(
     browser_errors: list[str],
     expected_missing_source_console_error: dict[str, object],
 ) -> None:
-    if getattr(message, "type") != "error":
+    if message.type != "error":
         return
-    message_text = getattr(message, "text")
+    message_text = message.text
     if (
         expected_missing_source_console_error["active"]
         and message_text == MISSING_SOURCE_CONSOLE_ERROR
     ):
         messages = expected_missing_source_console_error["messages"]
         assert isinstance(messages, list)
-        location = getattr(message, "location")
+        location = message.location
         messages.append({"text": message_text, "url": location.get("url", "")})
         return
     browser_errors.append(f"console.error: {message_text}")
