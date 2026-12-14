@@ -213,13 +213,16 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv
 3. 在清单中编辑事项或字段，按完成情况勾选状态；不再需要的条目可删除。
 4. 点击行动项的来源或时间戳回听原声，确认上下文后导出 Markdown 清单。
 
-真实浏览器冒烟脚本会启动本地工作台，上传示例音频并调用 faster-whisper 完成转写，再生成候选、修改负责人、点击来源回听并检查 Markdown 下载内容。首次运行需要安装浏览器依赖并准备 Chromium。
+真实浏览器冒烟脚本会启动本地工作台，上传示例音频并调用 faster-whisper 完成转写，再生成候选、修改负责人、点击来源回听并检查 Markdown 下载内容。首次运行需安装浏览器依赖；运行前将 Playwright 指向机器上已安装的 Chromium，不要重复下载浏览器。
 
 ```bash
-UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv sync --locked --extra browser-smoke
-UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked playwright install chromium
-UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_action_items.py
-UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_action_items.py --offline
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-smoke-venv"
+export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_action_items.py
+uv run --locked python scripts/smoke_action_items.py --offline
 ```
 
 默认脚本使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型；`--offline` 则用脱敏预置转写与真实 WAV，跳过模型下载和 ASR，但仍通过真实 Chromium 页面验证生成、编辑、标记、重启保留、来源定位/播放及 Markdown 下载。两种模式的数据目录和下载目录均为临时目录，不会改动现有会议记录；Markdown 断言会对照持久化 `action_items.json` 中的事项、状态、负责人、来源原文及起止时间戳。
@@ -300,6 +303,45 @@ MTS_DATA_DIR=./会议数据 uv run --locked meeting-transcript-studio
 首次安装依赖和下载模型时需要网络；语音识别在本机运行，不会将录音发送到远程转写服务。翻译是可选的在线功能：只有你选中并提交翻译的片段文字会发送给配置的翻译服务，音视频文件不会发送。使用默认设置时，该服务为 MyMemory。请勿提交不适合发送到第三方服务的敏感内容。
 
 ## 开发与验证
+
+GitHub Actions 工作流 `.github/workflows/ci.yml` 在每次 `push` 和 `pull_request` 时运行，没有分支过滤，因此适用于所有分支。工作流在 `ubuntu-latest` 上使用 `uv sync --locked` 安装锁定依赖，然后依次运行 Ruff 和 pytest；整个作业设有 6 分钟超时，并将识别测试环境设为英语 `tiny.en`。uv 下载缓存由 Actions 缓存复用。
+
+要从干净的临时环境冷启动并复制 CI 检查，可在项目根目录用 Bash 执行：
+
+```bash
+CI_TMPDIR="$(mktemp -d "${TMPDIR:-/tmp}/meeting-transcript-studio-ci.XXXXXX")"
+export UV_PROJECT_ENVIRONMENT="$CI_TMPDIR/venv"
+export UV_CACHE_DIR="$CI_TMPDIR/uv-cache"
+export UV_HTTP_TIMEOUT=180
+export UV_HTTP_RETRIES=10
+export MTS_MODEL_CACHE="$CI_TMPDIR/models"
+export MTS_LANGUAGE=en
+export MTS_MODEL=tiny.en
+
+uv sync --locked
+uv run --locked ruff check . && uv run --locked pytest -q
+```
+
+如遇裸 `pytest -q` 因系统 Python 启动器失效而无法启动，请不要改动或跳过测试，改用上方锁定环境中的 `uv run --locked pytest -q`。恢复后可复制运行完整 CI 检查：
+
+```bash
+uv sync --locked && uv run --locked ruff check . && uv run --locked pytest -q
+```
+
+如需验证离线转写数据的浏览器持久化恢复，可单独运行恢复冒烟。它复用已安装的 Chromium，使用脱敏预置转写，不下载或运行语音识别模型，也不会改动现有会议数据。证据包（差异、服务日志、截图、错误检查结果和 Markdown 导出）保存在 `$TMPDIR`：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-recovery-venv"
+export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_ci_transcript_recovery.py
+```
+
+其中恢复冒烟会通过真实浏览器检查会议打开、行动项生成与编辑、状态更新、服务重启后的数据恢复、来源音频定位及 Markdown 导出，并断言没有浏览器错误或 HTTP 5xx。脚本输出的证据目录包含本次完整差异；运行前后还需保存下方 CI 检查命令的终端日志，并单独核对该完整提交 SHA 的 GitHub Actions 状态。若要检查会议详情、转写与发言统计入口的恢复，可使用前文的 `scripts/smoke_meeting_view_recovery.sh` 命令。
+
+以上检查也可在已安装项目依赖的环境中分别运行：
 
 ```bash
 uv run --locked ruff check .

@@ -2,9 +2,9 @@
 
 默认模式会上传原创 WAV 录音并调用真实转写模型；--offline 使用脱敏预置转写稿，
 但仍通过真实 Chromium 页面和 WAV 播放器验证完整流程。
-运行前安装浏览器冒烟依赖并准备 Chromium：
+运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
     uv sync --extra browser-smoke
-    uv run playwright install chromium
+    export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
     uv run python scripts/smoke_action_items.py [--offline]
 """
 
@@ -34,7 +34,7 @@ RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
 OFFLINE_RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
 SMOKE_ASSIGNEE = "行动项冒烟负责人"
 EDITED_ASSIGNEE = "会议行动项验证人"
-OFFLINE_ACTION_TEXT = "王敏负责在2026年12月20日前提交预算方案。"
+OFFLINE_ACTION_TEXT = "参会者甲负责在2026年12月20日前提交预算方案。"
 
 
 def unused_port() -> int:
@@ -309,15 +309,18 @@ def assert_restored_item(
         assert restored[field] == expected[field], f"服务重启后行动项字段未保留：{field}"
 
 
-def run(offline: bool = False) -> None:
+def run(offline: bool = False, evidence_dir: Path | None = None) -> None:
     recording = OFFLINE_RECORDING if offline else RECORDING
     if not recording.is_file():
         raise FileNotFoundError(f"找不到冒烟录音：{recording}")
+    if evidence_dir is not None:
+        evidence_dir.mkdir(parents=True, exist_ok=True)
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
         raise RuntimeError(
-            "缺少 Playwright，请运行 `uv sync --extra browser-smoke` 并执行 `uv run playwright install chromium`。"
+            "缺少 Playwright，请运行 `uv sync --locked --extra browser-smoke`，并将 "
+            "PLAYWRIGHT_BROWSERS_PATH 指向已安装的 Chromium 浏览器目录。"
         ) from error
 
     with tempfile.TemporaryDirectory(prefix="meeting-action-items-smoke-") as temporary:
@@ -344,6 +347,22 @@ def run(offline: bool = False) -> None:
             context = browser.new_context(accept_downloads=True)
             page = context.new_page()
             page.set_default_timeout(30_000)
+            browser_errors: list[str] = []
+            page.on(
+                "console",
+                lambda message: browser_errors.append(f"console.error: {message.text}")
+                if message.type == "error"
+                else None,
+            )
+            page.on("pageerror", lambda error: browser_errors.append(f"pageerror: {error}"))
+            page.on(
+                "response",
+                lambda response: browser_errors.append(
+                    f"HTTP {response.status}: {response.url}"
+                )
+                if response.status >= 500
+                else None,
+            )
             app: subprocess.Popen[bytes] | None = start_app(port, environment, log_path)
             try:
                 wait_for_server(app, base_url)
@@ -374,6 +393,10 @@ def run(offline: bool = False) -> None:
                 item = mark_item_done(page, base_url, item)
                 click_source_and_verify_audio(page, item)
                 verify_markdown_export(page, downloads, action_items_path, item)
+                if evidence_dir is not None:
+                    page.screenshot(
+                        path=evidence_dir / "meeting-before-restart.png", full_page=True
+                    )
 
                 stop_app(app)
                 app = start_app(port, environment, log_path)
@@ -393,11 +416,35 @@ def run(offline: bool = False) -> None:
                 assert_restored_item(restored, item)
                 click_source_and_verify_audio(page, restored)
                 verify_markdown_export(page, downloads, action_items_path, restored)
+                if evidence_dir is not None:
+                    page.screenshot(
+                        path=evidence_dir / "meeting-after-restart.png", full_page=True
+                    )
+                if browser_errors:
+                    raise AssertionError(
+                        "浏览器检查发现 console.error、页面异常或 HTTP 5xx：\n"
+                        + "\n".join(browser_errors)
+                    )
             finally:
                 if app is not None and app.poll() is None:
                     stop_app(app)
                 context.close()
                 browser.close()
+                if evidence_dir is not None:
+                    (evidence_dir / "browser_errors.json").write_text(
+                        json.dumps(browser_errors, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                    if log_path.exists():
+                        server_log = log_path.read_text(encoding="utf-8", errors="replace")
+                        (evidence_dir / "server.log").write_text(
+                            server_log.replace("127.0.0.1", "[loopback]"), encoding="utf-8"
+                        )
+                    if action_items_path.exists():
+                        shutil.copy2(action_items_path, evidence_dir / "action_items.json")
+                    for download in downloads.iterdir():
+                        if download.is_file():
+                            shutil.copy2(download, evidence_dir / download.name)
                 if log_path.exists():
                     log = log_path.read_text(encoding="utf-8", errors="replace")
                     if "Traceback" in log:
