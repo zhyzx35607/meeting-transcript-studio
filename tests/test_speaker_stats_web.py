@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import importlib
 import json
 import os
 import socket
 import subprocess
 import sys
 import time
+import wave
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -17,7 +19,6 @@ from urllib.request import urlopen
 import pytest
 
 ROOT = Path(__file__).resolve().parents[1]
-WAV_FIXTURE = Path(__file__).parent / "fixtures" / "short.wav"
 SEGMENTS = [
     {"start": 0.0, "end": 1.0, "text": "甲方介绍议题", "speaker": "甲方"},
     {"start": 1.0, "end": 4.0, "text": "乙方说明背景", "speaker": "乙方"},
@@ -28,6 +29,32 @@ SEGMENTS = [
 ]
 
 
+def _write_silent_audio(path: Path) -> None:
+    with wave.open(str(path), "wb") as audio:
+        audio.setnchannels(1)
+        audio.setsampwidth(2)
+        audio.setframerate(16000)
+        audio.writeframes(bytes(16000 * 11 * 2))
+
+
+def _load_playwright():
+    try:
+        return importlib.import_module("playwright.sync_api")
+    except ImportError as error:
+        if os.environ.get("MTS_REQUIRE_BROWSER_SMOKE") == "1":
+            pytest.fail(f"缺少 browser-smoke 依赖，无法完成真实浏览器验证：{error}")
+        pytest.skip("安装 browser-smoke 依赖后运行浏览器验证")
+
+
+def _launch_browser(playwright, runtime):
+    try:
+        return runtime.chromium.launch(headless=True)
+    except playwright.Error as error:
+        if os.environ.get("MTS_REQUIRE_BROWSER_SMOKE") == "1":
+            pytest.fail(f"未安装 Playwright Chromium，无法完成真实浏览器验证：{error}")
+        pytest.skip(f"未安装 Playwright Chromium：{error}")
+
+
 @contextmanager
 def _run_real_app(
     data_dir: Path, segments: list[dict[str, object]] | None = None
@@ -35,7 +62,7 @@ def _run_real_app(
     """通过正式 CLI 启动工作台，并用示例 WAV 恢复一场可回听的会议。"""
     data_dir.mkdir(parents=True, exist_ok=True)
     audio_name = "audio-0123456789abcdef0123456789abcdef.wav"
-    (data_dir / audio_name).write_bytes(WAV_FIXTURE.read_bytes())
+    _write_silent_audio(data_dir / audio_name)
     (data_dir / "transcript.json").write_text(
         json.dumps(
             {
@@ -44,7 +71,7 @@ def _run_real_app(
                 "speaker_colors": {},
                 "audio_source": audio_name,
                 "audio_duration": 11.0,
-                "meeting_name": "发言统计示例会议.wav",
+                "meeting_name": "脱敏示例会议.wav",
             },
             ensure_ascii=False,
         ),
@@ -106,15 +133,15 @@ def test_live_app_serves_speaker_stats_for_saved_example(tmp_path: Path) -> None
 
 
 def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -> None:
-    playwright = pytest.importorskip("playwright.sync_api", reason="安装 browser-smoke 依赖后运行浏览器定位验证")
+    playwright = _load_playwright()
     segments = [dict(segment) for segment in SEGMENTS]
     segments[1]["speaker"] = " 乙方 "
     segments[3]["speaker"] = " 乙方 "
-    with _run_real_app(tmp_path / "meeting-data", segments) as base_url, playwright.sync_playwright() as runtime:
-        try:
-            browser = runtime.chromium.launch(headless=True)
-        except playwright.Error as error:
-            pytest.skip(f"未安装 Playwright Chromium：{error}")
+    with (
+        _run_real_app(tmp_path / "meeting-data", segments) as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
         try:
             page = browser.new_page()
             console_errors = []
@@ -137,6 +164,13 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             page.locator("#segment-list .segment").first.wait_for()
             statistic = page.locator('.speaker-stat-item[data-speaker-stat="乙方"]')
             statistic.wait_for()
+            transcript = page.request.get(f"{base_url}/api/transcript").json()
+            assert transcript["meeting_name"] == "脱敏示例会议.wav"
+            assert transcript["segments"] == segments
+            assert page.get_by_text("会议纪要", exact=True).count() > 0
+            assert page.get_by_text("会议记录", exact=True).count() > 0
+            first_segment = page.locator('#segment-list .segment[data-index="0"]')
+            assert "甲方介绍议题" in first_segment.inner_text()
             assert "时长 5.00秒" in statistic.inner_text()
             assert "轮次 2" in statistic.inner_text()
             assert "时长占比 50.0%" in statistic.inner_text()
@@ -153,22 +187,45 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             statistic.click()
             assert page.locator("#speaker-filter").input_value() == "all"
             target_segment.wait_for(state="visible")
+            assert "乙方说明背景" in target_segment.inner_text()
             page.wait_for_function("window.speakerStatSeekTime !== undefined")
-            assert abs(page.evaluate("window.speakerStatSeekTime") - 1) < 0.25
+            seek_time = page.evaluate("window.speakerStatSeekTime")
+            assert abs(seek_time - 1) < 0.25
             assert console_errors == []
             assert page_errors == []
             assert server_errors == []
+            evidence_dir = os.environ.get("MTS_SMOKE_EVIDENCE_DIR")
+            screenshot_path = None
+            if evidence_dir:
+                screenshot = Path(evidence_dir) / "meeting-view-recovery.png"
+                screenshot.parent.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=screenshot, full_page=True)
+                screenshot_path = str(screenshot)
+            evidence = {
+                "meeting": transcript["meeting_name"],
+                "transcript": transcript["segments"],
+                "speaker_stat": statistic.inner_text(),
+                "located_segment": {
+                    "index": 1,
+                    "text": "乙方说明背景",
+                    "start": 1.0,
+                    "player_time": round(seek_time, 3),
+                },
+                "browser_errors": 0,
+                "screenshot": screenshot_path,
+            }
+            print("SMOKE_EVIDENCE " + json.dumps(evidence, ensure_ascii=False, sort_keys=True))
         finally:
             browser.close()
 
 
 def test_editing_saved_example_downloads_srt_and_webvtt(tmp_path: Path) -> None:
-    playwright = pytest.importorskip("playwright.sync_api", reason="安装 browser-smoke 依赖后运行浏览器验证")
-    with _run_real_app(tmp_path / "meeting-data") as base_url, playwright.sync_playwright() as runtime:
-        try:
-            browser = runtime.chromium.launch(headless=True)
-        except playwright.Error as error:
-            pytest.skip(f"未安装 Playwright Chromium：{error}")
+    playwright = _load_playwright()
+    with (
+        _run_real_app(tmp_path / "meeting-data") as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
         try:
             page = browser.new_page(accept_downloads=True)
             page.goto(base_url)

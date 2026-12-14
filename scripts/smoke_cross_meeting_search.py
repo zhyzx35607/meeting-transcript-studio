@@ -214,7 +214,7 @@ def wait_for_meeting_count(page: Page, base_url: str, expected: int) -> list[dic
           const data = await response.json();
           return data.meetings.length === expected;
         }""",
-        expected,
+        arg=expected,
         timeout=30_000,
     )
     result = meetings(base_url)
@@ -237,7 +237,7 @@ def wait_for_search_results(page: Page, expected: list[dict[str, Any]]) -> None:
               && Math.abs(Number(button.dataset.start) - Number(item.start)) < 0.01;
           });
         }""",
-        expected,
+        arg=expected,
         timeout=30_000,
     )
 
@@ -340,7 +340,7 @@ def click_result_and_check_playback(page: Page, result: dict[str, Any]) -> None:
           return record.meeting_id === meetingId
             && record.segments?.[segmentIndex]?.text === text;
         }""",
-        {"meetingId": expected_meeting_id, "segmentIndex": expected_segment_index, "text": result["text"]},
+        arg={"meetingId": expected_meeting_id, "segmentIndex": expected_segment_index, "text": result["text"]},
         timeout=30_000,
     )
     page.wait_for_function("window.__crossMeetingSeeked !== null", timeout=30_000)
@@ -353,7 +353,7 @@ def click_result_and_check_playback(page: Page, result: dict[str, Any]) -> None:
           const player = document.querySelector(`#${playerId}`);
           return !player.paused && Math.abs(player.currentTime - start) < 1;
         }""",
-        {"playerId": seeked["id"], "start": expected_start},
+        arg={"playerId": seeked["id"], "start": expected_start},
         timeout=30_000,
     )
 
@@ -380,7 +380,7 @@ def rename_result_speaker_and_verify_display(
           return record.meeting_id === meetingId
             && record.segments?.[segmentIndex]?.speaker === speaker;
         }""",
-        {"meetingId": meeting_id, "segmentIndex": segment_index, "speaker": source_name},
+        arg={"meetingId": meeting_id, "segmentIndex": segment_index, "speaker": source_name},
         timeout=30_000,
     )
 
@@ -415,7 +415,7 @@ def rename_result_speaker_and_verify_display(
           return record.meeting_id === meetingId
             && record.segments?.[segmentIndex]?.speaker === speaker;
         }""",
-        {"meetingId": meeting_id, "segmentIndex": segment_index, "speaker": display_name},
+        arg={"meetingId": meeting_id, "segmentIndex": segment_index, "speaker": display_name},
         timeout=30_000,
     )
     page.locator("#meeting-search-query").fill(query)
@@ -453,7 +453,7 @@ def edit_result_and_verify_search(
           return record.segments?.[index]?.text === expected
             && !document.querySelector(`.segment[data-index="${index}"] .segment-editor`);
         }""",
-        {"expected": edited_text, "index": segment_index},
+        arg={"expected": edited_text, "index": segment_index},
         timeout=30_000,
     )
     updated_results = all_search_results(base_url, query)
