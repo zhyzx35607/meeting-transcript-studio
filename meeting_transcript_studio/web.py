@@ -36,6 +36,7 @@ from .action_items import (
     render_markdown,
     update_item,
 )
+from .action_items.ical import export_ics
 from .audio_quotes import (
     AudioQuoteError,
     map_segments_to_range,
@@ -723,24 +724,32 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             status = query.get("status", ["all"])[0]
             assignee = query.get("assignee", [None])[0]
             due_date = query.get("due_date", [None])[0]
-            if format_name not in {"markdown", "csv"}:
-                raise ValueError("行动项导出格式仅支持 Markdown 或 CSV")
+            if format_name not in {"markdown", "csv", "ics"}:
+                raise ValueError("行动项导出格式仅支持 Markdown、CSV 或日历 ICS")
             with self.server.transcript_lock:
                 items = filter_items(
                     list_items(self._action_items_path()), status, assignee, due_date
                 )
-            content = render_markdown(items) if format_name == "markdown" else render_csv(items)
-            filename = "会议行动项.md" if format_name == "markdown" else "会议行动项.csv"
-            fallback_filename = (
-                "meeting-action-items.md"
-                if format_name == "markdown"
-                else "meeting-action-items.csv"
-            )
-            content_type = (
-                "text/markdown; charset=utf-8"
-                if format_name == "markdown"
-                else "text/csv; charset=utf-8"
-            )
+                meeting_title = str(self._load_record()["meeting_name"])
+            if format_name == "ics":
+                content = export_ics(items, meeting_title)
+                exported_count = sum(
+                    line == "BEGIN:VEVENT" for line in content.splitlines()
+                )
+                skipped_count = len(items) - exported_count
+                filename = "会议行动项.ics"
+                fallback_filename = "meeting-action-items.ics"
+                content_type = "text/calendar; charset=utf-8"
+            elif format_name == "markdown":
+                content = render_markdown(items)
+                filename = "会议行动项.md"
+                fallback_filename = "meeting-action-items.md"
+                content_type = "text/markdown; charset=utf-8"
+            else:
+                content = render_csv(items)
+                filename = "会议行动项.csv"
+                fallback_filename = "meeting-action-items.csv"
+                content_type = "text/csv; charset=utf-8"
             encoded = content.encode("utf-8")
             self.send_response(HTTPStatus.OK)
             self.send_header("Content-Type", content_type)
@@ -750,6 +759,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             )
             self.send_header("Content-Length", str(len(encoded)))
             self.send_header("X-Content-Type-Options", "nosniff")
+            if format_name == "ics":
+                self.send_header("X-MTS-ICS-Skipped-Count", str(skipped_count))
+                self.send_header("X-MTS-ICS-Exported-Count", str(exported_count))
             self.end_headers()
             self.wfile.write(encoded)
         except ValueError as error:

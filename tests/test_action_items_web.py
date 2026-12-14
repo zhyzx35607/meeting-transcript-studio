@@ -128,6 +128,15 @@ def test_action_items_survive_restart_and_export_markdown_and_csv(tmp_path: Path
         assert persisted["text"] == "整理并分享预算方案。"
         assert persisted["source_text"] == segments[0]["text"]
 
+        _request(
+            f"{base_url}/api/minutes/save",
+            {
+                "meeting_name": "产品规划评审会",
+                "meeting_date": "2026-12-10",
+                "summary": "确认预算方案和复核安排。",
+            },
+        )
+
         _, markdown_bytes, markdown_headers = _request(
             f"{base_url}/api/action-items/export?format=markdown"
         )
@@ -151,6 +160,23 @@ def test_action_items_survive_restart_and_export_markdown_and_csv(tmp_path: Path
         )
         assert any(row["原文片段"] == segments[1]["text"] for row in rows)
         assert "csv" in csv_headers["Content-Type"]
+
+        _, ics_bytes, ics_headers = _request(
+            f"{base_url}/api/action-items/export?format=ics"
+        )
+        ics = ics_bytes.decode("utf-8")
+        unfolded_ics = ics.replace("\r\n ", "")
+        assert ics.startswith("BEGIN:VCALENDAR\r\nVERSION:2.0\r\n")
+        assert "DTSTART;VALUE=DATE:20261211" in unfolded_ics
+        assert "SUMMARY:整理并分享预算方案。" in unfolded_ics
+        assert "来源会议：产品规划评审会" in unfolded_ics
+        assert "转写原文：乙方将在周五前提交预算方案。" in unfolded_ics
+        assert segments[1]["text"] not in unfolded_ics
+        assert "text/calendar" in ics_headers["Content-Type"]
+        assert 'filename="meeting-action-items.ics"' in ics_headers["Content-Disposition"]
+        assert "filename*=UTF-8''" in ics_headers["Content-Disposition"]
+        assert ics_headers["X-MTS-ICS-Exported-Count"] == "1"
+        assert ics_headers["X-MTS-ICS-Skipped-Count"] == "1"
 
         filtered_markdown, filtered_bytes, _ = _request(
             f"{base_url}/api/action-items/export?{urlencode({'format': 'markdown', 'status': 'done', 'assignee': '王敏', 'due_date': '2026-12-11'})}"

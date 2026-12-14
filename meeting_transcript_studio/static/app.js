@@ -116,6 +116,8 @@ const actionItemsAssigneeFilter = document.querySelector('#action-items-assignee
 const actionItemsDueDateFilter = document.querySelector('#action-items-due-date-filter');
 const actionItemsExportMarkdown = document.querySelector('#action-items-export-markdown');
 const actionItemsExportCsv = document.querySelector('#action-items-export-csv');
+const actionItemsExportIcs = document.querySelector('#action-items-export-ics');
+const actionItemsExportStatus = document.querySelector('#action-items-export-status');
 const decisionList = document.querySelector('#decision-list');
 const segments = [];
 const selectedSpeakerSegments = new Set();
@@ -1872,6 +1874,10 @@ for (const [link, format] of [[actionItemsExportMarkdown, 'markdown'], [actionIt
     link.href = actionItemsExportUrl(format);
   });
 }
+actionItemsExportIcs.addEventListener('click', (event) => {
+  event.preventDefault();
+  exportActionItemsIcs();
+});
 actionItemsList.addEventListener('click', async (event) => {
   const sourceButton = event.target.closest('[data-action-item-seek]');
   if (sourceButton) {
@@ -2357,6 +2363,29 @@ function actionItemsExportUrl(format) {
 function updateActionItemExportLinks() {
   actionItemsExportMarkdown.href = actionItemsExportUrl('markdown');
   actionItemsExportCsv.href = actionItemsExportUrl('csv');
+  actionItemsExportIcs.href = actionItemsExportUrl('ics');
+}
+
+async function exportActionItemsIcs() {
+  actionItemsExportIcs.disabled = true;
+  actionItemsExportStatus.hidden = false;
+  actionItemsExportStatus.textContent = '正在导出日历…';
+  try {
+    const response = await fetch(actionItemsExportUrl('ics'));
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.detail || result.error || '日历导出失败。');
+    }
+    const exportedCount = Number(response.headers.get('X-MTS-ICS-Exported-Count'));
+    const skippedCount = Number(response.headers.get('X-MTS-ICS-Skipped-Count'));
+    const url = URL.createObjectURL(await response.blob());
+    downloadUrl(url, '会议行动项.ics', true);
+    actionItemsExportStatus.textContent = `已导出 ${exportedCount} 项日历行动项，${skippedCount} 项因缺少有效截止日期而跳过。`;
+  } catch (error) {
+    actionItemsExportStatus.textContent = error.message || '日历导出失败，请重试。';
+  } finally {
+    actionItemsExportIcs.disabled = false;
+  }
 }
 
 function selectedQuoteRange() {
