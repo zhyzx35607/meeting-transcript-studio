@@ -10,8 +10,11 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlencode
 from urllib.request import Request, urlopen
+
+import pytest
 
 from meeting_transcript_studio.web import TranscriptRequestHandler
 
@@ -191,6 +194,30 @@ def test_suggest_action_items_uses_saved_transcript_and_keeps_candidates_editabl
 
         saved, _, _ = _request(f"{base_url}/api/action-items?status=all")
         assert saved["items"] == []
+
+
+def test_invalid_action_item_filter_returns_400_without_changing_saved_data(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "data" / "transcript.json"
+    segments = [
+        {"start": 2.0, "end": 4.0, "text": "提交预算方案。", "speaker": "甲"},
+    ]
+
+    with _serve_record(transcript_path) as base_url:
+        _request(f"{base_url}/api/transcript/save", {"segments": segments})
+        _request(
+            f"{base_url}/api/action-items",
+            {"segment_index": 0, "text": "提交预算方案。", "source_text": "提交预算方案。"},
+        )
+        action_items_path = transcript_path.with_name("action_items.json")
+        saved_before = action_items_path.read_bytes()
+
+        with pytest.raises(HTTPError) as raised:
+            urlopen(f"{base_url}/api/action-items?status=archived")
+        assert raised.value.code == 400
+        assert json.loads(raised.value.read())["error"]
+        assert action_items_path.read_bytes() == saved_before
 
 
 def test_action_item_anchors_follow_split_and_survive_restart(tmp_path: Path) -> None:
