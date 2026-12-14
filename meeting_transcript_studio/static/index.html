@@ -402,6 +402,40 @@
         </div>
       </section>
 
+      <dialog class="audio-excerpt-dialog" id="audio-excerpt-dialog" aria-labelledby="audio-excerpt-title">
+        <form class="audio-excerpt-form" id="audio-excerpt-form" novalidate>
+          <div class="audio-excerpt-heading">
+            <div>
+              <h2 id="audio-excerpt-title">导出原声摘录</h2>
+              <p>调整开始和结束时间后，下载对应录音片段。</p>
+            </div>
+            <button class="quiet-button audio-excerpt-close" id="close-audio-excerpt" type="button" aria-label="关闭">×</button>
+          </div>
+          <label for="quote-wav-meeting-name">会议名称
+            <input id="quote-wav-meeting-name" type="text" readonly />
+          </label>
+          <label for="quote-wav-duration">录音总时长
+            <input id="quote-wav-duration" type="text" readonly />
+          </label>
+          <div class="audio-excerpt-range">
+            <label for="quote-wav-start">开始时间（秒）
+              <input id="quote-wav-start" type="number" min="0" step="0.01" required />
+            </label>
+            <label for="quote-wav-end">结束时间（秒）
+              <input id="quote-wav-end" type="number" min="0" step="0.01" required />
+            </label>
+          </div>
+          <label for="quote-wav-excerpt-duration">预计摘录时长
+            <input id="quote-wav-excerpt-duration" type="text" readonly value="—" />
+          </label>
+          <p class="audio-excerpt-status" id="quote-wav-status" role="status" aria-live="polite"></p>
+          <div class="audio-excerpt-actions">
+            <button class="button button-outline" id="cancel-audio-excerpt" type="button">取消</button>
+            <button class="button button-dark" id="download-quote-wav" type="submit">下载 WAV</button>
+          </div>
+        </form>
+      </dialog>
+
       <div class="status" id="status" role="status" aria-live="polite"></div>
       <footer>你的录音与会议记录保存在这台设备上。</footer>
     </main>

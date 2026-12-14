@@ -34,7 +34,26 @@ uv run --locked meeting-transcript-studio
 
 `--locked` 要求使用 `uv.lock` 中锁定的依赖；如果锁文件与 `pyproject.toml` 不一致，命令会报错而不会自动改写锁文件。首次导入文件并开始转写时，会下载默认的多语言 `tiny` 语音模型，因此需要网络连接；下载完成后，后续转写可在本机离线进行。终端会显示本地地址，通常是 <http://127.0.0.1:8000>。服务默认只监听本机。
 
-要试听和导出选段音频，还需安装 FFmpeg（包含 `ffmpeg` 和 `ffprobe`）。例如 Debian 或 Ubuntu 可运行 `sudo apt install ffmpeg`，macOS 可运行 `brew install ffmpeg`。
+原声摘录功能需要本机安装 FFmpeg，并确保 `ffmpeg` 和 `ffprobe` 都能从命令行运行。Debian 或 Ubuntu 可安装系统软件包：
+
+```bash
+sudo apt install ffmpeg
+```
+
+macOS 可使用 Homebrew：
+
+```bash
+brew install ffmpeg
+```
+
+Windows 可从 [FFmpeg 下载页](https://ffmpeg.org/download.html)选择 Windows 构建版本，将解压后的 `bin` 目录加入 `PATH`。安装后打开终端，分别运行以下命令确认两个程序均可用：
+
+```bash
+ffmpeg -version
+ffprobe -version
+```
+
+命令无法找到时，请检查 `PATH` 设置并重新启动终端和工作台。FFmpeg 仅用于试听、剪辑和导出原声摘录，普通导入与转写不依赖这项功能。
 
 更换端口：
 
@@ -247,9 +266,40 @@ MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
 
 ### 选中发言剪出原声
 
-在转写编辑器中选中需要分享的发言，点击“剪出这段原声”打开试听面板。可选取不连续的多个片段；片段会按你的选择顺序拼接。每段都可设置标题和前后留白，面板会显示按原片段时间及留白计算出的实际截取边界。生成试听后，可播放并调整边界，确认后下载一条 M4A 精华音频，同时下载 Markdown 摘录。摘录会列出会议名称、每段原始时间范围和对应转写文字，方便收听者查找上下文。留白最多 5 秒，超出录音边界的部分会截到录音起止处。
+导入会议录音或视频并完成转写后，在转写编辑器中勾选要摘录的发言旁的“摘录”复选框。“剪出这段原声”面板会按勾选顺序列出选段。比如先勾选结尾的结论，再勾选开场的决定，导出的摘录也会先播放结论，再播放开场。
 
-剪辑和导出使用本机 FFmpeg（需提供 `ffmpeg` 和 `ffprobe` 命令）。首次导入时，网页会将源录音保存在工作台数据目录，以便稍后按转写时间生成和试听摘录。
+可为每段填写标题，并设置统一的开头和结尾留白，范围均为 0 至 5 秒。点击“生成预听”后可播放结果并查看实际截取边界；录音开头或结尾以外的留白会自动截断。确认后点击“下载原声和 Markdown 摘录”，会分别下载 M4A 音频和 Markdown 文件。Markdown 中包含原会议名称、所选发言的原始时间范围、实际截取边界、发言人及转写文字。也可以直接点击“只下载 Markdown 摘录”。
+
+如果只需核对某一条发言，可在该片段操作区点击“导出原声摘录”。弹窗会带入片段的开始和结束时间，并显示会议名称、录音总时长与预计摘录时长；你可以将起止时间调整为录音内任意连续区间，再下载 WAV。导出只读取原录音，不改动录音、转写或行动项；没有源录音、FFmpeg 不可用或时间超出录音范围时，页面会显示中文提示，不会提供空文件。
+
+首次导入时，网页会将源录音保存在工作台数据目录，供后续试听和导出使用。导出从原录音按片段时间剪切并拼接音频，因此建议先校对相关片段的起止时间。
+
+已有的多片段原声合集功能可用以下测试验证。测试会使用仓库内的短 WAV 样例和固定转写片段，检查不连续选段顺序、留白边界、M4A 时长与音频内容，以及 Markdown 摘录。不启动浏览器、不下载语音识别模型；需要已安装的 `ffmpeg` 和 `ffprobe`：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-venv"
+uv sync --locked
+uv run --locked pytest -q \
+  tests/test_selected_audio_clips.py \
+  tests/test_selected_audio_clips_audio.py \
+  tests/test_selected_audio_clips_web.py
+```
+
+成功时这 3 个测试均通过。未安装 FFmpeg 或 `ffprobe` 时，涉及真实音频编码的测试会被跳过；安装后重新运行即可覆盖实际剪辑和导出。下方的 `smoke_audio_excerpt.py` 则会启动正式工作台并通过真实浏览器下载单条 WAV 摘录。
+
+使用真实浏览器验证单条 WAV 原声摘录时，安装项目依赖和 `browser-smoke` 附加依赖，然后运行：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-smoke-venv"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_audio_excerpt.py
+```
+
+脚本要求已安装 `ffmpeg` 和 `ffprobe`，并复用本机已有的 Playwright Chromium，不会下载浏览器。它通过正式工作台页面选择片段、调整起止时间并下载 WAV，使用 `ffprobe` 检查 PCM WAV 格式和时长，并核对内容来自所选的原录音时间区段。流程还会检查没有源录音和非法时间时的中文提示，并比对导出前后的录音、转写及行动项哈希。截图 `page.png`、真实下载文件、合成测试录音及服务端日志保存在 `$TMPDIR/audio-excerpt-smoke-*` 临时目录中；整个流程不调用语音识别模型。
 
 ## 命令行转写
 

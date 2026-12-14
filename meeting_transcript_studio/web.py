@@ -42,6 +42,7 @@ from .audio_quotes import (
     probe_duration,
     render_m4a_quote,
     render_quote_note,
+    render_wav_excerpt,
 )
 from .chapter_markers import (
     add_marker,
@@ -417,6 +418,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         (source_path := self._audio_source_path(record)) is not None
                         and source_path.is_file()
                     ),
+                    "audio_duration": record["audio_duration"],
                     "meeting_name": record["meeting_name"],
                     "meeting_id": self.server.meeting_id,
                 },
@@ -824,6 +826,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "speaker_colors": record["speaker_colors"],
                     "speaker_stats": summarize_speaker_stats(segments, record["speakers"]),
                     "audio_available": True,
+                    "audio_duration": duration,
                     "meeting_name": meeting_name,
                 },
             )
@@ -1528,6 +1531,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         try:
             request = self._read_json_request()
             format_name = request.get("format", "m4a")
+            if format_name == "wav":
+                self._audio_wav_excerpt(request)
+                return
             if format_name not in {"m4a", "note"}:
                 raise ValueError("摘录格式仅支持 M4A 音频或 Markdown 文字说明")
             before = self._quote_padding(request.get("before_seconds", 0), "起点")
@@ -1647,6 +1653,44 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"音频摘录导出失败：{error}")
+
+    def _audio_wav_excerpt(self, request: dict[str, object]) -> None:
+        start = _finite_number(request.get("start"))
+        end = _finite_number(request.get("end"))
+        if start is None or end is None or start < 0 or end <= start:
+            raise ValueError("摘录时间范围无效，请输入有效的开始和结束时间。")
+
+        self.server.transcript_path.parent.mkdir(parents=True, exist_ok=True)
+        with tempfile.TemporaryDirectory(
+            prefix="meeting-audio-excerpt-", dir=self.server.transcript_path.parent
+        ) as directory:
+            with self.server.transcript_lock:
+                record = self._load_record()
+                source_path = self._audio_source_path(record)
+                if source_path is None:
+                    raise ValueError("没有可用的源录音，请重新导入会议音频后再导出摘录。")
+                if not source_path.is_file():
+                    raise ValueError("源录音文件不存在，请重新导入会议音频后再导出摘录。")
+                duration = probe_duration(source_path)
+                if end > duration:
+                    raise ValueError(
+                        f"摘录时间超出音频范围，当前音频时长为 {duration:.3f} 秒，请调整结束时间。"
+                    )
+                snapshot_path = Path(directory) / source_path.name
+                os.link(source_path, snapshot_path)
+
+            output_path = Path(directory) / "meeting-audio-excerpt.wav"
+            render_wav_excerpt(snapshot_path, start, end, output_path)
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "audio/wav")
+            self.send_header(
+                "Content-Disposition", 'attachment; filename="meeting-audio-excerpt.wav"'
+            )
+            self.send_header("Content-Length", str(output_path.stat().st_size))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            with output_path.open("rb") as audio_file:
+                shutil.copyfileobj(audio_file, self.wfile, length=READ_CHUNK_SIZE)
 
     def _send_quote_range_headers(self, clips: list[SelectedClip]) -> None:
         boundaries = [

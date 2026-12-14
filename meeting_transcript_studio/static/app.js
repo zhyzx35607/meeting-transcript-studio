@@ -104,6 +104,17 @@ const quotePreviewAudio = document.querySelector('#quote-preview-audio');
 const quoteTitleList = document.querySelector('#quote-title-list');
 const quoteRanges = document.querySelector('#quote-ranges');
 const quoteRangeList = document.querySelector('#quote-range-list');
+const audioExcerptDialog = document.querySelector('#audio-excerpt-dialog');
+const audioExcerptForm = document.querySelector('#audio-excerpt-form');
+const quoteWavMeetingName = document.querySelector('#quote-wav-meeting-name');
+const quoteWavDuration = document.querySelector('#quote-wav-duration');
+const quoteWavExcerptDuration = document.querySelector('#quote-wav-excerpt-duration');
+const quoteWavStart = document.querySelector('#quote-wav-start');
+const quoteWavEnd = document.querySelector('#quote-wav-end');
+const quoteWavStatus = document.querySelector('#quote-wav-status');
+const downloadQuoteWavButton = document.querySelector('#download-quote-wav');
+const closeAudioExcerptButton = document.querySelector('#close-audio-excerpt');
+const cancelAudioExcerptButton = document.querySelector('#cancel-audio-excerpt');
 const actionItemsSuggestButton = document.querySelector('#action-items-suggest');
 const actionItemCandidatesPanel = document.querySelector('#action-item-candidates');
 const actionItemCandidatesStatus = document.querySelector('#action-item-candidates-status');
@@ -137,6 +148,7 @@ let actionItemCandidateRevision = null;
 let mediaUrl = null;
 let quotePreview = null;
 let activePlayer = audioPlayer;
+let audioDuration = null;
 let activePlaybackIndex = -1;
 let activePlaybackRow = null;
 let searchMatches = [];
@@ -266,6 +278,7 @@ async function loadFile(file) {
   segmentList.inert = false;
   selectedQuoteSegments.clear();
   audioAvailable = false;
+  audioDuration = null;
   speakerStats = null;
   if (transcriptionAbort) transcriptionAbort.abort();
   transcriptionAbort = new AbortController();
@@ -317,6 +330,10 @@ async function loadFile(file) {
       editing: false,
     }));
     audioAvailable = !Array.isArray(result) && result.audio_available === true;
+    const resultAudioDuration = Number(result.audio_duration);
+    audioDuration = !Array.isArray(result) && Number.isFinite(resultAudioDuration) && resultAudioDuration > 0
+      ? resultAudioDuration
+      : null;
     speakerStats = !Array.isArray(result) && Array.isArray(result.speaker_stats)
       ? result.speaker_stats
       : null;
@@ -921,6 +938,11 @@ function renderSegments() {
     addDecisionButton.dataset.createDecision = '';
     actions.append(addDecisionButton);
     actions.append(actionButton('复制', 'copy'));
+    if (audioAvailable) {
+      const exportExcerptButton = actionButton('导出原声摘录', 'export-excerpt');
+      exportExcerptButton.dataset.exportExcerpt = String(index);
+      actions.append(exportExcerptButton);
+    }
     meta.append(actions);
     content.append(meta);
     row.append(content);
@@ -1708,7 +1730,9 @@ segmentList.addEventListener('click', async (event) => {
   const index = Number(row.dataset.index);
   const segment = segments[index];
 
-  if (button.dataset.action === 'add-decision') {
+  if (button.dataset.action === 'export-excerpt') {
+    openAudioExcerpt(index);
+  } else if (button.dataset.action === 'add-decision') {
     const textButton = row.querySelector('.segment-text');
     const selection = window.getSelection();
     const selectedRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
@@ -2514,6 +2538,143 @@ function quotePaddingChanged() {
 quotePreviewButton.addEventListener('click', () => createAudioQuotePreview());
 quoteDownloadButton.addEventListener('click', downloadAudioQuote);
 quoteNoteButton.addEventListener('click', () => downloadAudioQuoteNote());
+audioExcerptForm.addEventListener('submit', downloadAudioExcerpt);
+closeAudioExcerptButton.addEventListener('click', () => audioExcerptDialog.close());
+cancelAudioExcerptButton.addEventListener('click', () => audioExcerptDialog.close());
+audioExcerptDialog.addEventListener('click', (event) => {
+  if (event.target === audioExcerptDialog) audioExcerptDialog.close();
+});
+for (const input of [quoteWavStart, quoteWavEnd]) {
+  input.addEventListener('input', () => {
+    updateAudioExcerptDuration();
+    setAudioExcerptStatus('');
+  });
+}
+
+function currentAudioDuration() {
+  if (Number.isFinite(audioDuration) && audioDuration > 0) return audioDuration;
+  if (Number.isFinite(activePlayer.duration) && activePlayer.duration > 0) return activePlayer.duration;
+  return segments.reduce((maximum, segment) => Math.max(maximum, Number(segment.end) || 0), 0);
+}
+
+function openAudioExcerpt(index) {
+  if (!audioAvailable) {
+    setStatus('没有可用的源录音，请重新导入并转写文件。', true);
+    return;
+  }
+  const duration = currentAudioDuration();
+  if (!Number.isFinite(duration) || duration <= 0) {
+    setStatus('无法读取录音时长，请稍后重试。', true);
+    return;
+  }
+  const segment = segments[index];
+  if (!segment) return;
+  quoteWavMeetingName.value = minutesName.value.trim() || fileName.textContent.trim() || '未命名会议';
+  quoteWavDuration.value = formatDuration(duration);
+  quoteWavStart.max = String(duration);
+  quoteWavEnd.max = String(duration);
+  quoteWavStart.value = formatPreciseTime(Math.min(duration, Math.max(0, Number(segment.start) || 0)));
+  quoteWavEnd.value = formatPreciseTime(Math.min(duration, Math.max(0, Number(segment.end) || 0)));
+  updateAudioExcerptDuration();
+  setAudioExcerptStatus('');
+  audioExcerptDialog.showModal();
+  quoteWavStart.focus();
+}
+
+function setAudioExcerptStatus(message, isError = false) {
+  quoteWavStatus.textContent = message;
+  quoteWavStatus.classList.toggle('is-error', isError);
+}
+
+function updateAudioExcerptDuration() {
+  const start = Number(quoteWavStart.value);
+  const end = Number(quoteWavEnd.value);
+  quoteWavExcerptDuration.value = Number.isFinite(start) && Number.isFinite(end) && end > start
+    ? formatDuration(end - start)
+    : '—';
+}
+
+async function downloadAudioExcerpt(event) {
+  event.preventDefault();
+  if (!audioAvailable) {
+    setAudioExcerptStatus('没有可用的源录音，请重新导入并转写文件。', true);
+    return;
+  }
+  const duration = currentAudioDuration();
+  const startValue = quoteWavStart.value.trim();
+  const endValue = quoteWavEnd.value.trim();
+  if (!startValue) {
+    setAudioExcerptStatus('请输入开始时间。', true);
+    quoteWavStart.focus();
+    return;
+  }
+  if (!endValue) {
+    setAudioExcerptStatus('请输入结束时间。', true);
+    quoteWavEnd.focus();
+    return;
+  }
+  const start = Number(startValue);
+  const end = Number(endValue);
+  if (!Number.isFinite(start)) {
+    setAudioExcerptStatus('开始时间须为有效数字。', true);
+    quoteWavStart.focus();
+    return;
+  }
+  if (!Number.isFinite(end)) {
+    setAudioExcerptStatus('结束时间须为有效数字。', true);
+    quoteWavEnd.focus();
+    return;
+  }
+  if (start < 0) {
+    setAudioExcerptStatus('开始时间不能小于 0 秒。', true);
+    quoteWavStart.focus();
+    return;
+  }
+  if (end < 0) {
+    setAudioExcerptStatus('结束时间不能小于 0 秒。', true);
+    quoteWavEnd.focus();
+    return;
+  }
+  if (end <= start) {
+    setAudioExcerptStatus('结束时间须大于开始时间。', true);
+    quoteWavEnd.focus();
+    return;
+  }
+  if (!Number.isFinite(duration) || duration <= 0 || end > duration) {
+    setAudioExcerptStatus(`结束时间不能超过录音时长 ${formatDuration(duration)}。`, true);
+    quoteWavEnd.focus();
+    return;
+  }
+  downloadQuoteWavButton.disabled = true;
+  setAudioExcerptStatus('正在生成 WAV 摘录…');
+  try {
+    const response = await fetch('/api/audio-quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ format: 'wav', start, end }),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.detail || result.error || 'WAV 摘录生成失败。');
+    }
+    const blob = await response.blob();
+    const baseName = (minutesName.value.trim() || '会议音频')
+      .replace(/[\\/:*?"<>|]/g, '_')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, 80) || '会议音频';
+    downloadUrl(
+      URL.createObjectURL(blob),
+      `${baseName}-${start.toFixed(2)}-${end.toFixed(2)}.wav`,
+      true,
+    );
+    setAudioExcerptStatus('WAV 摘录已下载。');
+  } catch (error) {
+    setAudioExcerptStatus(error.message || 'WAV 摘录生成失败，请重试。', true);
+  } finally {
+    downloadQuoteWavButton.disabled = false;
+  }
+}
 
 async function createAudioQuotePreview() {
   if (!audioAvailable) {
@@ -3462,6 +3623,10 @@ async function restoreTranscript() {
       meetingSearchSelect.value = activeMeetingId;
     }
     audioAvailable = result.audio_available === true;
+    const resultAudioDuration = Number(result.audio_duration);
+    audioDuration = Number.isFinite(resultAudioDuration) && resultAudioDuration > 0
+      ? resultAudioDuration
+      : null;
     if (audioAvailable) restoreSavedPlayer(result.meeting_name);
     else clearSavedPlayer();
     restoreSpeakerColors(result.speaker_colors);
@@ -3503,6 +3668,7 @@ function clearSavedPlayer() {
   invalidateQuotePreview();
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
   mediaUrl = null;
+  audioDuration = null;
   for (const player of [audioPlayer, videoPlayer]) {
     player.pause();
     player.removeAttribute('src');

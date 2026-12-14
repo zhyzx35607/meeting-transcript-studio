@@ -3,8 +3,11 @@
 from __future__ import annotations
 
 import math
+import os
 import subprocess
+import tempfile
 from collections.abc import Mapping, Sequence
+from contextlib import suppress
 from pathlib import Path
 
 MAX_QUOTE_PADDING_SECONDS = 5.0
@@ -190,3 +193,79 @@ def render_m4a_quote(source_path: Path, start: float, end: float, output_path: P
         ) from error
     if not output_path.is_file() or output_path.stat().st_size == 0:
         raise AudioQuoteError("FFmpeg 未生成有效的 M4A 音频摘录。")
+
+
+def render_wav_excerpt(source_path: Path, start: float, end: float, output_path: Path) -> None:
+    """Render the requested source-audio interval as PCM WAV without changing the source."""
+    start = _finite_number(start, "摘录开始时间")
+    end = _finite_number(end, "摘录结束时间")
+    if start < 0 or end <= start:
+        raise AudioQuoteError("摘录时间范围无效。")
+    try:
+        same_path = source_path.resolve() == output_path.resolve()
+        same_file = (
+            source_path.exists()
+            and output_path.exists()
+            and source_path.samefile(output_path)
+        )
+    except OSError as error:
+        raise AudioQuoteError("无法访问源音频或摘录输出路径。") from error
+    if same_path or same_file:
+        raise AudioQuoteError("摘录输出路径不能覆盖源音频。")
+    temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            prefix=".audio-excerpt-", suffix=".wav", dir=output_path.parent, delete=False
+        ) as temporary_file:
+            temporary_path = Path(temporary_file.name)
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(source_path),
+                "-ss",
+                f"{start:.6f}",
+                "-t",
+                f"{end - start:.6f}",
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-c:a",
+                "pcm_s16le",
+                "-f",
+                "wav",
+                str(temporary_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+        if temporary_path is None or not temporary_path.is_file():
+            raise AudioQuoteError("FFmpeg 未生成有效的 WAV 音频摘录。")
+        if temporary_path.stat().st_size < 44:
+            raise AudioQuoteError("FFmpeg 未生成有效的 WAV 音频摘录。")
+        with temporary_path.open("rb") as excerpt_file:
+            header = excerpt_file.read(12)
+        if header[:4] not in {b"RIFF", b"RF64"} or header[8:12] != b"WAVE":
+            raise AudioQuoteError("FFmpeg 未生成有效的 WAV 音频摘录。")
+        try:
+            probe_duration(temporary_path)
+        except AudioQuoteError as error:
+            raise AudioQuoteError("FFmpeg 未生成有效的 WAV 音频摘录。") from error
+        os.replace(temporary_path, output_path)
+    except AudioQuoteError:
+        raise
+    except (OSError, subprocess.SubprocessError) as error:
+        raise AudioQuoteError(
+            "无法生成 WAV 音频摘录，请确认文件包含可用音轨并已安装 FFmpeg。"
+        ) from error
+    finally:
+        if temporary_path is not None:
+            with suppress(OSError):
+                temporary_path.unlink(missing_ok=True)
