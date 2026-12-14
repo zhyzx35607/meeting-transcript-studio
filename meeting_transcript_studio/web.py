@@ -2,8 +2,8 @@
 
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import math
 import mimetypes
 import os
@@ -1007,7 +1007,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             source, target = self._validated_speaker_merge(request)
             with self.server.transcript_lock:
                 record = self._load_record()
-                segments, _ = merge_speakers(
+                _segments, _ = merge_speakers(
                     record["segments"], record["speakers"], source, target
                 )
                 affected_segments = [
