@@ -1,10 +1,11 @@
 # 听记：本地会议转写工作台
 
-听记是一款在本机运行的会议音视频转写与记录工具。导入录音后，它会生成带时间戳的文字稿；你可以在浏览器中校对内容、调整片段、标注发言人、搜索原话并定位回听，最后导出为常用文档和字幕格式。
+听记是一款在本机运行的会议转写与记录工具。你可以导入音视频生成文字稿，也可以直接导入已有的 SRT 或 WebVTT 字幕，在浏览器中校对内容、调整时间戳、标注发言人、搜索原话，最后导出为常用文档和字幕格式。带有源录音的会议还可定位回听和剪出原声。
 
 ## 功能
 
 - 支持导入 WAV、MP3、M4A、MP4、MOV、MKV、FLAC、OGG、WebM、AAC 等常见音视频文件。
+- 支持独立导入 UTF-8 编码的 `.srt` 和 `.vtt` 字幕，保留片段时间戳、正文及可识别的发言人信息，导入后可继续校对、搜索和导出。
 - 使用本地 faster-whisper 模型识别语音，按片段显示起止时间；点击文字或时间即可跳回录音位置。
 - 编辑文字和时间戳、拆分片段；可在会议详情一次修改多位发言人的姓名或角色，并同步到该会议的转写片段、统计、行动项和字幕导出；也可预览并确认将重复发言人合并，或取消操作；合并不改动片段文字和时间戳，也无需重新转写。
 - 为每位发言人设置专属颜色；颜色同步显示在转写片段、发言人标签和音频定位视图中，并随当前会议保存。
@@ -22,29 +23,67 @@
 
 ## 安装与启动
 
-需要 Python 3.10 或更新版本，以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在项目目录执行以下命令，按仓库中的 `uv.lock` 安装并启动：
+先安装 Python 3.10 或更新版本及 uv。在仓库根目录执行以下命令，从锁文件安装依赖并启动工作台。本说明中的虚拟环境、依赖缓存、模型缓存和临时示例文件均放在 `$TMPDIR` 中。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
+python3 --version
+uv --version
 export TMPDIR="${TMPDIR:-/tmp}"
-export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
-export UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-venv"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/venv"
+export UV_CACHE_DIR="$TMPDIR/uv-cache"
+export MTS_MODEL_CACHE="$TMPDIR/models"
+mkdir -p "$TMPDIR/fixtures"
 uv sync --locked
-uv run --locked meeting-transcript-studio
+uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 ```
 
-`--locked` 要求使用 `uv.lock` 中锁定的依赖；如果锁文件与 `pyproject.toml` 不一致，命令会报错而不会自动改写锁文件。首次导入文件并开始转写时，会下载默认的多语言 `tiny` 语音模型，因此需要网络连接；下载完成后，后续转写可在本机离线进行。终端会显示本地地址，通常是 <http://127.0.0.1:8000>。服务默认只监听本机。
+`--locked` 会检查 `uv.lock` 与 `pyproject.toml` 一致，并按锁定版本安装依赖。首次安装需要联网获取依赖。浏览器打开 <http://127.0.0.1:8000> 即可使用工作台。服务默认只监听本机。
+
+字幕导入会直接读取字幕片段，启动后即可使用。首次导入音视频并开始语音转写时会下载默认的多语言 `tiny` 模型，下载完成后可在本机离线转写。`$TMPDIR` 中的虚拟环境和缓存可重新创建，长期保存的会议默认位于启动目录的 `.meeting-transcript-studio/`。
 
 要试听和导出选段音频，还需安装 FFmpeg（包含 `ffmpeg` 和 `ffprobe`）。例如 Debian 或 Ubuntu 可运行 `sudo apt install ffmpeg`，macOS 可运行 `brew install ffmpeg`。
 
-更换端口：
+需要更换端口时可运行以下命令。
 
 ```bash
 uv run --locked meeting-transcript-studio --port 8080
 ```
 
-打开页面后，点击“选择文件”或将音视频拖入页面即可开始转写。转写时间取决于录音时长、模型大小和电脑性能。
+打开页面后，通过文件选择按钮或拖放区域导入音视频或字幕。音视频转写时间取决于录音时长、模型大小和电脑性能。
 
 导入或选择会议后，会议名称、日期和摘要在“会议纪要”区域查看和编辑，逐段转写内容位于“会议记录”区域，发言时长、片段轮次及占比位于“发言统计与标注”区域；点击统计项可定位到对应转写片段并跳转播放器。
+
+## 导入 SRT 或 WebVTT 字幕
+
+在工作台的文件选择入口选取 `.srt` 或 `.vtt` 文件，也可拖放到上传区域。每次成功导入会创建一场独立会议，名称默认使用文件名。导入后可在“会议记录”中查看片段起止时间、正文和发言人，继续校对、修改发言人姓名、搜索原话并导出 Markdown、TXT、SRT、WebVTT 或 JSON。
+
+独立字幕会议中的时间戳用于定位文字片段。原声回听和音频摘录需要会议包含源音视频。
+
+SRT 正文开头的 `甲方：正文` 或 `甲方: 正文`、WebVTT 的 `<v 甲方>正文</v>` 会识别为发言人信息，并可在导入后统一更名。未带发言人信息的片段可在工作台补充标注。
+
+可在另一个终端创建一份 UTF-8 示例字幕，再从页面选取 `$TMPDIR/fixtures/meeting.vtt` 导入。
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+mkdir -p "$TMPDIR/fixtures"
+cat > "$TMPDIR/fixtures/meeting.vtt" <<'VTT'
+WEBVTT
+
+00:00:01.000 --> 00:00:03.000
+<v 甲方>请先确认发布计划。</v>
+
+00:00:03.500 --> 00:00:06.000
+<v 乙方>我会在周五前完成。</v>
+VTT
+```
+
+### 格式限制与失败恢复
+
+- 文件使用 UTF-8 编码，可带 BOM，支持 Windows 换行，扩展名为 `.srt` 或 `.vtt`。上传请求上限为 2 GiB。请将其他编码的字幕另存为 UTF-8 后导入。
+- SRT 使用 `HH:MM:SS,mmm --> HH:MM:SS,mmm` 时间行，也兼容点号毫秒分隔符。WebVTT 以 `WEBVTT` 开头，时间戳使用 `HH:MM:SS.mmm` 或 `MM:SS.mmm`，例如 `00:00:01.000 --> 00:00:03.000`。
+- 每个片段需要有效起止时间和正文，结束时间必须晚于开始时间。片段按源文件顺序保留，允许时间范围重叠。正文中的格式标签会移除，字符实体会解码，正文换行会保留。WebVTT 的 `NOTE`、`STYLE` 和 `REGION` 元数据块会跳过。
+- 遇到空文件、空正文、损坏的字幕条目或无效时间戳时，整次导入会失败。按页面提示修正原文件，再从同一入口上传。
+- 校验失败会显示错误并保留已有会议。保存失败时，先检查数据目录的写入权限和可用空间，恢复后重新导入。刷新页面或重启工作台后，可从会议列表重新打开已保存的记录。
 
 ## 校对与导出
 
@@ -264,16 +303,18 @@ MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
-export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
-export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-venv"
-export MTS_MODEL_CACHE="$TMPDIR/meeting-transcript-studio-models"
+export UV_CACHE_DIR="$TMPDIR/uv-cache"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/venv"
+export MTS_MODEL_CACHE="$TMPDIR/models"
 export MTS_MODEL=tiny.en
 export MTS_LANGUAGE=en
 OUTPUT_DIR="$TMPDIR/meeting-transcript-studio-output"
+mkdir -p "$TMPDIR/fixtures"
+cp tests/fixtures/short.wav "$TMPDIR/fixtures/short.wav"
 
 uv sync --locked
 uv run --locked meeting-transcript-studio \
-  --input tests/fixtures/short.wav \
+  --input "$TMPDIR/fixtures/short.wav" \
   --output "$OUTPUT_DIR"
 
 for file in transcript.md transcript.txt transcript.srt transcript.vtt transcript.json; do
@@ -307,6 +348,17 @@ MTS_DATA_DIR=./会议数据 uv run --locked meeting-transcript-studio
 首次安装依赖和下载模型时需要网络；语音识别在本机运行，不会将录音发送到远程转写服务。翻译是可选的在线功能：只有你选中并提交翻译的片段文字会发送给配置的翻译服务，音视频文件不会发送。使用默认设置时，该服务为 MyMemory。请勿提交不适合发送到第三方服务的敏感内容。
 
 ## 开发与验证
+
+字幕导入浏览器冒烟会启动真实本地工作台，导入 SRT 和 WebVTT 并检查页面中的片段、发言人、时间戳、校对与导出，以及刷新、重启后的恢复和失败提示。脚本在 `$TMPDIR` 下创建测试字幕及临时会议数据，复用机器上已安装的 Chromium。完成前面的依赖安装后运行以下命令，将 `PLAYWRIGHT_BROWSERS_PATH` 指向已有浏览器缓存。
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/venv"
+export UV_CACHE_DIR="$TMPDIR/uv-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_subtitle_import.py
+```
 
 GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上使用 `uv sync --locked` 安装锁定依赖，然后依次运行 Ruff 和 pytest；整个作业设有 6 分钟超时，并将识别测试环境设为英语 `tiny.en`。uv 下载缓存由 Actions 缓存复用。
 

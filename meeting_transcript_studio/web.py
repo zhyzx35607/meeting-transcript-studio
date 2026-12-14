@@ -77,6 +77,7 @@ from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import filter_segments, list_speakers, summarize_speakers
 from .speaker_names import merge_speakers, rename_speaker_segments, rename_speakers
 from .speaker_stats import summarize_speaker_stats
+from .subtitle_import import parse_subtitles
 from .terminology_correction import (
     apply_selected_replacements,
     build_undo_patches,
@@ -90,6 +91,7 @@ PACKAGE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = PACKAGE_DIR / "static"
 MAX_UPLOAD_SIZE = 2 * 1024 * 1024 * 1024
 MAX_JSON_SIZE = 32 * 1024 * 1024
+SUBTITLE_EXTENSIONS = {".srt", ".vtt"}
 ALLOWED_EXTENSIONS = {
     ".wav",
     ".mp3",
@@ -101,7 +103,7 @@ ALLOWED_EXTENSIONS = {
     ".ogg",
     ".webm",
     ".aac",
-}
+} | SUBTITLE_EXTENSIONS
 READ_CHUNK_SIZE = 64 * 1024
 MAX_QUOTE_PADDING_SECONDS = 5.0
 MEDIA_FILENAME_PATTERN = re.compile(r"audio-[0-9a-f]{32}\.[a-z0-9]{2,5}\Z")
@@ -774,8 +776,15 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             content_length = self._content_length(MAX_UPLOAD_SIZE)
             with tempfile.TemporaryDirectory(prefix="meeting-upload-") as directory:
                 upload_path, meeting_name = self._receive_upload(content_length, Path(directory))
-                segments = transcribe_audio(upload_path)
-                duration = probe_duration(upload_path)
+                extension = upload_path.suffix.lower()
+                if extension in SUBTITLE_EXTENSIONS:
+                    segments = parse_subtitles(
+                        upload_path.read_bytes(), extension.removeprefix(".")
+                    )
+                    duration = None
+                else:
+                    segments = transcribe_audio(upload_path)
+                    duration = probe_duration(upload_path)
                 segments = self._validated_segments(segments)
                 root_server = self._base_server
                 if hasattr(root_server, "data_dir"):
@@ -783,9 +792,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     self._bind_meeting_context(meeting_id)
                 else:
                     meeting_id = self.server.meeting_id
-                source_name = f"audio-{uuid.uuid4().hex}{upload_path.suffix.lower()}"
-                source_path = self.server.transcript_path.parent / source_name
-                self._persist_media(upload_path, source_path)
+                source_name = None
+                source_path = None
+                if extension not in SUBTITLE_EXTENSIONS:
+                    source_name = f"audio-{uuid.uuid4().hex}{extension}"
+                    source_path = self.server.transcript_path.parent / source_name
+                    self._persist_media(upload_path, source_path)
             with self.server.transcript_lock:
                 try:
                     previous_record = self._load_record()
@@ -799,7 +811,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         path: path.read_bytes() if path.exists() else None for path in paths
                     }
                 except (OSError, TypeError, ValueError):
-                    source_path.unlink(missing_ok=True)
+                    if source_path is not None:
+                        source_path.unlink(missing_ok=True)
                     raise
                 record = {
                     "segments": segments,
@@ -822,7 +835,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 except (OSError, TypeError, ValueError):
                     for path, contents in originals.items():
                         _restore_file(path, contents)
-                    source_path.unlink(missing_ok=True)
+                    if source_path is not None:
+                        source_path.unlink(missing_ok=True)
                     raise
                 if previous_source is not None and previous_source != source_path:
                     previous_source.unlink(missing_ok=True)
@@ -835,8 +849,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "speakers": record["speakers"],
                     "speaker_colors": record["speaker_colors"],
                     "speaker_stats": summarize_speaker_stats(segments, record["speakers"]),
-                    "audio_available": True,
+                    "audio_available": source_path is not None,
                     "meeting_name": meeting_name,
+                    "meeting_id": meeting_id,
                 },
             )
         except AudioQuoteError as error:
@@ -1969,7 +1984,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         header["Content-Type"] = content_type
         boundary = header.get_boundary()
         if header.get_content_type() != "multipart/form-data" or not boundary:
-            raise ValueError("请以 multipart/form-data 上传音频或视频文件")
+            raise ValueError("请以 multipart/form-data 上传音频、视频或字幕文件")
         try:
             boundary_bytes = boundary.encode("ascii")
         except UnicodeEncodeError as error:
@@ -2007,7 +2022,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         meeting_name = Path(uploaded_name.replace("\\", "/")).name
         extension = Path(meeting_name).suffix.lower()
         if extension not in ALLOWED_EXTENSIONS:
-            raise ValueError("支持 WAV、MP3、M4A、MP4、MOV、MKV、FLAC、OGG、WebM 和 AAC 文件")
+            raise ValueError("支持 WAV、MP3、M4A、MP4、MOV、MKV、FLAC、OGG、WebM、AAC、SRT 和 VTT 文件")
 
         upload_path = directory / f"recording{extension}"
         marker = b"\r\n--" + boundary_bytes

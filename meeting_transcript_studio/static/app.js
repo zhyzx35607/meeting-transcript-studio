@@ -232,9 +232,10 @@ importCard.addEventListener('drop', (event) => {
 
 async function loadFile(file) {
   const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
-  const supportedExtensions = ['.wav', '.mp3', '.m4a', '.mp4', '.mov', '.mkv', '.flac', '.ogg', '.webm', '.aac'];
+  const supportedExtensions = ['.wav', '.mp3', '.m4a', '.mp4', '.mov', '.mkv', '.flac', '.ogg', '.webm', '.aac', '.srt', '.vtt'];
+  const isSubtitle = extension === '.srt' || extension === '.vtt';
   if (!supportedExtensions.includes(extension)) {
-    setStatus('请选择 WAV、MP3、M4A、MP4、MOV、MKV、FLAC、OGG、WebM 或 AAC 文件。', true);
+    setStatus('请选择音视频文件或 SRT、VTT 字幕文件。', true);
     return;
   }
   if (!file.size) {
@@ -272,16 +273,28 @@ async function loadFile(file) {
   if (transcriptionAbort) transcriptionAbort.abort();
   transcriptionAbort = new AbortController();
 
-  setStatus('正在准备录音…');
+  setStatus(isSubtitle ? '正在准备字幕…' : '正在准备录音…');
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
-  mediaUrl = URL.createObjectURL(file);
+  mediaUrl = null;
+  for (const player of [audioPlayer, videoPlayer]) {
+    player.pause();
+    player.removeAttribute('src');
+    player.load();
+  }
   const isVideo = file.type.startsWith('video/') || /\.(mp4|mov|webm|mkv)$/i.test(file.name);
   activePlayer = isVideo ? videoPlayer : audioPlayer;
   audioPlayer.hidden = isVideo;
   videoPlayer.hidden = !isVideo;
-  activePlayer.src = mediaUrl;
-  activePlayer.load();
-  playerCard.hidden = false;
+  if (!isSubtitle) {
+    mediaUrl = URL.createObjectURL(file);
+    activePlayer.src = mediaUrl;
+    activePlayer.load();
+  } else {
+    activePlayer = audioPlayer;
+    audioPlayer.hidden = false;
+    videoPlayer.hidden = true;
+  }
+  playerCard.hidden = isSubtitle;
   fileName.textContent = file.name;
   fileSize.textContent = formatFileSize(file.size);
   transcriptCard.hidden = false;
@@ -297,7 +310,7 @@ async function loadFile(file) {
 
   const formData = new FormData();
   formData.append('file', file);
-  setStatus('正在转写录音，请稍候…');
+  setStatus(isSubtitle ? '正在读取字幕，请稍候…' : '正在转写录音，请稍候…');
   try {
     const response = await fetch('/api/transcribe', {
       method: 'POST',
