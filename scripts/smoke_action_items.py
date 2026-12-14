@@ -2,9 +2,9 @@
 
 默认模式会上传原创 WAV 录音并调用真实转写模型；--offline 使用脱敏预置转写稿，
 但仍通过真实 Chromium 页面和 WAV 播放器验证完整流程。
-运行前安装浏览器冒烟依赖并准备 Chromium：
+运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
     uv sync --extra browser-smoke
-    uv run playwright install chromium
+    export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
     uv run python scripts/smoke_action_items.py [--offline]
 """
 
@@ -34,7 +34,7 @@ RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
 OFFLINE_RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
 SMOKE_ASSIGNEE = "行动项冒烟负责人"
 EDITED_ASSIGNEE = "会议行动项验证人"
-OFFLINE_ACTION_TEXT = "王敏负责在2026年12月20日前提交预算方案。"
+OFFLINE_ACTION_TEXT = "参会者甲负责在2026年12月20日前提交预算方案。"
 
 
 def unused_port() -> int:
@@ -86,20 +86,32 @@ def wait_for_server(process: subprocess.Popen[bytes], url: str) -> None:
     raise RuntimeError("等待网页服务启动超时。")
 
 
-def transcript_record(base_url: str) -> dict[str, object]:
-    with urllib.request.urlopen(f"{base_url}/api/transcript", timeout=10) as response:
-        return json.loads(response.read())
+def transcript_record(page: Page) -> dict[str, object]:
+    return page.evaluate(
+        """async () => {
+          const response = await fetch('/api/transcript');
+          if (!response.ok) throw new Error(`读取会议转写失败：HTTP ${response.status}`);
+          return response.json();
+        }"""
+    )
 
 
-def action_items(base_url: str) -> list[dict[str, object]]:
-    with urllib.request.urlopen(f"{base_url}/api/action-items?status=all", timeout=10) as response:
-        return json.loads(response.read())["items"]
+def action_items(page: Page) -> list[dict[str, object]]:
+    return page.evaluate(
+        """async () => {
+          const response = await fetch('/api/action-items?status=all');
+          if (!response.ok) throw new Error(`读取行动项失败：HTTP ${response.status}`);
+          return (await response.json()).items;
+        }"""
+    )
 
 
-def prepare_offline_meeting(data_dir: Path) -> None:
-    data_dir.mkdir(parents=True)
+def prepare_offline_meeting(data_dir: Path) -> str:
+    meeting_id = uuid.uuid4().hex
+    meeting_dir = data_dir / "meetings" / meeting_id
+    meeting_dir.mkdir(parents=True)
     audio_name = f"audio-{uuid.uuid4().hex}.wav"
-    shutil.copyfile(OFFLINE_RECORDING, data_dir / audio_name)
+    shutil.copyfile(OFFLINE_RECORDING, meeting_dir / audio_name)
     transcript = {
         "segments": [
             {
@@ -122,9 +134,10 @@ def prepare_offline_meeting(data_dir: Path) -> None:
         "meeting_date": "2026-12-14",
         "minutes_summary": "",
     }
-    (data_dir / "transcript.json").write_text(
+    (meeting_dir / "transcript.json").write_text(
         json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    return meeting_id
 
 
 def wait_for_transcription(page: Page) -> None:
@@ -142,7 +155,65 @@ def wait_for_transcription(page: Page) -> None:
     )
 
 
-def add_generated_candidate(page: Page, base_url: str) -> dict[str, object]:
+def open_saved_meeting_from_search(
+    page: Page, meeting_id: str, evidence_dir: Path | None = None
+) -> list[dict[str, str]]:
+    steps = [{"action": "打开会议工作台", "result": "首页已加载"}]
+    page.wait_for_function(
+        """expected => [...document.querySelector('#meeting-search-meeting').options]
+          .some(option => option.value === expected)""",
+        arg=meeting_id,
+        timeout=30_000,
+    )
+    steps.append({"action": "确认目标会议可检索", "result": "目标会议已出现在会议列表"})
+    page.locator("#meeting-search-query").fill(OFFLINE_ACTION_TEXT)
+    page.wait_for_function(
+        "document.querySelectorAll('#meeting-search-results .meeting-search-result').length === 1",
+        timeout=30_000,
+    )
+    result_count = page.locator("#meeting-search-results .meeting-search-result").count()
+    if evidence_dir is not None:
+        page.screenshot(path=evidence_dir / "search-result.png", full_page=True)
+    steps.append(
+        {
+            "action": "输入脱敏转写内容并检索",
+            "result": f"显示 {result_count} 条匹配结果",
+        }
+    )
+    page.locator("#meeting-search-results .meeting-search-result").click()
+    page.wait_for_function(
+        """async expected => {
+          if (document.querySelector('#meeting-search-meeting').value !== expected.meeting_id) return false;
+          const response = await fetch('/api/transcript');
+          const transcript = await response.json();
+          return transcript.meeting_id === expected.meeting_id
+            && transcript.segments.length === 1
+            && transcript.segments[0].text === expected.text;
+        }""",
+        arg={"meeting_id": meeting_id, "text": OFFLINE_ACTION_TEXT},
+        timeout=30_000,
+    )
+    page.wait_for_function(
+        """expected => {
+          const rows = [...document.querySelectorAll('#segment-list .segment')];
+          return rows.length === 1
+            && rows[0].querySelector('.segment-text')?.textContent === expected;
+        }""",
+        arg=OFFLINE_ACTION_TEXT,
+        timeout=30_000,
+    )
+    if evidence_dir is not None:
+        page.screenshot(path=evidence_dir / "meeting-opened.png", full_page=True)
+    steps.append(
+        {
+            "action": "点击搜索结果打开会议",
+            "result": f"会议 {meeting_id} 已打开，正文与片段列表匹配",
+        }
+    )
+    return steps
+
+
+def add_generated_candidate(page: Page) -> dict[str, object]:
     page.locator("#action-items-suggest").click()
     page.wait_for_function(
         "document.querySelectorAll('#action-item-candidates-list .action-item-candidate').length > 0",
@@ -164,7 +235,7 @@ def add_generated_candidate(page: Page, base_url: str) -> dict[str, object]:
         timeout=30_000,
     )
 
-    created = action_items(base_url)
+    created = action_items(page)
     assert len(created) == 1, f"应只添加选中的候选，实际为 {len(created)} 条。"
     item = created[0]
     assert item["text"] == task_text
@@ -174,7 +245,7 @@ def add_generated_candidate(page: Page, base_url: str) -> dict[str, object]:
     return item
 
 
-def edit_saved_assignee(page: Page, base_url: str, item: dict[str, object]) -> dict[str, object]:
+def edit_saved_assignee(page: Page, item: dict[str, object]) -> dict[str, object]:
     row = page.locator("#action-items-list .action-item").filter(has_text=str(item["text"]))
     row.locator('[name="assignee"]').fill(EDITED_ASSIGNEE)
     row.locator("[data-action-item-save]").click()
@@ -187,12 +258,12 @@ def edit_saved_assignee(page: Page, base_url: str, item: dict[str, object]) -> d
         arg=EDITED_ASSIGNEE,
         timeout=30_000,
     )
-    edited = action_items(base_url)[0]
+    edited = action_items(page)[0]
     assert edited["assignee"] == EDITED_ASSIGNEE
     return edited
 
 
-def mark_item_done(page: Page, base_url: str, item: dict[str, object]) -> dict[str, object]:
+def mark_item_done(page: Page, item: dict[str, object]) -> dict[str, object]:
     """通过行动项复选框标记完成，并确认状态已写入服务端。"""
     item_id = str(item["id"])
     row = page.locator(f'#action-items-list .action-item[data-item-id="{item_id}"]')
@@ -221,7 +292,7 @@ def mark_item_done(page: Page, base_url: str, item: dict[str, object]) -> dict[s
         arg=item_id,
         timeout=30_000,
     )
-    updated = action_items(base_url)
+    updated = action_items(page)
     assert len(updated) == 1
     completed = updated[0]
     assert str(completed["id"]) == item_id
@@ -309,15 +380,18 @@ def assert_restored_item(
         assert restored[field] == expected[field], f"服务重启后行动项字段未保留：{field}"
 
 
-def run(offline: bool = False) -> None:
+def run(offline: bool = False, evidence_dir: Path | None = None) -> None:
     recording = OFFLINE_RECORDING if offline else RECORDING
     if not recording.is_file():
         raise FileNotFoundError(f"找不到冒烟录音：{recording}")
+    if evidence_dir is not None:
+        evidence_dir.mkdir(parents=True, exist_ok=True)
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
         raise RuntimeError(
-            "缺少 Playwright，请运行 `uv sync --extra browser-smoke` 并执行 `uv run playwright install chromium`。"
+            "缺少 Playwright，请运行 `uv sync --locked --extra browser-smoke`，并将 "
+            "PLAYWRIGHT_BROWSERS_PATH 指向已安装的 Chromium 浏览器目录。"
         ) from error
 
     with tempfile.TemporaryDirectory(prefix="meeting-action-items-smoke-") as temporary:
@@ -327,12 +401,17 @@ def run(offline: bool = False) -> None:
         data_dir = temp_dir / "meeting-data"
         environment["MTS_DATA_DIR"] = str(data_dir)
         if offline:
-            prepare_offline_meeting(data_dir)
+            offline_meeting_id = prepare_offline_meeting(data_dir)
         else:
+            offline_meeting_id = None
             environment.setdefault("MTS_MODEL_CACHE", str(temp_dir / "models"))
             environment["MTS_LANGUAGE"] = "en"
             environment["MTS_MODEL"] = environment.get("MTS_MODEL", "tiny.en")
-        action_items_path = data_dir / "action_items.json"
+        action_items_path = (
+            data_dir / "meetings" / offline_meeting_id / "action_items.json"
+            if offline_meeting_id
+            else data_dir / "action_items.json"
+        )
         port = unused_port()
         base_url = f"http://127.0.0.1:{port}"
         log_path = temp_dir / "server.log"
@@ -344,15 +423,51 @@ def run(offline: bool = False) -> None:
             context = browser.new_context(accept_downloads=True)
             page = context.new_page()
             page.set_default_timeout(30_000)
+            browser_errors: list[str] = []
+            page.on(
+                "console",
+                lambda message: browser_errors.append(f"console.error: {message.text}")
+                if message.type == "error"
+                else None,
+            )
+            page.on("pageerror", lambda error: browser_errors.append(f"pageerror: {error}"))
+            page.on(
+                "response",
+                lambda response: browser_errors.append(
+                    f"HTTP {response.status}: {response.url}"
+                )
+                if response.status >= 500
+                else None,
+            )
             app: subprocess.Popen[bytes] | None = start_app(port, environment, log_path)
             try:
                 wait_for_server(app, base_url)
                 page.goto(base_url, wait_until="networkidle")
-                if not offline:
+                if offline:
+                    assert offline_meeting_id is not None
+                    ui_steps = open_saved_meeting_from_search(
+                        page, offline_meeting_id, evidence_dir
+                    )
+                    if evidence_dir is not None:
+                        (evidence_dir / "ui-flow.json").write_text(
+                            json.dumps(
+                                {
+                                    "opened_via": "跨会议搜索结果按钮",
+                                    "meeting_id": offline_meeting_id,
+                                    "meeting_name": "行动项脱敏离线冒烟",
+                                    "steps": ui_steps,
+                                },
+                                ensure_ascii=False,
+                                indent=2,
+                            )
+                            + "\n",
+                            encoding="utf-8",
+                        )
+                else:
                     page.locator("#file-input").set_input_files(recording)
                 wait_for_transcription(page)
 
-                record = transcript_record(base_url)
+                record = transcript_record(page)
                 segments = record["segments"]
                 if offline:
                     assert len(segments) == 1
@@ -363,17 +478,21 @@ def run(offline: bool = False) -> None:
                         f"真实转写未包含预期原话：{recognized}"
                     )
 
-                item = add_generated_candidate(page, base_url)
+                item = add_generated_candidate(page)
                 assert 0 <= int(item["segment_index"]) < len(segments)
                 source_segment = segments[int(item["segment_index"])]
                 assert item["source_text"] in source_segment["text"]
                 assert item["start"] == source_segment["start"]
                 assert item["end"] == source_segment["end"]
 
-                item = edit_saved_assignee(page, base_url, item)
-                item = mark_item_done(page, base_url, item)
+                item = edit_saved_assignee(page, item)
+                item = mark_item_done(page, item)
                 click_source_and_verify_audio(page, item)
                 verify_markdown_export(page, downloads, action_items_path, item)
+                if evidence_dir is not None:
+                    page.screenshot(
+                        path=evidence_dir / "meeting-before-restart.png", full_page=True
+                    )
 
                 stop_app(app)
                 app = start_app(port, environment, log_path)
@@ -385,7 +504,7 @@ def run(offline: bool = False) -> None:
                     timeout=30_000,
                 )
 
-                restored_items = action_items(base_url)
+                restored_items = action_items(page)
                 assert len(restored_items) == 1, (
                     f"服务重启后应恢复 1 条行动项，实际为 {len(restored_items)} 条。"
                 )
@@ -393,11 +512,35 @@ def run(offline: bool = False) -> None:
                 assert_restored_item(restored, item)
                 click_source_and_verify_audio(page, restored)
                 verify_markdown_export(page, downloads, action_items_path, restored)
+                if evidence_dir is not None:
+                    page.screenshot(
+                        path=evidence_dir / "meeting-after-restart.png", full_page=True
+                    )
+                if browser_errors:
+                    raise AssertionError(
+                        "浏览器检查发现 console.error、页面异常或 HTTP 5xx：\n"
+                        + "\n".join(browser_errors)
+                    )
             finally:
                 if app is not None and app.poll() is None:
                     stop_app(app)
                 context.close()
                 browser.close()
+                if evidence_dir is not None:
+                    (evidence_dir / "browser_errors.json").write_text(
+                        json.dumps(browser_errors, ensure_ascii=False, indent=2) + "\n",
+                        encoding="utf-8",
+                    )
+                    if log_path.exists():
+                        server_log = log_path.read_text(encoding="utf-8", errors="replace")
+                        (evidence_dir / "server.log").write_text(
+                            server_log.replace("127.0.0.1", "[loopback]"), encoding="utf-8"
+                        )
+                    if action_items_path.exists():
+                        shutil.copy2(action_items_path, evidence_dir / "action_items.json")
+                    for download in downloads.iterdir():
+                        if download.is_file():
+                            shutil.copy2(download, evidence_dir / download.name)
                 if log_path.exists():
                     log = log_path.read_text(encoding="utf-8", errors="replace")
                     if "Traceback" in log:

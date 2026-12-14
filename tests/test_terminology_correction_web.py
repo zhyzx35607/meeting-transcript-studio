@@ -2,7 +2,9 @@
 
 from __future__ import annotations
 
+import importlib
 import json
+import os
 import threading
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -14,6 +16,24 @@ import pytest
 from test_speaker_stats_web import _run_real_app
 
 from meeting_transcript_studio.web import TranscriptRequestHandler
+
+
+def _load_playwright():
+    try:
+        return importlib.import_module("playwright.sync_api")
+    except ImportError as error:
+        if os.environ.get("MTS_REQUIRE_BROWSER_SMOKE") == "1":
+            pytest.fail(f"缺少 browser-smoke 依赖，无法完成真实浏览器验证：{error}")
+        pytest.skip("安装 browser-smoke 依赖后运行浏览器纠词验证")
+
+
+def _launch_browser(playwright, runtime):
+    try:
+        return runtime.chromium.launch(headless=True)
+    except playwright.Error as error:
+        if os.environ.get("MTS_REQUIRE_BROWSER_SMOKE") == "1":
+            pytest.fail(f"未安装 Playwright Chromium，无法完成真实浏览器验证：{error}")
+        pytest.skip(f"未安装 Playwright Chromium：{error}")
 
 
 @contextmanager
@@ -173,14 +193,9 @@ def test_empty_replacement_can_be_undone_after_deleting_entire_segment(
 def test_editing_segment_invalidates_preview_and_keeps_latest_selected_text(
     tmp_path: Path,
 ) -> None:
-    playwright = pytest.importorskip(
-        "playwright.sync_api", reason="安装 browser-smoke 依赖后运行浏览器纠词验证"
-    )
+    playwright = _load_playwright()
     with _run_real_app(tmp_path / "meeting-data") as base_url, playwright.sync_playwright() as runtime:
-        try:
-            browser = runtime.chromium.launch(headless=True)
-        except playwright.Error as error:
-            pytest.skip(f"未安装 Playwright Chromium：{error}")
+        browser = _launch_browser(playwright, runtime)
         try:
             page = browser.new_page()
             page.goto(base_url)
@@ -251,9 +266,7 @@ def test_editing_segment_invalidates_preview_and_keeps_latest_selected_text(
 def test_replacement_preview_cannot_seek_across_meetings_and_clears_missing_audio(
     tmp_path: Path,
 ) -> None:
-    playwright = pytest.importorskip(
-        "playwright.sync_api", reason="安装 browser-smoke 依赖后运行浏览器纠词验证"
-    )
+    playwright = _load_playwright()
     data_dir = tmp_path / "meeting-data"
     audio_meeting_id = "a" * 32
     no_audio_meeting_id = "b" * 32
@@ -301,10 +314,7 @@ def test_replacement_preview_cannot_seek_across_meetings_and_clears_missing_audi
 
     with _run_real_app(data_dir) as base_url, playwright.sync_playwright() as runtime:
 
-        try:
-            browser = runtime.chromium.launch(headless=True)
-        except playwright.Error as error:
-            pytest.skip(f"未安装 Playwright Chromium：{error}")
+        browser = _launch_browser(playwright, runtime)
         try:
             page = browser.new_page()
             page.goto(base_url)
