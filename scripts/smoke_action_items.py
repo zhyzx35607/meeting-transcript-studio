@@ -1,11 +1,11 @@
 """通过真实浏览器验证行动项生成、修改、回听和 Markdown 导出。
 
-默认模式会上传原创 WAV 录音并调用真实转写模型；--offline 使用脱敏预置转写稿，
-但仍通过真实 Chromium 页面和 WAV 播放器验证完整流程。
+默认模式使用脱敏预置转写稿，通过真实 Chromium 页面和 WAV 播放器验证完整流程；
+--online 会上传原创 WAV 录音并调用真实转写模型。
 运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
     uv sync --extra browser-smoke
     export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
-    uv run python scripts/smoke_action_items.py [--offline]
+    uv run python scripts/smoke_action_items.py [--online]
 """
 
 from __future__ import annotations
@@ -380,7 +380,7 @@ def assert_restored_item(
         assert restored[field] == expected[field], f"服务重启后行动项字段未保留：{field}"
 
 
-def run(offline: bool = False, evidence_dir: Path | None = None) -> None:
+def run(offline: bool = True, evidence_dir: Path | None = None) -> None:
     recording = OFFLINE_RECORDING if offline else RECORDING
     if not recording.is_file():
         raise FileNotFoundError(f"找不到冒烟录音：{recording}")
@@ -560,9 +560,18 @@ def run(offline: bool = False, evidence_dir: Path | None = None) -> None:
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument(
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument(
         "--offline",
+        dest="offline",
         action="store_true",
-        help="使用脱敏预置转写和真实 WAV，通过 Chromium 页面验证而不运行 ASR。",
+        help="使用脱敏预置转写和真实 WAV，通过 Chromium 页面验证而不运行 ASR（默认）。",
     )
+    mode.add_argument(
+        "--online",
+        dest="offline",
+        action="store_false",
+        help="上传示例录音并运行真实语音识别模型。",
+    )
+    parser.set_defaults(offline=True)
     run(offline=parser.parse_args().offline)
