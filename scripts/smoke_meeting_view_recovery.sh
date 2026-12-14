@@ -8,5 +8,6 @@ cd "$repo_root"
 : "${TMPDIR:?请先将 TMPDIR 设置为临时目录}"
 export UV_PROJECT_ENVIRONMENT="${TMPDIR%/}/meeting-transcript-studio-smoke-venv"
 export MTS_REQUIRE_BROWSER_SMOKE=1
+export MTS_SMOKE_EVIDENCE_DIR="${TMPDIR%/}/meeting-transcript-studio-smoke-evidence"
 
-exec uv run --locked --extra browser-smoke pytest -q tests/test_speaker_stats_web.py "$@"
+exec uv run --locked --extra browser-smoke pytest -q -s tests/test_speaker_stats_web.py "$@"
