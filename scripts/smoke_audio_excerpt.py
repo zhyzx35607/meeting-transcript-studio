@@ -86,7 +86,7 @@ def start_app(port: int, environment: dict[str, str], log_path: Path) -> subproc
         "--port",
         str(port),
     ]
-    log_file = log_path.open("ab")
+    log_file = log_path.open("wb")
     process = subprocess.Popen(
         command,
         cwd=ROOT,
@@ -219,7 +219,7 @@ def zero_crossing_frequency(path: Path) -> float:
     return crossings * sample_rate / (2 * len(samples))
 
 
-def verify_download(path: Path, expected_start: float, expected_end: float) -> None:
+def verify_download(path: Path, expected_start: float, expected_end: float) -> dict[str, object]:
     duration, sample_rate, channels, codec = probe_wav(path)
     assert abs(duration - (expected_end - expected_start)) < 0.08, (
         f"下载片段时长不正确：{duration:.3f} 秒。"
@@ -229,6 +229,13 @@ def verify_download(path: Path, expected_start: float, expected_end: float) -> N
     assert codec == "pcm_s16le", f"下载编码不是 PCM WAV：{codec}。"
     frequency = zero_crossing_frequency(path)
     assert abs(frequency - 880) < 20, f"下载音频不是请求的高频区间：估算 {frequency:.1f} Hz。"
+    return {
+        "duration_seconds": duration,
+        "sample_rate_hz": sample_rate,
+        "channels": channels,
+        "codec": codec,
+        "estimated_frequency_hz": round(frequency, 1),
+    }
 
 
 def test_export(
@@ -237,10 +244,13 @@ def test_export(
     data_dir: Path,
     artifacts_dir: Path,
     expected_missing_source_console_error: dict[str, object],
-) -> Path:
+) -> tuple[Path, dict[str, object]]:
     page.goto(base_url, wait_until="networkidle")
     assert page.locator("#segment-list .segment").count() == 0
-    assert page.locator("#segment-list button[data-export-excerpt]").count() == 0, (
+    missing_audio_export_buttons = page.locator(
+        "#segment-list button[data-export-excerpt]"
+    ).count()
+    assert missing_audio_export_buttons == 0, (
         "没有录音时不应显示摘录导出入口。"
     )
 
@@ -287,6 +297,20 @@ def test_export(
         timeout=5_000,
     )
     assert not audio_quote_requests, "结束时间超出录音时长时不应发送摘录请求。"
+    out_of_range_message = page.locator("#quote-wav-status").inner_text()
+    failure_scenarios = [
+        {
+            "scenario": "no_source_recording",
+            "export_button_count": missing_audio_export_buttons,
+            "passed": missing_audio_export_buttons == 0,
+        },
+        {
+            "scenario": "excerpt_end_exceeds_recording",
+            "message": out_of_range_message,
+            "api_request_count": len(audio_quote_requests),
+            "passed": not audio_quote_requests,
+        },
+    ]
 
     end_input.fill(str(EXCERPT_END))
     baseline_hashes = {
@@ -314,11 +338,22 @@ def test_export(
                 expected_missing_source_console_error["active"] = False
         response = missing_source_response.value
         assert response.status == 400, f"缺失源录音应返回 HTTP 400，实际为 {response.status}。"
-        assert "源录音文件不存在" in response.json().get("error", ""), (
+        missing_source_message = response.json().get("error", "")
+        assert "源录音文件不存在" in missing_source_message, (
             "缺失源录音的 HTTP 错误响应没有包含预期中文提示。"
         )
-        assert len(audio_quote_requests) == requests_before_missing_source + 1, (
+        missing_source_request_count = len(audio_quote_requests) - requests_before_missing_source
+        assert missing_source_request_count == 1, (
             "缺失源录音验证应只发送一次 WAV 摘录请求。"
+        )
+        failure_scenarios.append(
+            {
+                "scenario": "source_recording_missing_after_selection",
+                "http_status": response.status,
+                "message": missing_source_message,
+                "api_request_count": missing_source_request_count,
+                "passed": response.status == 400 and missing_source_request_count == 1,
+            }
         )
     finally:
         shutil.copyfile(synthetic_recording, source_path)
@@ -340,7 +375,7 @@ def test_export(
         timeout=10_000,
     )
 
-    verify_download(downloaded_path, DOWNLOAD_START, DOWNLOAD_END)
+    download_metadata = verify_download(downloaded_path, DOWNLOAD_START, DOWNLOAD_END)
     final_hashes = {
         "source": sha256(source_path),
         "transcript": sha256(transcript_path),
@@ -348,7 +383,16 @@ def test_export(
     }
     assert final_hashes == baseline_hashes, "导出 WAV 摘录时修改了会议文件。"
     page.screenshot(path=artifacts_dir / "page.png", full_page=True)
-    return downloaded_path
+    return downloaded_path, {
+        "failure_scenarios": failure_scenarios,
+        "download": {
+            "filename": downloaded_path.name,
+            "start_seconds": DOWNLOAD_START,
+            "end_seconds": DOWNLOAD_END,
+            **download_metadata,
+        },
+        "meeting_files_unchanged": final_hashes == baseline_hashes,
+    }
 
 
 def run(artifacts_dir: Path | None = None) -> None:
@@ -370,7 +414,9 @@ def run(artifacts_dir: Path | None = None) -> None:
     else:
         artifacts_dir.mkdir(parents=True, exist_ok=True)
     data_dir = artifacts_dir / "meeting-data"
-    data_dir.mkdir(exist_ok=True)
+    if data_dir.exists():
+        shutil.rmtree(data_dir)
+    data_dir.mkdir()
     log_path = artifacts_dir / "server.log"
     port = unused_port()
     base_url = f"http://127.0.0.1:{port}"
@@ -408,7 +454,7 @@ def run(artifacts_dir: Path | None = None) -> None:
             )
             app = start_app(port, environment, log_path)
             wait_for_server(app, base_url)
-            downloaded_path = test_export(
+            downloaded_path, evidence = test_export(
                 page,
                 base_url,
                 data_dir,
@@ -416,6 +462,7 @@ def run(artifacts_dir: Path | None = None) -> None:
                 expected_missing_source_console_error,
             )
             assert not browser_errors, "浏览器检查发现错误事件：\n" + "\n".join(browser_errors)
+            evidence["browser_errors"] = browser_errors
         finally:
             if page is not None and not page.is_closed():
                 try:
@@ -432,8 +479,11 @@ def run(artifacts_dir: Path | None = None) -> None:
         log = log_path.read_text(encoding="utf-8", errors="replace")
         if "Traceback" in log:
             raise RuntimeError(f"网页服务日志包含异常：\n{log}")
+    (artifacts_dir / "smoke-evidence.json").write_text(
+        json.dumps(evidence, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+    )
 
-    print("通过：无录音状态、摘录默认时间、越界提示、浏览器 WAV 下载及会议文件完整性检查。")
+    print("通过：无录音状态、摘录默认时间、负向场景、浏览器 WAV 下载及会议文件完整性检查。")
     print(f"下载文件：{downloaded_path}")
     print(f"冒烟产物目录：{artifacts_dir}")
 
