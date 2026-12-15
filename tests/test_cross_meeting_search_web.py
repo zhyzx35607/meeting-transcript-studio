@@ -169,6 +169,60 @@ def test_cross_meeting_search_selects_audio_and_tracks_saved_transcript(tmp_path
         assert "00:00:03.000 --> 00:00:05.000\n周宁：Aster 发布已完成。" in vtt
 
 
+def test_transcript_save_uses_explicit_meeting_when_cookie_points_elsewhere(tmp_path: Path) -> None:
+    meeting_ids = ("e" * 32, "f" * 32)
+    original_segments = []
+    for index, meeting_id in enumerate(meeting_ids):
+        segments = [
+            {
+                "start": float(index),
+                "end": float(index + 1),
+                "speaker": f"发言人{index}",
+                "text": f"会议 {index} 的原始内容。",
+            }
+        ]
+        original_segments.append(segments)
+        meeting_dir = tmp_path / "meetings" / meeting_id
+        meeting_dir.mkdir(parents=True)
+        (meeting_dir / "transcript.json").write_text(
+            json.dumps(
+                {
+                    "segments": segments,
+                    "speakers": [f"发言人{index}"],
+                    "meeting_name": f"会议{index}",
+                    "meeting_date": "2026-04-10",
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+    with _serve_meetings(tmp_path) as (base_url, opener):
+        _request_json(opener, f"{base_url}/api/meetings/select", {"meeting_id": meeting_ids[1]})
+        edited_segments = [
+            {
+                "start": 0.0,
+                "end": 1.0,
+                "speaker": "发言人0",
+                "text": "会议 A 的延迟保存内容。",
+            }
+        ]
+        _request_json(
+            opener,
+            f"{base_url}/api/transcript/save",
+            {
+                "meeting_id": meeting_ids[0],
+                "segments": edited_segments,
+                "speakers": ["发言人0"],
+            },
+        )
+
+        _request_json(opener, f"{base_url}/api/meetings/select", {"meeting_id": meeting_ids[0]})
+        assert _request_json(opener, f"{base_url}/api/transcript")["segments"] == edited_segments
+        _request_json(opener, f"{base_url}/api/meetings/select", {"meeting_id": meeting_ids[1]})
+        assert _request_json(opener, f"{base_url}/api/transcript")["segments"] == original_segments[1]
+
+
 def test_cross_meeting_search_includes_segments_without_valid_timestamps(tmp_path: Path) -> None:
     meeting_ids = ("c" * 32, "d" * 32)
     records = (

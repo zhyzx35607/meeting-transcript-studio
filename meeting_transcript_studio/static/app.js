@@ -3523,17 +3523,23 @@ async function selectMeetingForSearch(meetingId) {
   if (!meetingId || meetingId === activeMeetingId) return;
   const selectionRequestId = ++meetingSelectionRequestId;
   meetingSelectionPending = true;
+  transcriptCard.inert = true;
+  transcriptCard.setAttribute('aria-busy', 'true');
   invalidateReplacementPreview();
   mediaRevision += 1;
   activePlayer?.pause();
   clearPlaybackLocation();
   meetingSelectionQueue = meetingSelectionQueue.catch(() => {}).then(async () => {
     if (selectionRequestId !== meetingSelectionRequestId || meetingId === activeMeetingId) return;
+    const previousMeetingId = activeMeetingId || 'legacy';
     await saveCurrentTranscript();
     if (selectionRequestId !== meetingSelectionRequestId) return;
     await postJson('/api/meetings/select', { meeting_id: meetingId });
-    activeMeetingId = meetingId;
-    if (!await restoreTranscript()) throw new Error('切换会议后无法读取会议记录。');
+    if (!await restoreTranscript()) {
+      await postJson('/api/meetings/select', { meeting_id: previousMeetingId });
+      await restoreTranscript();
+      throw new Error('切换会议失败，已恢复原会议。');
+    }
     if (selectionRequestId !== meetingSelectionRequestId) return;
     await Promise.all([
       refreshActionItems({ refreshAssignees: true }),
@@ -3541,7 +3547,11 @@ async function selectMeetingForSearch(meetingId) {
     ]);
     meetingSearchSelect.value = meetingId;
   }).finally(() => {
-    if (selectionRequestId === meetingSelectionRequestId) meetingSelectionPending = false;
+    if (selectionRequestId === meetingSelectionRequestId) {
+      meetingSelectionPending = false;
+      transcriptCard.inert = false;
+      transcriptCard.removeAttribute('aria-busy');
+    }
   });
   return meetingSelectionQueue;
 }
@@ -3646,11 +3656,13 @@ function saveTranscript() {
   clearTimeout(saveTimer);
   saveTimer = null;
   const revision = transcriptRevision;
+  const meetingId = activeMeetingId || 'legacy';
   const snapshot = segments.map(({ start, end, text, speaker, translation, translation_language }) => ({
     start, end, text, speaker, translation: translation || '', translation_language: translation_language || '',
   }));
   const request = saveQueue.catch(() => {}).then(async () => {
     const result = await postJson('/api/transcript/save', {
+      meeting_id: meetingId,
       segments: snapshot,
       speakers: [...speakers],
       speaker_colors: { ...speakerColors },
@@ -3810,13 +3822,7 @@ async function exportBilingualSubtitles() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         format: 'srt',
-        segments: translatedSegments.map((segment, index) => ({
-          id: String(index),
-          start: segment.start,
-          end: segment.end,
-          text: segment.text,
-          translation: segment.translation,
-        })),
+        segment_indices: translatedSegments.map((segment) => segments.indexOf(segment)),
       }),
     });
     if (!response.ok) {

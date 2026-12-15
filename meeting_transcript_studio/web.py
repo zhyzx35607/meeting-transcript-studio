@@ -908,6 +908,13 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
     def _save_transcript(self) -> None:
         try:
             request = self._read_json_request()
+            meeting_id = request.get("meeting_id")
+            if meeting_id is not None:
+                if not isinstance(meeting_id, str):
+                    raise TypeError("会议 ID 无效")
+                if meeting_id != "legacy" and not MEETING_ID_PATTERN.fullmatch(meeting_id):
+                    raise ValueError("会议 ID 无效")
+                self._bind_meeting_context(meeting_id)
             segments = self._validated_segments(request.get("segments"))
             speakers = self._validated_speakers(request.get("speakers", []))
             speakers = list_speakers(segments, speakers)
@@ -1623,10 +1630,13 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
     def _export_bilingual(self) -> None:
         try:
             request = self._read_json_request()
-            segments = self._validated_segments(request.get("segments"))
             format_name = request.get("format", "srt")
             if format_name not in {"srt", "vtt"}:
                 raise ValueError("双语字幕仅支持 SRT 或 VTT")
+
+            with self.server.transcript_lock:
+                saved_segments = self._load_record()["segments"]
+                segments = self._bilingual_export_segments(request, saved_segments)
             if not segments:
                 raise ValueError("没有可导出的片段")
             content = render_bilingual_subtitles(segments, format_name)
@@ -1646,6 +1656,44 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self.wfile.write(encoded)
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"双语字幕导出失败：{error}")
+
+    def _bilingual_export_segments(
+        self,
+        request: dict[str, object],
+        saved_segments: list[dict[str, object]],
+    ) -> list[dict[str, object]]:
+        if "segment_indices" in request:
+            indices = request["segment_indices"]
+            if not isinstance(indices, list):
+                raise TypeError("所选转写片段格式无效")
+            selected_segments = []
+            for index in indices:
+                if not isinstance(index, int) or isinstance(index, bool):
+                    raise TypeError("所选转写片段索引无效")
+                if index < 0 or index >= len(saved_segments):
+                    raise ValueError("所选转写片段已不存在，请刷新后重试")
+                selected_segments.append(saved_segments[index])
+            return selected_segments
+
+        # 兼容旧版客户端。其片段内容仅用于定位保存记录中的原片段。
+        requested_segments = self._validated_segments(request.get("segments"))
+        selected_segments = []
+        next_index = 0
+        for requested in requested_segments:
+            saved_index = next(
+                (
+                    index
+                    for index in range(next_index, len(saved_segments))
+                    if saved_segments[index].get("start") == requested["start"]
+                    and saved_segments[index].get("end") == requested["end"]
+                ),
+                None,
+            )
+            if saved_index is None:
+                raise ValueError("所选转写片段已不存在，请刷新后重试")
+            selected_segments.append(saved_segments[saved_index])
+            next_index = saved_index + 1
+        return selected_segments
 
     def _audio_quote(self) -> None:
         try:

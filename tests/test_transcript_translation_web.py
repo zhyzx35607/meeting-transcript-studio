@@ -46,13 +46,29 @@ def test_bilingual_srt_export_keeps_timeline_and_edited_translation(tmp_path: Pa
             "translation": "",
         },
     ]
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps({"segments": segments}, ensure_ascii=False), encoding="utf-8"
+    )
 
-    with _serve_record(tmp_path / "transcript.json") as base_url:
+    with _serve_record(transcript_path) as base_url:
         request = Request(
             f"{base_url}/api/export/bilingual",
-            data=json.dumps({"segments": segments, "format": "srt"}, ensure_ascii=False).encode(
-                "utf-8"
-            ),
+            data=json.dumps(
+                {
+                    "format": "srt",
+                    "segment_indices": [0],
+                    "segments": [
+                        {
+                            "start": 1.25,
+                            "end": 3.5,
+                            "text": "Request-supplied stale source text.",
+                            "translation": "Request-supplied stale translation.",
+                        }
+                    ],
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
             headers={"Content-Type": "application/json"},
             method="POST",
         )
@@ -67,4 +83,47 @@ def test_bilingual_srt_export_keeps_timeline_and_edited_translation(tmp_path: Pa
         "00:00:01,250 --> 00:00:03,500\n"
         "林青：我们周五发布第一版。\n"
         "We will ship the first draft on Friday.\n"
+    )
+
+
+def test_legacy_bilingual_export_uses_saved_segment_content(tmp_path: Path) -> None:
+    saved_segment = {
+        "start": 1.25,
+        "end": 3.5,
+        "text": "已保存的校对原文。",
+        "translation": "Saved translation.",
+    }
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps({"segments": [saved_segment]}, ensure_ascii=False), encoding="utf-8"
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        request = Request(
+            f"{base_url}/api/export/bilingual",
+            data=json.dumps(
+                {
+                    "format": "srt",
+                    "segments": [
+                        {
+                            "start": 1.25,
+                            "end": 3.5,
+                            "text": "Old client supplied stale source text.",
+                            "translation": "Old client supplied stale translation.",
+                        }
+                    ],
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request, timeout=10) as response:
+            subtitle = response.read().decode("utf-8")
+
+    assert subtitle == (
+        "1\n"
+        "00:00:01,250 --> 00:00:03,500\n"
+        "已保存的校对原文。\n"
+        "Saved translation.\n"
     )
