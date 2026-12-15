@@ -226,6 +226,28 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 4. 点击已修正片段的文字或时间，确认播放器跳到对应位置并能播放原声；核对该片段的发言人和起止时间与修正前一致。
 5. 从格式菜单分别导出 SRT 和 WebVTT，确认已选中的字幕文字已更新、排除项未变，两个文件中的片段时间戳都与修正前一致。
 
+### 单段人名修正、跨会议搜索与字幕导出实测
+
+1. 启动工作台并打开一场已有转写的会议，找到正文中需要纠正的人名所在片段。
+2. 点击该片段旁的“校对”，将正文中的错名改为正确人名，再点击“完成”保存。
+3. 刷新页面并重新打开这场会议，确认片段正文仍显示修正后的人名。
+4. 打开“跨会议搜索”，搜索修正后的人名，确认结果显示对应会议和已修正片段；点击结果可回到该片段。
+5. 在记录列表右上方的格式菜单中依次选择“字幕 SRT”和“WebVTT 字幕”，分别点击“导出”。打开下载的两个文件，确认字幕正文包含修正后的人名，片段时间戳保持不变。
+
+### 单段文字修正浏览器冒烟
+
+安装浏览器测试依赖并配置 Playwright 使用已安装的 Chromium 后，在项目根目录运行：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-correction-smoke-venv"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_transcript_correction.py
+```
+
+脚本会通过浏览器打开示例会议，修正一个片段中的人名并点击“完成”，刷新后检查保存结果，再通过跨会议搜索查找修正后的人名。随后脚本会下载 SRT 和 WebVTT 文件，检查两种字幕均包含修正后的文字且保留原时间戳。
+
 ### 批量纠词浏览器冒烟
 
 安装浏览器测试依赖，并将 Playwright 指向机器上已安装的 Chromium 后，在项目根目录运行：
@@ -432,7 +454,7 @@ uv run --locked ruff check . && uv run --locked pytest -q
 uv sync --locked && uv run --locked ruff check . && uv run --locked pytest -q
 ```
 
-如需验证离线转写数据的浏览器持久化恢复，可单独运行恢复冒烟。它复用已安装的 Chromium，使用脱敏预置转写，不下载或运行语音识别模型，也不会改动现有会议数据。证据包（差异、服务日志、截图、错误检查结果和 Markdown 导出）保存在 `$TMPDIR`：
+如需验证离线转写数据的浏览器持久化恢复，可单独运行恢复冒烟。它复用已安装的 Chromium，使用脱敏预置转写，不下载或运行语音识别模型，也不会改动现有会议数据。运行生成的截图、服务日志和 Markdown 导出保存在 `$TMPDIR`：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -443,7 +465,7 @@ uv sync --locked --extra browser-smoke
 uv run --locked python scripts/smoke_ci_transcript_recovery.py
 ```
 
-其中恢复冒烟会先在跨会议搜索框输入脱敏转写内容，再点击搜索结果打开已保存会议；随后通过真实浏览器检查行动项生成与编辑、状态更新、服务重启后的数据恢复、来源音频定位及 Markdown 导出，并断言没有浏览器错误或 HTTP 5xx。脚本输出的证据目录包含页面操作与核验记录、当前分支可用基线的完整差异、截图、服务日志和导出文件；运行前后还需保存下方 CI 检查命令的终端日志，并单独核对该完整提交 SHA 的 GitHub Actions 状态。若要检查会议详情、转写与发言统计入口的恢复，可使用前文的 `scripts/smoke_meeting_view_recovery.sh` 命令。
+其中恢复冒烟会先在跨会议搜索框输入脱敏转写内容，再点击搜索结果打开已保存会议；随后通过真实浏览器检查行动项生成与编辑、状态更新、服务重启后的数据恢复、来源音频定位及 Markdown 导出，并检查浏览器和服务是否报错。若要检查会议详情、转写与发言统计入口的恢复，可使用前文的 `scripts/smoke_meeting_view_recovery.sh` 命令。
 
 以上检查也可在已安装项目依赖的环境中分别运行：
 
