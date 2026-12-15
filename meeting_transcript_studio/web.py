@@ -1567,17 +1567,24 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 extension = "md" if format_name == "markdown" else "txt"
                 speaker_filename = f"{safe_speaker}-transcript.{extension}"
             else:
-                segments = self._load_record()["segments"]
+                record = self._load_record()
+                segments = record["segments"]
                 if not segments:
                     segments = self._validated_segments(request.get("segments", []))
-            if format_name not in {"markdown", "txt", "srt", "vtt", "json"}:
+            if format_name not in {"markdown", "txt", "srt", "vtt", "json", "html"}:
                 raise ValueError("请提供转写片段和有效的导出格式")
+            export_content = (
+                {**record, "segments": segments}
+                if not speaker_export and format_name == "html"
+                else segments
+            )
             content = (
                 render_speaker_markdown(segments, speaker)
                 if speaker_export and format_name == "markdown"
-                else render_export(segments, format_name)
+                else render_export(export_content, format_name)
             )
-            filename = "transcript.md" if format_name == "markdown" else f"transcript.{format_name}"
+            suffix = "md" if format_name == "markdown" else format_name
+            filename = f"transcript.{suffix}"
             self.send_response(HTTPStatus.OK)
             content_types = {
                 "markdown": "text/markdown; charset=utf-8",
@@ -1585,6 +1592,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 "srt": "application/x-subrip; charset=utf-8",
                 "vtt": "text/vtt; charset=utf-8",
                 "json": "application/json; charset=utf-8",
+                "html": "text/html; charset=utf-8",
             }
             self.send_header("Content-Type", content_types[format_name])
             if speaker_filename is not None:

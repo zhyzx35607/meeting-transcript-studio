@@ -19,7 +19,7 @@
 - 在会议详情把已选转写片段整理为独立决策记录。每条保留决策内容、时间戳、发言人和原始片段，支持编辑、删除，点击来源可跳回播放器核对原声。
 - 在转写中选中多段关键发言，按所选顺序拼成一条原声精华；可调整每段前后留白、试听并命名，下载 M4A 音频和包含原会议名称、原始时间范围及文字摘录的 Markdown。
 - 批量修正反复识别错误的姓名、产品名或缩写。先预览匹配，再选择应用；支持撤销最近一次修正。
-- 导出 Markdown、TXT、SRT、VTT 或 JSON；Markdown 和纯文本记录包含发言人、起止时间及校对后的正文。
+- 导出 Markdown、TXT、SRT、VTT、JSON 或单文件 HTML；Markdown 和纯文本记录包含发言人、起止时间及校对后的正文。
 - 在会议详情页打开“会议纪要”，可预览带会议名称、日期、发言人和段落时间戳的打印版纪要；摘要可直接编辑，段落显示选项会随预览同步更新，并可导出 PDF 归档或发送给参会者。
 
 ## 安装与启动
@@ -214,6 +214,12 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 
 在“段落显示”选项中选择是否显示说话人、时间戳及是否包含转写正文，再查看右侧预览确认分页和内容。点击“导出 PDF”会下载适合 A4 打印的中文纪要文件，文件名使用会议名称；会议日期显示在 PDF 正文中。导出前可先完成发言人更名和转写校对，预览与 PDF 会读取最新内容；需要重新整理时，回到面板编辑摘要或显示选项后再次导出即可。
 
+### 导出单文件 HTML
+
+在格式菜单中选择“离线 HTML”。导出前请先保存当前纪要；生成的 `transcript.html` 会包含会议名称、日期、摘要、章节、议题、发言人、片段时间戳和正文。文件内容自包含且不依赖外部资源，可直接离线打开。
+
+单文件 HTML 不包含源音频，不能直接回听。双击 `transcript.html` 或使用浏览器打开后，可以搜索和打印；需要回听时请回到工作台或使用原始音频。
+
 ### 批量纠词冒烟流程
 
 使用真实转写编辑入口验证完整流程：
@@ -358,14 +364,14 @@ uv run --locked meeting-transcript-studio \
   --input "$TMPDIR/fixtures/short.wav" \
   --output "$OUTPUT_DIR"
 
-for file in transcript.md transcript.txt transcript.srt transcript.vtt transcript.json; do
+for file in transcript.md transcript.txt transcript.srt transcript.vtt transcript.json transcript.html; do
   test -s "$OUTPUT_DIR/$file"
 done
 rg -iq 'ask not what your country can do for you' "$OUTPUT_DIR/transcript.txt"
 TRANSCRIPT_JSON="$OUTPUT_DIR/transcript.json" uv run --locked python -c 'import json, os; segments = json.load(open(os.environ["TRANSCRIPT_JSON"], encoding="utf-8")); assert segments and all(segment["text"].strip() for segment in segments); print(f"已核对 {len(segments)} 段有效转写")'
 ```
 
-这条路径先按 `uv.lock` 冷安装，再通过正式 CLI 对仓库内 11 秒英语会议录音调用真实 `tiny.en` 模型，不使用预置转写 JSON 或模拟接口。首次运行需要联网下载模型。成功时会生成 `transcript.md`、`transcript.txt`、`transcript.srt`、`transcript.vtt` 和 `transcript.json`；命令会检查五个文件非空、TXT 中含有 JFK 演讲的 “ask not what your country can do for you”，并确认 JSON 中存在有效片段。替换 `--input` 后的路径即可处理自己的音视频文件。
+这条路径先按 `uv.lock` 冷安装，再通过正式 CLI 对仓库内 11 秒英语会议录音调用真实 `tiny.en` 模型，不使用预置转写 JSON 或模拟接口。首次运行需要联网下载模型。成功时会生成 `transcript.md`、`transcript.txt`、`transcript.srt`、`transcript.vtt`、`transcript.json` 和 `transcript.html`；命令会检查六个文件非空、TXT 中含有 JFK 演讲的 “ask not what your country can do for you”，并确认 JSON 中存在有效片段。替换 `--input` 后的路径即可处理自己的音视频文件。
 
 ## 模型设置
 
@@ -387,6 +393,8 @@ MTS_DATA_DIR=./会议数据 uv run --locked meeting-transcript-studio
 ```
 
 首次安装依赖和下载模型时需要网络；语音识别在本机运行，不会将录音发送到远程转写服务。翻译是可选的在线功能：只有你选中并提交翻译的片段文字会发送给配置的翻译服务，音视频文件不会发送。使用默认设置时，该服务为 MyMemory。请勿提交不适合发送到第三方服务的敏感内容。
+
+分享导出的 HTML 前，请检查会议名称、日期和摘要，确认姓名和角色、章节及精确时间戳，以及译文是否适合公开。HTML 不会自动脱敏；不要分享整个 `.meeting-transcript-studio/` 数据目录。
 
 ## 开发与验证
 

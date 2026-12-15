@@ -62,7 +62,7 @@ def main(argv: Sequence[str] | None = None) -> int:
 
     try:
         args.output.mkdir(parents=True, exist_ok=True)
-        for format_name in ("markdown", "txt", "srt", "vtt", "json"):
+        for format_name in ("markdown", "html", "txt", "srt", "vtt", "json"):
             content = render_export(segments, format_name)
             suffix = "md" if format_name == "markdown" else format_name
             (args.output / f"transcript.{suffix}").write_text(content, encoding="utf-8")

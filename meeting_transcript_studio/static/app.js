@@ -3958,6 +3958,7 @@ async function exportSpeakerTranscript() {
   setSpeakerExportStatus(`正在导出“${speaker}”的 ${formatLabel}…`);
   try {
     await saveCurrentTranscript();
+    if (exportFormat.value === 'html' && !await saveMinutes()) return;
     const response = await fetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

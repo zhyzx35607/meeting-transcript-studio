@@ -69,6 +69,7 @@ def test_cli_exports_transcription_without_downloading_a_model(
 
     assert {
         "transcript.md",
+        "transcript.html",
         "transcript.txt",
         "transcript.srt",
         "transcript.vtt",
@@ -76,10 +77,13 @@ def test_cli_exports_transcription_without_downloading_a_model(
     }.issubset({path.name for path in output_dir.iterdir()})
 
     markdown = (output_dir / "transcript.md").read_text(encoding="utf-8")
+    html = (output_dir / "transcript.html").read_text(encoding="utf-8")
     subtitles = (output_dir / "transcript.srt").read_text(encoding="utf-8")
     segments = json.loads((output_dir / "transcript.json").read_text(encoding="utf-8"))
 
     assert markdown.strip()
+    assert html.startswith("<!doctype html>")
+    assert "Hello" in html and "world" in html
     assert re.search(
         r"\*\*\d{2}:\d{2}:\d{2}:\d{3}–\d{2}:\d{2}:\d{2}:\d{3}\*\*",
         markdown,
