@@ -76,6 +76,7 @@ const translateSelectedButton = document.querySelector('#translate-selected');
 const selectAllTranslationButton = document.querySelector('#select-all-for-translation');
 const exportBilingualButton = document.querySelector('#export-bilingual');
 const speakerFilter = document.querySelector('#speaker-filter');
+const speakerExportFormat = document.querySelector('#speaker-export-format');
 const speakerExportButton = document.querySelector('#speaker-export');
 const speakerExportStatus = document.querySelector('#speaker-export-status');
 const speakerSummary = document.querySelector('#speaker-summary');
@@ -1180,6 +1181,7 @@ function updateSpeakerExportControls(announce = false) {
   const filterValue = speakerFilter.value || 'all';
   const selectedSpeaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
   const canExport = namedSpeakers.includes(selectedSpeaker);
+  const formatLabel = speakerExportFormat?.value === 'markdown' ? 'Markdown' : 'TXT';
   speakerExportButton.disabled = !canExport || speakerExporting;
 
   let message = '';
@@ -1188,7 +1190,7 @@ function updateSpeakerExportControls(announce = false) {
   } else if (!namedSpeakers.length) {
     message = '暂无已标注发言人，请先添加发言人后再导出。';
   } else if (!canExport) {
-    message = '请选择一位具体发言人，再导出该发言人的 TXT。';
+    message = `请选择一位具体发言人，再导出该发言人的 ${formatLabel}。`;
   }
 
   if (message) {
@@ -2901,6 +2903,9 @@ speakerFilter.addEventListener('change', () => {
   filterSearchResultsBySpeaker();
   updateSpeakerExportControls(true);
 });
+speakerExportFormat?.addEventListener('change', () => {
+  updateSpeakerExportControls(true);
+});
 function updateSearchVisibility() {
   const query = searchInput.value.trim().toLocaleLowerCase();
   let visibleCount = 0;
@@ -3839,8 +3844,12 @@ function sanitizeSpeakerExportFilename(value, fallback) {
   return filename || fallback;
 }
 
-function speakerExportFilename(response, speaker) {
-  const fallback = sanitizeSpeakerExportFilename(`${speaker}-transcript.txt`, 'speaker-transcript.txt');
+function speakerExportFilename(response, speaker, formatName = 'txt') {
+  const extension = formatName === 'markdown' || formatName === 'md' ? 'md' : 'txt';
+  const fallback = sanitizeSpeakerExportFilename(
+    `${speaker}-transcript.${extension}`,
+    `speaker-transcript.${extension}`,
+  );
   const disposition = response.headers.get('Content-Disposition') || '';
   const encodedFilename = disposition.match(/(?:^|;)\s*filename\*\s*=\s*([^;]+)/i)?.[1];
   if (encodedFilename) {
@@ -3865,6 +3874,8 @@ function speakerExportFilename(response, speaker) {
 async function exportSpeakerTranscript() {
   const filterValue = speakerFilter.value || 'all';
   const speaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
+  const formatName = speakerExportFormat?.value === 'markdown' ? 'markdown' : 'txt';
+  const formatLabel = formatName === 'markdown' ? 'Markdown' : 'TXT';
   if (!speaker || !speakers.includes(speaker)) {
     updateSpeakerExportControls(true);
     return;
@@ -3872,23 +3883,23 @@ async function exportSpeakerTranscript() {
 
   speakerExporting = true;
   speakerExportButton.disabled = true;
-  setSpeakerExportStatus(`正在导出“${speaker}”的 TXT…`);
+  setSpeakerExportStatus(`正在导出“${speaker}”的 ${formatLabel}…`);
   try {
     await saveCurrentTranscript();
     const response = await fetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ format: 'txt', speaker }),
+      body: JSON.stringify({ format: formatName, speaker }),
     });
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
       throw new Error(result.detail || result.error || '按发言人导出失败，请重试。');
     }
     const blob = await response.blob();
-    const filename = speakerExportFilename(response, speaker);
+    const filename = speakerExportFilename(response, speaker, formatName);
     downloadUrl(URL.createObjectURL(blob), filename, true);
     if (speakerFilter.value === `speaker:${speaker}`) {
-      setSpeakerExportStatus(`已导出“${speaker}”的 TXT。`);
+      setSpeakerExportStatus(`已导出“${speaker}”的 ${formatLabel}。`);
     }
   } catch (error) {
     const message = error.message || '按发言人导出失败，请重试。';

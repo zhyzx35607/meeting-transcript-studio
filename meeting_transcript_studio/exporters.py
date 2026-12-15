@@ -38,6 +38,19 @@ def _markdown(segments: Iterable[Mapping[str, object]]) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def render_speaker_markdown(
+    segments: Iterable[Mapping[str, object]], speaker: str
+) -> str:
+    """按发言人生成带标题和时间戳的 Markdown 摘要。"""
+    lines = [f"# 发言人摘要：{speaker.strip()}", ""]
+    for segment in segments:
+        start = _timestamp(float(segment.get("start", 0)), ":")
+        end = _timestamp(float(segment.get("end", 0)), ":")
+        lines.append(f"**{start}–{end}** {_document_line(segment)}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def _text(segments: Iterable[Mapping[str, object]]) -> str:
     lines = []
     for segment in segments:
