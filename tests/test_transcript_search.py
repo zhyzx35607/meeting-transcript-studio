@@ -1,3 +1,5 @@
+import pytest
+
 from meeting_transcript_studio.transcript_search import search_meetings, search_transcript
 
 
@@ -20,6 +22,8 @@ def test_search_returns_matches_with_source_location_and_context() -> None:
     assert first["context"] == "⟦林然⟧介绍新产…"
     assert second["context"] == "…。随后，⟦林然⟧确认上线…"
     assert first["id"] != second["id"]
+    assert first["timestamp_available"] is True
+    assert first["timestamp_message"] == ""
 
 
 def test_search_is_case_insensitive_and_preserves_original_match() -> None:
@@ -34,7 +38,101 @@ def test_empty_or_unmatched_query_has_no_results() -> None:
     segments = [{"text": "只保存已校对的会议原文。"}]
 
     assert search_transcript(segments, "") == {"query": "", "count": 0, "results": []}
-    assert search_transcript(segments, "不存在")["results"] == []
+    assert search_transcript(segments, "不存在") == {
+        "query": "不存在",
+        "count": 0,
+        "results": [],
+        "message": "没有找到匹配内容。",
+    }
+
+
+@pytest.mark.parametrize(
+    "timestamps",
+    [
+        {},
+        {"start": None, "end": None},
+        {"start": "0", "end": "2"},
+        {"start": False, "end": True},
+        {"start": -1, "end": -0.5},
+        {"start": float("nan"), "end": float("nan")},
+        {"start": float("inf"), "end": float("-inf")},
+        {"start": 10**400, "end": 10**400},
+    ],
+)
+def test_search_marks_missing_or_invalid_timestamps_as_unavailable(
+    timestamps: dict[str, object],
+) -> None:
+    result = search_transcript([{"text": "讨论 Aurora。", **timestamps}], "Aurora")
+
+    assert result["count"] == 1
+    hit = result["results"][0]
+    assert hit["start"] is None
+    assert hit["end"] is None
+    assert hit["timestamp_available"] is False
+    assert hit["timestamp_message"] == "该命中片段没有可用的开始时间戳，无法跳转播放。"
+    assert hit["context"] == "讨论 ⟦Aurora⟧。"
+
+
+@pytest.mark.parametrize(
+    ("timestamps", "expected_end"),
+    [
+        ({"start": 0, "end": 0}, 0),
+        ({"start": 0.0, "end": 2.5}, 2.5),
+        ({"start": 0}, None),
+        ({"start": 0, "end": False}, None),
+        ({"start": 2, "end": 1}, None),
+    ],
+)
+def test_search_keeps_valid_start_seekable_without_a_valid_end(
+    timestamps: dict[str, object], expected_end: float | None
+) -> None:
+    result = search_transcript([{"text": "Aurora", **timestamps}], "Aurora")
+
+    hit = result["results"][0]
+    assert hit["start"] == timestamps["start"]
+    assert hit["end"] == expected_end
+    assert hit["timestamp_available"] is True
+    assert hit["timestamp_message"] == ""
+
+
+def test_cross_meeting_search_preserves_location_without_a_start_timestamp() -> None:
+    meeting = {
+        "id": "m1",
+        "meeting_name": "历史会议",
+        "meeting_date": "2026-04-10",
+        "segments": [{"end": 5, "speaker": "林然", "text": "讨论 Aurora。"}],
+    }
+
+    result = search_meetings([meeting], "Aurora")
+
+    assert result["count"] == 1
+    hit = result["results"][0]
+    assert (hit["meeting_id"], hit["meeting_name"], hit["meeting_date"]) == (
+        "m1",
+        "历史会议",
+        "2026-04-10",
+    )
+    assert hit["segment_index"] == 0
+    assert hit["context"] == "讨论 ⟦Aurora⟧。"
+    assert hit["start"] is None
+    assert hit["end"] == 5
+    assert hit["timestamp_available"] is False
+    assert hit["timestamp_message"] == "该命中片段没有可用的开始时间戳，无法跳转播放。"
+
+
+def test_cross_meeting_empty_query_stays_compatible_and_no_match_has_chinese_message() -> None:
+    meetings = [{"id": "m1", "segments": [{"text": "Aurora"}]}]
+
+    assert search_meetings(meetings, "") == {"query": "", "count": 0, "results": []}
+    assert search_meetings(meetings, "不存在") == {
+        "query": "不存在",
+        "count": 0,
+        "results": [],
+        "message": "没有找到匹配内容。",
+    }
+    assert search_meetings(meetings, "Aurora", meeting_id="other")["message"] == (
+        "没有找到匹配内容。"
+    )
 
 
 def test_cross_meeting_search_filters_by_inclusive_date_and_meeting() -> None:
