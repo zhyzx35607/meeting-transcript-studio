@@ -80,18 +80,22 @@ def extract_candidates(segments: list[dict[str, Any]]) -> list[dict[str, Any]]:
             continue
 
         for match in _CHINESE_SENTENCES.finditer(segment_text):
-            source_text = match.group().strip()
+            matched_text = match.group()
+            source_text = matched_text.strip()
             if not source_text or not _is_action_candidate(source_text):
                 continue
             key = (segment_index, source_text)
             if key in seen:
                 continue
             seen.add(key)
+            char_start = match.start() + len(matched_text) - len(matched_text.lstrip())
             candidates.append(
                 {
                     "segment_index": segment_index,
                     "text": source_text,
                     "source_text": source_text,
+                    "char_start": char_start,
+                    "char_end": char_start + len(source_text),
                     "assignee": _candidate_assignee(source_text, segment),
                     "due_date": _candidate_due_date(source_text),
                 }
@@ -182,6 +186,8 @@ def create_item(
     due_date: str = "",
     selected_text: str | None = None,
     source_text: str | None = None,
+    char_start: int | None = None,
+    char_end: int | None = None,
 ) -> dict[str, Any]:
     """从一条原始转写片段创建行动项，并记录片段和字符位置。"""
     if not isinstance(segment_index, int) or isinstance(segment_index, bool):
@@ -205,8 +211,19 @@ def create_item(
     source_quote = (source_text if source_text is not None else task_text).strip()
     if not source_quote:
         raise ValueError("请选择转写原文作为摘录")
-    char_start = segment_text.find(source_quote)
-    if char_start < 0:
+    if char_start is None and char_end is None:
+        char_start = segment_text.find(source_quote)
+        if char_start >= 0 and segment_text.find(source_quote, char_start + 1) >= 0:
+            raise ValueError("原文摘录出现多次，请提供准确的原文位置")
+        char_end = char_start + len(source_quote)
+    elif (
+        not isinstance(char_start, int) or isinstance(char_start, bool)
+        or not isinstance(char_end, int) or isinstance(char_end, bool)
+    ):
+        raise TypeError("原文字符位置无效")
+    if char_start < 0 or char_end <= char_start or char_end > len(segment_text):
+        raise ValueError("原文摘录必须来自所选转写片段")
+    if segment_text[char_start:char_end] != source_quote:
         raise ValueError("原文摘录必须来自所选转写片段")
     clean_assignee = _text(assignee, "负责人", limit=100)
     clean_due_date = _due_date(due_date)
@@ -228,7 +245,7 @@ def create_item(
         "start": start,
         "end": end,
         "char_start": char_start,
-        "char_end": char_start + len(source_quote),
+        "char_end": char_end,
         "created_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
     }
     items = list_items(path)

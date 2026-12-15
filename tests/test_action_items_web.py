@@ -213,6 +213,8 @@ def test_suggest_action_items_uses_saved_transcript_and_keeps_candidates_editabl
                 "segment_index": 0,
                 "text": segments[0]["text"],
                 "source_text": segments[0]["text"],
+                "char_start": 0,
+                "char_end": len(segments[0]["text"]),
                 "assignee": "王敏",
                 "due_date": "2026-12-20",
             }
@@ -220,6 +222,33 @@ def test_suggest_action_items_uses_saved_transcript_and_keeps_candidates_editabl
 
         saved, _, _ = _request(f"{base_url}/api/action-items?status=all")
         assert saved["items"] == []
+
+
+def test_create_action_item_keeps_selected_repeated_quote_anchor(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "data" / "transcript.json"
+    text = "先复核预算，再提交预算。"
+    anchor = text.rindex("预算")
+
+    with _serve_record(transcript_path) as base_url:
+        _request(
+            f"{base_url}/api/transcript/save",
+            {"segments": [{"start": 4.0, "end": 7.0, "text": text, "speaker": "王敏"}]},
+        )
+        created, _, _ = _request(
+            f"{base_url}/api/action-items",
+            {
+                "segment_index": 0,
+                "text": "提交预算",
+                "source_text": "预算",
+                "char_start": anchor,
+                "char_end": anchor + len("预算"),
+            },
+        )
+
+    item = created["item"]
+    assert item["source_text"] == "预算"
+    assert item["char_start"] == anchor
+    assert item["char_end"] == anchor + len("预算")
 
 
 def test_invalid_action_item_filter_returns_400_without_changing_saved_data(

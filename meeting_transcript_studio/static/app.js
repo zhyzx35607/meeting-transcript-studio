@@ -1804,14 +1804,32 @@ segmentList.addEventListener('click', async (event) => {
     segmentList.querySelector(`[data-index="${index}"] .decision-form [name="title"]`)?.focus();
   } else if (button.dataset.action === 'add-action-item') {
     const selection = window.getSelection();
-    const selectedText = selection && row.querySelector('.segment-body').contains(selection.anchorNode)
-      && row.querySelector('.segment-body').contains(selection.focusNode)
-      ? selection.toString().trim()
-      : '';
+    const textButton = row.querySelector('.segment-text');
+    const selectedRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
+    const hasSelection = selectedRange && textButton
+      && textButton.contains(selectedRange.startContainer)
+      && textButton.contains(selectedRange.endContainer);
+    const rawSelection = hasSelection ? selectedRange.toString() : '';
+    const selectedText = rawSelection.trim();
+    let sourceText = segment.text.trim();
+    let charStart = codePointLength(segment.text.slice(
+      0, segment.text.length - segment.text.trimStart().length,
+    ));
+    if (selectedText && segment.text.includes(selectedText)) {
+      const prefixRange = document.createRange();
+      prefixRange.selectNodeContents(textButton);
+      prefixRange.setEnd(selectedRange.startContainer, selectedRange.startOffset);
+      const leadingWhitespace = rawSelection.length - rawSelection.trimStart().length;
+      const utf16Start = prefixRange.toString().length + leadingWhitespace;
+      charStart = codePointLength(segment.text.slice(0, utf16Start));
+      sourceText = selectedText;
+    }
     const text = selectedText && segment.text.includes(selectedText) ? selectedText : segment.text;
     segment.actionDraft = {
       text,
-      source_text: selectedText && segment.text.includes(selectedText) ? selectedText : segment.text,
+      source_text: sourceText,
+      char_start: charStart,
+      char_end: charStart + codePointLength(sourceText),
       assignee: '',
       due_date: '',
     };
@@ -1834,6 +1852,8 @@ segmentList.addEventListener('click', async (event) => {
         segment_index: index,
         text,
         source_text: segment.actionDraft?.source_text || segment.text,
+        char_start: segment.actionDraft?.char_start ?? 0,
+        char_end: segment.actionDraft?.char_end ?? codePointLength(segment.text),
         assignee,
         due_date: dueDate,
       });
@@ -2086,6 +2106,8 @@ async function addSelectedActionItemCandidates() {
         segment_index: candidate.segment_index,
         text: candidate.text,
         source_text: candidate.source_text,
+        char_start: candidate.char_start,
+        char_end: candidate.char_end,
         assignee: candidate.assignee,
         due_date: candidate.due_date,
       });

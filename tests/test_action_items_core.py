@@ -136,3 +136,57 @@ def test_invalid_create_does_not_partially_write_action_items(tmp_path: Path) ->
 
     assert path.read_bytes() == saved_before
     assert list_items(path) == [existing]
+
+
+def test_create_item_accepts_exact_source_anchor_for_repeated_quote(tmp_path: Path) -> None:
+    path = tmp_path / "action_items.json"
+    source_text = "完成预算，补充预算，再次完成预算。"
+    start = source_text.rindex("完成预算")
+    item = create_item(
+        path,
+        [{"start": 12.5, "end": 17.0, "text": source_text, "speaker": "李华"}],
+        0,
+        selected_text="再次完成预算",
+        source_text="完成预算",
+        char_start=start,
+        char_end=start + len("完成预算"),
+    )
+
+    assert (item["char_start"], item["char_end"]) == (
+        start,
+        start + len("完成预算"),
+    )
+    assert item["source_text"] == source_text[item["char_start"]:item["char_end"]]
+    assert item["start"] == 12.5
+
+
+def test_create_item_rejects_incomplete_source_anchor_without_saving(tmp_path: Path) -> None:
+    path = tmp_path / "action_items.json"
+    segments = [{"start": 1, "end": 2, "text": "整理会议纪要。", "speaker": "甲"}]
+
+    with pytest.raises(TypeError, match="原文字符位置无效"):
+        create_item(path, segments, 0, source_text="整理会议纪要", char_start=0)
+
+    assert list_items(path) == []
+
+
+def test_create_item_requires_anchor_when_source_quote_is_repeated(tmp_path: Path) -> None:
+    path = tmp_path / "action_items.json"
+    segments = [{"start": 1, "end": 2, "text": "复核预算并提交预算。", "speaker": "甲"}]
+
+    with pytest.raises(ValueError, match="原文摘录出现多次"):
+        create_item(path, segments, 0, source_text="预算")
+
+    quote_start = segments[0]["text"].rindex("预算")
+    item = create_item(
+        path,
+        segments,
+        0,
+        source_text="预算",
+        char_start=quote_start,
+        char_end=quote_start + len("预算"),
+    )
+    assert (item["char_start"], item["char_end"]) == (
+        quote_start,
+        quote_start + len("预算"),
+    )

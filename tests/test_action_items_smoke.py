@@ -27,6 +27,8 @@ def test_extract_save_edit_and_export_keeps_source_timestamp(tmp_path: Path) -> 
             "segment_index": 0,
             "text": segments[0]["text"],
             "source_text": segments[0]["text"],
+            "char_start": 0,
+            "char_end": len(segments[0]["text"]),
             "assignee": "王敏",
             "due_date": "2026-12-20",
         }
@@ -41,6 +43,8 @@ def test_extract_save_edit_and_export_keeps_source_timestamp(tmp_path: Path) -> 
         due_date=candidates[0]["due_date"],
         selected_text="提交预算方案",
         source_text=segments[0]["text"],
+        char_start=candidates[0]["char_start"],
+        char_end=candidates[0]["char_end"],
     )
     update_item(path, item["id"], {"assignee": "李华", "status": "done"})
 

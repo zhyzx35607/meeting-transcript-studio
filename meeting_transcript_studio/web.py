@@ -703,6 +703,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     due_date=request.get("due_date", ""),
                     selected_text=selected_text,
                     source_text=request.get("source_text"),
+                    char_start=request.get("char_start"),
+                    char_end=request.get("char_end"),
                 )
             self._send_json(HTTPStatus.CREATED, {"item": item})
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
