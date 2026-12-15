@@ -328,12 +328,42 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 self._bind_meeting_context(meeting_id)
                 if not transcript_path.is_file():
                     continue
-                record = self._load_record()
-                record["id"] = meeting_id
-                records.append(record)
+                with self.server.transcript_lock:
+                    record = json.loads(transcript_path.read_text(encoding="utf-8"))
+                if isinstance(record, list):
+                    segments = self._searchable_segments(record)
+                    meeting_name = "未命名会议"
+                    meeting_date = date.today().isoformat()
+                elif isinstance(record, dict):
+                    segments = self._searchable_segments(record.get("segments", []))
+                    meeting_name = record.get("meeting_name", "未命名会议")
+                    meeting_date = self._record_meeting_date(record.get("meeting_date"))
+                else:
+                    raise TypeError("已保存的转写记录格式无效")
+                records.append(
+                    {
+                        "id": meeting_id,
+                        "segments": segments,
+                        "meeting_name": meeting_name,
+                        "meeting_date": meeting_date,
+                    }
+                )
         finally:
             self.server = previous_server
         return records
+
+    @staticmethod
+    def _searchable_segments(value: object) -> list[dict[str, object]]:
+        if not isinstance(value, list):
+            raise TypeError("转写片段必须是列表")
+        segments: list[dict[str, object]] = []
+        for segment in value:
+            if not isinstance(segment, dict):
+                raise TypeError("转写片段格式无效")
+            if not isinstance(segment.get("text"), str):
+                raise TypeError("片段正文必须是文字")
+            segments.append(dict(segment))
+        return segments
 
     def _list_meetings(self) -> None:
         try:

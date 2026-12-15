@@ -167,3 +167,38 @@ def test_cross_meeting_search_selects_audio_and_tracks_saved_transcript(tmp_path
         vtt = _request_export(opener, base_url, "vtt")
         assert vtt.startswith("WEBVTT\n\n")
         assert "00:00:03.000 --> 00:00:05.000\n周宁：Aster 发布已完成。" in vtt
+
+
+def test_cross_meeting_search_includes_segments_without_valid_timestamps(tmp_path: Path) -> None:
+    meeting_ids = ("c" * 32, "d" * 32)
+    records = (
+        {
+            "meeting_name": "旧会议",
+            "meeting_date": "2026-04-10",
+            "segments": [{"text": "缺少时间戳的旧记录", "speaker": "林然"}],
+        },
+        {
+            "meeting_name": "格式异常的会议",
+            "meeting_date": "2026-04-11",
+            "segments": [
+                {"start": "unknown", "end": 3, "text": "无效开始时间", "speaker": "周宁"}
+            ],
+        },
+    )
+    for meeting_id, record in zip(meeting_ids, records, strict=True):
+        meeting_dir = tmp_path / "meetings" / meeting_id
+        meeting_dir.mkdir(parents=True)
+        (meeting_dir / "transcript.json").write_text(
+            json.dumps(record, ensure_ascii=False), encoding="utf-8"
+        )
+
+    with _serve_meetings(tmp_path) as (base_url, opener):
+        meetings = _request_json(opener, f"{base_url}/api/meetings")
+        assert [meeting["id"] for meeting in meetings["meetings"]] == list(meeting_ids)
+
+        search = _request_json(opener, f"{base_url}/api/search/all", {"query": "时间"})
+        assert search["count"] == 2
+        assert [result["meeting_id"] for result in search["results"]] == list(meeting_ids)
+        assert all(result["start"] is None for result in search["results"])
+        assert all(result["timestamp_available"] is False for result in search["results"])
+        assert all(result["timestamp_message"] for result in search["results"])

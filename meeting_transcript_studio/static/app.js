@@ -3015,6 +3015,7 @@ function appendContextMarkup(parent, context) {
   }
   parent.append(document.createTextNode(context.slice(0, startMarker)));
   const mark = document.createElement('mark');
+  mark.className = 'search-match';
   mark.textContent = context.slice(startMarker + 1, endMarker);
   parent.append(mark, document.createTextNode(context.slice(endMarker + 1)));
 }
@@ -3032,12 +3033,22 @@ function focusSearchResult(index) {
   for (const [resultIndex, row] of [...searchResultsBox.children].entries()) {
     row.classList.toggle('is-current', resultIndex === index);
   }
-  const target = segmentList.querySelector(`[data-index="${Number(result.segment_index)}"]`);
-  if (target) {
-    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
-    searchResultsBox.children[index]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  focusTranscriptSegment(result.segment_index);
+  searchResultsBox.children[index]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  if (isValidTimestamp(result.start)) seekTo(result.start);
+}
+
+function focusTranscriptSegment(index) {
+  const segmentIndex = Number(index);
+  if (!Number.isInteger(segmentIndex) || segmentIndex < 0) return false;
+  const target = segmentList.querySelector(`[data-index="${segmentIndex}"]`);
+  if (target?.hidden) {
+    searchInput.value = '';
+    speakerFilter.value = 'all';
+    scheduleSearch();
   }
-  seekTo(result.start);
+  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  return Boolean(target);
 }
 
 function focusTranscriptAt(time) {
@@ -3480,6 +3491,9 @@ function renderMeetingSearchResults(count) {
     button.className = 'meeting-search-result';
     button.type = 'button';
     button.dataset.resultIndex = String(index);
+    button.dataset.searchResult = '';
+    button.dataset.meetingId = String(result.meeting_id || '');
+    button.dataset.start = String(result.start ?? '');
     const heading = document.createElement('span');
     heading.className = 'meeting-search-result-heading';
     const meeting = document.createElement('strong');
@@ -3537,8 +3551,15 @@ async function openMeetingSearchResult(result) {
     meetingSearchStatus.textContent = `正在打开“${result.meeting_name || '未命名会议'}”…`;
     await selectMeetingForSearch(result.meeting_id);
     if (activeMeetingId !== result.meeting_id) return;
+    const transcriptHint = focusTranscriptSegment(result.segment_index)
+      ? '已在转写中显示命中片段。'
+      : '请在转写中查看命中内容。';
     if (!activePlayer.src) {
-      meetingSearchStatus.textContent = `已打开“${result.meeting_name || '未命名会议'}”，但该会议没有可播放的录音。`;
+      meetingSearchStatus.textContent = `已打开“${result.meeting_name || '未命名会议'}”，但该会议没有可播放的录音，无法定位命中内容的播放时间。${transcriptHint}`;
+      return;
+    }
+    if (!isValidTimestamp(result.start)) {
+      meetingSearchStatus.textContent = `已打开“${result.meeting_name || '未命名会议'}”，该命中片段没有可用的时间戳，无法定位播放。${transcriptHint}`;
       return;
     }
     seekTo(result.start);
@@ -3975,10 +3996,15 @@ function parseTimestamp(value) {
 }
 
 function formatTimestamp(seconds) {
-  const value = Math.max(0, Math.floor(Number(seconds) || 0));
+  if (!isValidTimestamp(seconds)) return '无时间戳';
+  const value = Math.floor(seconds);
   const minutes = Math.floor(value / 60);
   const remainingSeconds = value % 60;
   return `${String(minutes).padStart(2, '0')}:${String(remainingSeconds).padStart(2, '0')}`;
+}
+
+function isValidTimestamp(seconds) {
+  return typeof seconds === 'number' && Number.isFinite(seconds) && seconds >= 0;
 }
 
 function formatChapterTimestamp(seconds) {
