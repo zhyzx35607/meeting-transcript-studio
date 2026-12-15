@@ -263,11 +263,11 @@ def wait_for_single_search_result(page: Page, meeting_id: str, start: float) -> 
 
 
 def verify_cross_meeting_search(page: Page) -> None:
-    set_search_query(page, "fellow Americans")
-    wait_for_single_search_result(page, JFK_MEETING_ID, 0.0)
+    set_search_query(page, "ask not what your country")
+    wait_for_single_search_result(page, JFK_MEETING_ID, 3.0)
     jfk_result = page.locator("#meeting-search-results [data-search-result]").first
     assert "肯尼迪就职演说片段" in jfk_result.inner_text()
-    assert "And so, my fellow Americans," in jfk_result.inner_text()
+    assert "ask not what your country can do for you" in jfk_result.inner_text()
     jfk_result.click()
     page.wait_for_function(
         "document.querySelector('#meeting-search-status').textContent.includes('已定位到')"
@@ -277,8 +277,14 @@ def verify_cross_meeting_search(page: Page) -> None:
           const response = await fetch('/api/transcript');
           const record = await response.json();
           return record.meeting_id === '{JFK_MEETING_ID}'
-            && record.segments?.[0]?.text === 'And so, my fellow Americans,';
+            && record.segments?.[1]?.text === 'ask not what your country can do for you';
         }}"""
+    )
+    page.wait_for_function(
+        """() => {
+          const player = document.querySelector('#audio-player');
+          return player.readyState >= 1 && player.currentTime >= 3 && player.currentTime < 5;
+        }"""
     )
 
     set_search_query(page, "Aurora")
@@ -341,8 +347,8 @@ def verify_subtitle_downloads(page: Page, downloads_dir: Path) -> None:
         {"srt": EXPECTED_SRT, "vtt": EXPECTED_VTT},
     )
 
-    set_search_query(page, "fellow Americans")
-    wait_for_single_search_result(page, JFK_MEETING_ID, 0.0)
+    set_search_query(page, "ask not what your country")
+    wait_for_single_search_result(page, JFK_MEETING_ID, 3.0)
     page.locator("#meeting-search-results [data-search-result]").first.click()
     page.wait_for_function(
         f"""async () => {{

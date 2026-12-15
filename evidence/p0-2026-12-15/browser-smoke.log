@@ -1,46 +1,21 @@
+P0 Chromium browser smoke | 2026-12-15 UTC
+Runtime: isolated uv environment; temporary paths redacted
+
 $ uv sync --locked --extra browser-smoke
-Using CPython 3.12.16
-Created isolated browser-smoke environment (path redacted).
-Resolved 52 packages in 2ms
-Installed 34 packages in 33ms
- + anyio==4.16.0
- + av==19.0.2
- + charset-normalizer==3.5.3
- + click==8.5.1
- + ctranslate2==4.9.2
- + faster-whisper==1.2.1
- + filelock==4.4.1
- + flatbuffers==25.12.19
- + fsspec==2026.9.0
- + greenlet==3.5.6
- + h11==0.16.0
- + hf-xet==1.8.2
- + httpcore2==2.18.1
- + httpx2==2.18.1
- + huggingface-hub==2.6.0
- + idna==3.21
- + iniconfig==2.3.1
- + meeting-transcript-studio==1.0.0 (from [local workspace])
- + numpy==2.5.5
- + onnxruntime==1.32.0
- + packaging==26.4
- + pillow==13.0.0
- + playwright==1.65.3
- + pluggy==1.7.0
- + protobuf==7.36.2
- + pygments==2.21.0
- + pytest==8.4.2
- + pyyaml==6.0.4
- + reportlab==4.5.1
- + ruff==0.17.6
- + tokenizers==0.23.3
- + tqdm==4.70.1
- + truststore==0.10.5
- + typing-extensions==4.16.0
+Resolved 52 packages in 29ms
+Installed 34 packages
 
 $ uv run --locked python scripts/smoke_terminology_correction.py
 演示录音批量纠词浏览器冒烟验证通过：命中播放、单项勾选、保存重开及 SRT/VTT 已核对。
 
 $ uv run --locked python scripts/smoke_correction_delivery.py --launch
 纠词交付浏览器冒烟验证通过：保存重开、跨会议搜索和 SRT/WebVTT 下载均已核对。
-冒烟证据已随本记录归档；本机临时路径已脱敏。
+
+覆盖确认：
+- 保存后重启服务并刷新重开，修订正文、时间码和撤销状态保留。
+- 搜索 JFK 片段起点 3.0s，点击结果后播放器位于 3.0s（含）至 5.0s（不含）。
+- Orion 与 JFK 的 SRT/WebVTT 均由页面下载并逐字、按时间顺序核对。
+- JFK 独立会议仍保持原文、发言人和三段时间顺序，未受 Orion 修订影响。
+
+Result: PASS
+Note: no WorkBuddy executable was available; this is a Playwright Chromium replay only.
