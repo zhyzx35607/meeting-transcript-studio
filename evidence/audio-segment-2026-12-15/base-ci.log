@@ -1,0 +1,76 @@
+target_sha=f0e050dbde544d76e7b51adb99a808a60be51656
+started_at_utc=2026-12-15T18:34:34Z
+$ UV_PROJECT_ENVIRONMENT=/tmp/mts-ci-f0e050db/venv uv sync --locked
+Using CPython 3.12.16
+Creating virtual environment at: /tmp/mts-ci-f0e050db/venv
+Resolved 52 packages in 3ms
+   Building meeting-transcript-studio @ file:///data/factory-workspaces/auto-20261215-meeting-segment-audio-download
+Downloading ruff (10.2MiB)
+Downloading reportlab (1.9MiB)
+Downloading pygments (1.2MiB)
+Downloading ctranslate2 (27.0MiB)
+Downloading av (33.4MiB)
+Downloading pillow (6.8MiB)
+Downloading hf-xet (4.2MiB)
+Downloading faster-whisper (1.1MiB)
+Downloading playwright (51.9MiB)
+Downloading numpy (15.0MiB)
+Downloading onnxruntime (26.5MiB)
+Downloading tokenizers (3.2MiB)
+ Downloaded ruff
+ Downloaded pygments
+ Downloaded reportlab
+ Downloaded hf-xet
+ Downloaded playwright
+ Downloaded tokenizers
+ Downloaded av
+ Downloaded pillow
+ Downloaded faster-whisper
+      Built meeting-transcript-studio @ file:///data/factory-workspaces/auto-20261215-meeting-segment-audio-download
+ Downloaded ctranslate2
+ Downloaded numpy
+ Downloaded onnxruntime
+Prepared 34 packages in 10.26s
+Installed 34 packages in 24ms
+ + anyio==4.16.0
+ + av==19.0.2
+ + charset-normalizer==3.5.3
+ + click==8.5.1
+ + ctranslate2==4.9.2
+ + faster-whisper==1.2.1
+ + filelock==4.4.1
+ + flatbuffers==25.12.19
+ + fsspec==2026.9.0
+ + greenlet==3.5.6
+ + h11==0.16.0
+ + hf-xet==1.8.2
+ + httpcore2==2.18.1
+ + httpx2==2.18.1
+ + huggingface-hub==2.6.0
+ + idna==3.21
+ + iniconfig==2.3.1
+ + meeting-transcript-studio==1.0.0 (from file:///data/factory-workspaces/auto-20261215-meeting-segment-audio-download)
+ + numpy==2.5.5
+ + onnxruntime==1.32.0
+ + packaging==26.4
+ + pillow==13.0.0
+ + playwright==1.65.3
+ + pluggy==1.7.0
+ + protobuf==7.36.2
+ + pygments==2.21.0
+ + pytest==8.4.2
+ + pyyaml==6.0.4
+ + reportlab==4.5.1
+ + ruff==0.17.6
+ + tokenizers==0.23.3
+ + tqdm==4.70.1
+ + truststore==0.10.5
+ + typing-extensions==4.16.0
+uv_sync_exit=0
+$ UV_PROJECT_ENVIRONMENT=/tmp/mts-ci-f0e050db/venv MTS_MODEL_CACHE=/tmp/mts-ci-f0e050db/models MTS_LANGUAGE=en MTS_MODEL=tiny.en uv run --locked ruff check . && uv run --locked pytest -q
+All checks passed!
+........................................................................ [ 67%]
+..................................                                       [100%]
+106 passed in 63.50s (0:01:03)
+workflow_exit=0
+finished_at_utc=2026-12-15T18:35:51Z
