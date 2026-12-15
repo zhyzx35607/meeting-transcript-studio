@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from collections.abc import Iterable, Mapping
 from html import escape
 
@@ -67,7 +68,12 @@ def _subtitles(segments: Iterable[Mapping[str, object]], *, webvtt: bool) -> str
 
 
 def _html_text(value: object) -> str:
-    return escape(str(value), quote=True)
+    escaped = escape(str(value), quote=True)
+    return re.sub(
+        r"(?i)(?<![a-z0-9+.-])([a-z][a-z0-9+.-]*):",
+        lambda match: f"{match.group(1)}&#58;",
+        escaped,
+    )
 
 
 def _html_timestamp(value: object) -> str:
