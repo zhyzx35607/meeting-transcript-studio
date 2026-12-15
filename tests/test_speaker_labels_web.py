@@ -119,3 +119,64 @@ def test_speaker_labels_survive_restart_and_export_corrected_text(tmp_path: Path
             app_script = response.read().decode("utf-8")
         assert "restoreSavedPlayer(result.meeting_name)" in app_script
         assert "activePlayer.src = '/api/audio'" in app_script
+
+
+def test_speaker_summaries_normalize_labels_and_filter_consistently(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    segments = [
+        {"start": 0.0, "end": 1.0, "text": "甲方开场", "speaker": " 甲方 "},
+        {"start": 1.0, "end": 3.0, "text": "乙方意见", "speaker": "乙方"},
+        {"start": 3.0, "end": 3.5, "text": "甲方补充", "speaker": " 甲方 "},
+        {"start": 3.5, "end": 4.5, "text": "未标注", "speaker": None},
+    ]
+
+    with _serve_record(transcript_path) as base_url:
+        saved = _json_request(
+            f"{base_url}/api/transcript/save",
+            {"segments": segments, "speakers": [" 甲方 ", "乙方", "丙方"]},
+        )
+        assert saved["speakers"] == ["甲方", "乙方", "丙方"]
+
+        full = _json_request(f"{base_url}/api/transcript")
+        summary = {row["speaker"]: row for row in full["speaker_summary"]}
+        stats = {row["speaker"]: row for row in full["speaker_stats"]}
+        assert summary == {
+            "甲方": {"speaker": "甲方", "count": 2, "duration_seconds": 1.5},
+            "乙方": {"speaker": "乙方", "count": 1, "duration_seconds": 2.0},
+            "丙方": {"speaker": "丙方", "count": 0, "duration_seconds": 0.0},
+            None: {"speaker": None, "count": 1, "duration_seconds": 1.0},
+        }
+        for speaker, row in summary.items():
+            assert {
+                "speaker": stats[speaker]["speaker"],
+                "count": stats[speaker]["count"],
+                "duration_seconds": stats[speaker]["duration_seconds"],
+            } == row
+
+        by_padded_name = _json_request(
+            f"{base_url}/api/transcript?{urlencode({'speaker': ' 甲方 '})}"
+        )
+        assert [segment["text"] for segment in by_padded_name["segments"]] == [
+            "甲方开场",
+            "甲方补充",
+        ]
+        assert by_padded_name["speaker_summary"] == [summary["甲方"]]
+        assert by_padded_name["speaker_stats"] == [
+            {
+                **stats["甲方"],
+                "duration_share": 1.0,
+                "count_share": 1.0,
+            }
+        ]
+
+        unlabelled = _json_request(
+            f"{base_url}/api/transcript?{urlencode({'speaker': ''})}"
+        )
+        assert unlabelled["speaker_summary"] == [summary[None]]
+        assert unlabelled["speaker_stats"] == [
+            {
+                **stats[None],
+                "duration_share": 1.0,
+                "count_share": 1.0,
+            }
+        ]

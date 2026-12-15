@@ -10,6 +10,50 @@ def _speaker_name(value: Any) -> str:
     return value.strip() if isinstance(value, str) else ""
 
 
+def group_segments_by_speaker(
+    segments: Iterable[Mapping[str, Any]],
+) -> list[dict[str, Any]]:
+    """按首次出现顺序整理片段，并保留每个片段的完整字段。
+
+    发言人姓名会在分组键中去除首尾空白；缺失、空白或非字符串姓名统一归入
+    ``None``。输入片段不会被修改，分组中的片段是对应 mapping 的浅拷贝。
+    """
+    groups: list[dict[str, Any]] = []
+    indexes: dict[str | None, int] = {}
+    for segment in segments:
+        speaker = _speaker_name(segment.get("speaker")) or None
+        index = indexes.get(speaker)
+        if index is None:
+            index = len(groups)
+            indexes[speaker] = index
+            groups.append({"speaker": speaker, "segments": []})
+        groups[index]["segments"].append(dict(segment))
+    return groups
+
+
+def summarize_segments_by_speaker(
+    segments: Iterable[Mapping[str, Any]],
+) -> dict[str, Any]:
+    """返回按发言人整理的摘要数据及标注可用性提示。
+
+    只要至少有一个有效的发言人姓名，摘要即可按发言人整理；若同时存在未标注
+    片段，未标注片段仍保留在 ``speaker=None`` 分组中，并通过 ``warning`` 提示。
+    """
+    groups = group_segments_by_speaker(segments)
+    has_named_speaker = any(group["speaker"] is not None for group in groups)
+    has_unlabelled = any(group["speaker"] is None for group in groups)
+    warning: str | None = None
+    if not has_named_speaker:
+        warning = "请先补充发言人标注，才能按发言人整理摘要"
+    elif has_unlabelled:
+        warning = "部分片段尚未标注发言人，未标注片段已单独归组"
+    return {
+        "can_summarize": has_named_speaker,
+        "warning": warning,
+        "groups": groups,
+    }
+
+
 def list_speakers(
     segments: Iterable[Mapping[str, Any]], speakers: Iterable[str] = ()
 ) -> list[str]:

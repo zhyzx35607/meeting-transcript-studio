@@ -64,7 +64,7 @@ from .decision_log import (
 from .decision_log import (
     rename_speaker_references as rename_decision_speakers,
 )
-from .exporters import render_bilingual_subtitles, render_export
+from .exporters import render_bilingual_subtitles, render_export, render_speaker_markdown
 from .minutes_export import render_minutes_pdf
 from .selected_audio_clips import (
     SelectedAudioClipError,
@@ -74,7 +74,12 @@ from .selected_audio_clips import (
     render_selected_note,
 )
 from .speaker_colors import normalize_speaker_colors
-from .speaker_labels import filter_segments, list_speakers, summarize_speakers
+from .speaker_labels import (
+    filter_segments,
+    list_speakers,
+    summarize_segments_by_speaker,
+    summarize_speakers,
+)
 from .speaker_names import merge_speakers, rename_speaker_segments, rename_speakers
 from .speaker_stats import summarize_speaker_stats
 from .subtitle_import import parse_subtitles
@@ -423,6 +428,13 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "meeting_name": record["meeting_name"],
                     "meeting_id": self.server.meeting_id,
                 },
+            )
+            return
+        if path == "/api/speaker-summary":
+            record = self._load_record()
+            self._send_json(
+                HTTPStatus.OK,
+                summarize_segments_by_speaker(record["segments"]),
             )
             return
         if path == "/api/meetings":
@@ -848,6 +860,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "segments": segments,
                     "speakers": record["speakers"],
                     "speaker_colors": record["speaker_colors"],
+                    "speaker_summary": summarize_speakers(segments, record["speakers"]),
                     "speaker_stats": summarize_speaker_stats(segments, record["speakers"]),
                     "audio_available": source_path is not None,
                     "meeting_name": meeting_name,
@@ -1491,8 +1504,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     speaker.encode("utf-8")
                 except UnicodeEncodeError as error:
                     raise ValueError("发言人姓名包含无效字符，请重新选择") from error
-                if format_name != "txt":
-                    raise ValueError("按发言人导出仅支持 TXT 格式，请选择 TXT")
+                if format_name not in {"txt", "markdown"}:
+                    raise ValueError("按发言人导出仅支持 TXT 或 Markdown 格式，请选择 TXT 或 Markdown")
 
                 saved_segments = self._load_record()["segments"]
                 if not saved_segments:
@@ -1502,6 +1515,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     for segment in saved_segments
                     if isinstance(segment.get("speaker"), str) and segment["speaker"].strip()
                 }
+                if not actual_speakers:
+                    raise ValueError(
+                        "当前转写没有发言人标注，无法按发言人导出，请先标注发言人"
+                    )
                 if speaker not in actual_speakers:
                     raise ValueError("未找到该发言人的转写片段，请检查姓名后重试")
                 segments = [
@@ -1515,14 +1532,19 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
 
                 safe_speaker = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', "_", speaker)
                 safe_speaker = safe_speaker.strip(" .")[:120].rstrip(" .") or "speaker"
-                speaker_filename = f"{safe_speaker}-transcript.txt"
+                extension = "md" if format_name == "markdown" else "txt"
+                speaker_filename = f"{safe_speaker}-transcript.{extension}"
             else:
                 segments = self._load_record()["segments"]
                 if not segments:
                     segments = self._validated_segments(request.get("segments", []))
             if format_name not in {"markdown", "txt", "srt", "vtt", "json"}:
                 raise ValueError("请提供转写片段和有效的导出格式")
-            content = render_export(segments, format_name)
+            content = (
+                render_speaker_markdown(segments, speaker)
+                if speaker_export and format_name == "markdown"
+                else render_export(segments, format_name)
+            )
             filename = "transcript.md" if format_name == "markdown" else f"transcript.{format_name}"
             self.send_response(HTTPStatus.OK)
             content_types = {
@@ -1536,7 +1558,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             if speaker_filename is not None:
                 self.send_header(
                     "Content-Disposition",
-                    'attachment; filename="speaker-transcript.txt"; '
+                    f'attachment; filename="speaker-transcript.{speaker_filename.rsplit(".", 1)[-1]}"; '
                     f"filename*=UTF-8''{quote(speaker_filename, safe='')}",
                 )
             else:

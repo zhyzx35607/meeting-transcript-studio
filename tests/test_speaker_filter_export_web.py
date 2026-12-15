@@ -140,6 +140,66 @@ def test_txt_export_filters_persisted_segments_and_uses_safe_unicode_filename(
     assert hostile_headers.get_all("X-Injected") is None
 
 
+def test_markdown_export_includes_speaker_heading_timestamps_and_md_filename(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "segments": [
+                    {
+                        "start": 63.25,
+                        "end": 68.5,
+                        "text": "确认新版本周五发布。",
+                        "speaker": "林然（产品）",
+                    },
+                    {
+                        "start": 70.0,
+                        "end": 74.0,
+                        "text": "研发团队提交测试结果。",
+                        "speaker": "周宁",
+                    },
+                    {
+                        "start": 91.125,
+                        "end": 92.0,
+                        "text": "我再补充一项。",
+                        "speaker": "林然（产品）",
+                    },
+                ],
+                "speakers": ["林然（产品）", "周宁"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        content, headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "markdown", "speaker": "林然（产品）"},
+        )
+        alias_content, alias_headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "md", "speaker": "林然（产品）"},
+        )
+
+    assert content == (
+        "# 发言人摘要：林然（产品）\n\n"
+        "**00:01:03:250–00:01:08:500** 林然（产品）：确认新版本周五发布。\n\n"
+        "**00:01:31:125–00:01:32:000** 林然（产品）：我再补充一项。\n"
+    )
+    assert alias_content == content
+    assert headers["Content-Type"] == "text/markdown; charset=utf-8"
+    assert alias_headers["Content-Type"] == "text/markdown; charset=utf-8"
+    for response_headers in (headers, alias_headers):
+        disposition = response_headers["Content-Disposition"]
+        filename = unquote(disposition.split("filename*=UTF-8''", 1)[1])
+        assert filename == "林然（产品）-transcript.md"
+        assert "\r" not in disposition and "\n" not in disposition
+
+
 def test_txt_export_rejects_empty_unknown_and_unlabelled_speakers(tmp_path: Path) -> None:
     transcript_path = tmp_path / "transcript.json"
     transcript_path.write_text(
