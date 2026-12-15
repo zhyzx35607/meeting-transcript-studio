@@ -200,7 +200,7 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 
 在有转写结果的会议编辑器中打开“批量修正术语”，在“查找文字”输入识别错误的写法，在“替换为”输入正确写法，然后点击“预览匹配”。面板会显示命中数量，以及每一处所在片段的时间、修改前后文本。取消勾选需要保留原文的命中，再点击“修正所选内容”应用。预览前会先保存编辑器中的当前内容；应用结果会保存到当前会议，沿用原有时间戳和发言人，不需要重新转写。
 
-如需撤回最近一次批量纠词，点击“撤销上次修正”。撤销只针对最近一次批量操作。刷新页面或重新打开同一会议，可确认已选中的修正和排除项都已保存。后续导出 Markdown、TXT、SRT、WebVTT 或 JSON 时会读取修正后的文字稿。
+如需撤回最近一次批量纠词，点击“撤销上次修正”。撤销只针对最近一次批量操作。刷新页面或重新打开同一会议，可确认已选中的修正和排除项都已保存。在“跨会议搜索”中重新搜索修正后的文字，可确认结果上下文已更新并仍指向正确会议和片段。后续导出 Markdown、TXT、SRT、WebVTT 或 JSON 时会读取修正后的文字稿。
 
 ### 导出 SRT 或 WebVTT 字幕
 
@@ -212,7 +212,7 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 
 在会议详情页打开“会议纪要”面板即可整理打印版纪要。预览会沿用当前会议名称、日期、已校对的转写片段和发言人标注，并把每段的开始时间显示在正文旁边。摘要编辑框支持直接输入会议背景、结论和后续安排，修改会保留在当前会议记录中。
 
-在“段落显示”选项中选择是否显示时间戳、发言人和空白段落，再查看右侧预览确认分页和内容。点击“导出 PDF”会下载适合 A4 打印的中文纪要文件，文件名包含会议名称和日期。导出前可先完成发言人更名和转写校对，预览与 PDF 会读取最新内容；需要重新整理时，回到面板编辑摘要或显示选项后再次导出即可。
+在“段落显示”选项中选择是否显示说话人、时间戳及是否包含转写正文，再查看右侧预览确认分页和内容。点击“导出 PDF”会下载适合 A4 打印的中文纪要文件，文件名使用会议名称；会议日期显示在 PDF 正文中。导出前可先完成发言人更名和转写校对，预览与 PDF 会读取最新内容；需要重新整理时，回到面板编辑摘要或显示选项后再次导出即可。
 
 ### 批量纠词冒烟流程
 
@@ -221,8 +221,9 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 1. 启动工作台并打开一场已转写、录音仍可播放的会议，记下将要修正片段的起止时间。
 2. 在“批量修正术语”中输入反复出现的错词和正确写法，点击“预览匹配”，核对命中数量及每段修改前后的文字。
 3. 取消勾选一处命中，点击“修正所选内容”。刷新页面或关闭并重新打开同一会议，确认已选中的命中已修正、排除的命中仍保留原文。
-4. 点击已修正片段的文字或时间，确认播放器跳到对应位置并能播放原声；核对该片段的发言人和起止时间与修正前一致。
-5. 从格式菜单分别导出 SRT 和 WebVTT，确认已选中的字幕文字已更新、排除项未变，两个文件中的片段时间戳都与修正前一致。
+4. 在“跨会议搜索”中重新搜索修正后的文字，确认命中上下文显示更新后的内容，并能打开正确会议和片段。
+5. 点击已修正片段的文字或时间，确认播放器跳到对应位置并能播放原声；核对该片段的发言人和起止时间与修正前一致。
+6. 从格式菜单分别导出 SRT 和 WebVTT，打开实际下载的文件核对字幕正文：已选中的条目使用修正后的文字，排除项仍为原文，发言人信息不变，两个文件中的片段时间戳都与修正前一致。
 
 ### 批量纠词浏览器冒烟
 
@@ -232,9 +233,10 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv sync --locked --extra browser-smoke
 UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_terminology_correction.py
+UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv run --locked python scripts/smoke_correction_delivery.py --launch
 ```
 
-脚本会启动本地工作台和真实 Chromium，打开带有预置转写的示例会议，在纠词面板中排除一处命中并应用其余修正。重启后检查保存结果、片段回听定位以及 SRT 和 WebVTT 字幕。该流程不运行语音识别模型，使用临时数据目录。
+第一个脚本会启动本地工作台和真实 Chromium，打开带有预置转写的示例会议，在纠词面板中排除一处命中并应用其余修正。重启后检查保存结果、片段回听定位以及 SRT 和 WebVTT 字幕。第二个脚本使用两场预置会议，重启服务后确认修正内容仍可跨会议搜索并打开正确片段，再下载并逐字核对 SRT 和 WebVTT。两个流程都不运行语音识别模型，并使用临时数据目录。
 
 ### 发言人更名冒烟流程
 

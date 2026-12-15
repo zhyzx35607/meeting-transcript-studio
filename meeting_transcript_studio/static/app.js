@@ -3642,19 +3642,48 @@ function scheduleSave() {
   }, 300);
 }
 
+function transcriptSavePayload() {
+  const snapshot = segments.map(({ start, end, text, speaker, translation, translation_language }) => ({
+    start, end, text, speaker, translation: translation || '', translation_language: translation_language || '',
+  }));
+  return {
+    segments: snapshot,
+    speakers: [...speakers],
+    speaker_colors: { ...speakerColors },
+  };
+}
+
+function flushPendingTranscriptSave() {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  if (savedTranscriptRevision >= transcriptRevision) return;
+
+  const body = JSON.stringify(transcriptSavePayload());
+  try {
+    if (navigator.sendBeacon?.(
+      '/api/transcript/save',
+      new Blob([body], { type: 'application/json' }),
+    )) return;
+  } catch {}
+
+  try {
+    const request = new XMLHttpRequest();
+    request.open('POST', '/api/transcript/save', false);
+    request.setRequestHeader('Content-Type', 'application/json');
+    request.send(body);
+  } catch {}
+}
+
+window.addEventListener('pagehide', flushPendingTranscriptSave);
+
 function saveTranscript() {
   clearTimeout(saveTimer);
   saveTimer = null;
   const revision = transcriptRevision;
-  const snapshot = segments.map(({ start, end, text, speaker, translation, translation_language }) => ({
-    start, end, text, speaker, translation: translation || '', translation_language: translation_language || '',
-  }));
+  const payload = transcriptSavePayload();
   const request = saveQueue.catch(() => {}).then(async () => {
-    const result = await postJson('/api/transcript/save', {
-      segments: snapshot,
-      speakers: [...speakers],
-      speaker_colors: { ...speakerColors },
-    });
+    const result = await postJson('/api/transcript/save', payload);
+    savedTranscriptRevision = Math.max(savedTranscriptRevision, revision);
     if (result.topic_chapters_invalidated && !chaptersDirty) await loadTopicChapters();
     return result;
   });
