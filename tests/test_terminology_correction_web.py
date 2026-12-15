@@ -263,6 +263,37 @@ def test_editing_segment_invalidates_preview_and_keeps_latest_selected_text(
             browser.close()
 
 
+def test_unsaved_segment_edit_survives_immediate_reload(tmp_path: Path) -> None:
+    playwright = _load_playwright()
+    with _run_real_app(tmp_path / "meeting-data") as base_url, playwright.sync_playwright() as runtime:
+        browser = _launch_browser(playwright, runtime)
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+            page.evaluate("""() => {
+                const originalSetTimeout = window.setTimeout.bind(window);
+                window.setTimeout = (callback, delay, ...args) => originalSetTimeout(
+                    callback,
+                    delay === 300 ? 60000 : delay,
+                    ...args,
+                );
+            }""")
+
+            page.locator('#segment-list [data-action="edit"]').first.click()
+            page.locator('#segment-list [aria-label="校对第 1 段文字"]').fill("刷新前尚未触发自动保存")
+            with urlopen(f"{base_url}/api/transcript") as response:
+                saved = json.loads(response.read())
+            assert saved["segments"][0]["text"] == "甲方介绍议题"
+
+            page.reload()
+            page.locator('#segment-list [data-action="edit"]').first.click()
+            editor = page.locator('#segment-list [aria-label="校对第 1 段文字"]')
+            assert editor.input_value() == "刷新前尚未触发自动保存"
+        finally:
+            browser.close()
+
+
 def test_replacement_preview_cannot_seek_across_meetings_and_clears_missing_audio(
     tmp_path: Path,
 ) -> None:

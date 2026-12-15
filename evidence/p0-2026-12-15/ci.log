@@ -1,0 +1,16 @@
+P0 local CI run | 2026-12-15 UTC
+Workflow source: .github/workflows/ci.yml
+
+$ uv sync --locked
+Using CPython 3.12.16
+Resolved 52 packages in 2ms
+Installed 34 packages
+
+$ uv run --locked ruff check . && uv run --locked pytest -q
+All checks passed!
+........................................................................ [ 67%]
+..................................                                       [100%]
+106 passed in 60.33s (0:01:00)
+
+Result: PASS
+Note: temporary environment paths and local workspace paths are intentionally omitted.

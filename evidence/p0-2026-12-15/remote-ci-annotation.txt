@@ -1,0 +1,14 @@
+GitHub Actions run #120, commit f9fb0ee3654e3ccf5b8d98959e49bde8c16e483f
+Run date: 2026-12-15
+Status: failure
+
+Visible test annotation:
+  Run uv run --locked ruff check . && uv run --locked pytest -q
+  Process completed with exit code 1.
+
+Visible post-job annotation:
+  Post Run actions/checkout@v4
+  The process '/usr/bin/git' failed with exit code 128.
+
+The full remote job log requires GitHub sign-in and was not available to this session.
+The local exact workflow command was rerun separately; see ci.log.

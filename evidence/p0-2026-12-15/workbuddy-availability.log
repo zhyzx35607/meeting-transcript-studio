@@ -1,0 +1,16 @@
+WorkBuddy availability check | 2026-12-15 UTC
+
+$ command -v workbuddy
+workbuddy: command not found
+exit=1
+
+$ command -v WorkBuddy
+WorkBuddy: command not found
+exit=1
+
+$ WorkBuddy --version
+bash: WorkBuddy: command not found
+exit=127
+
+Result: NOT EXECUTED (environment blocked)
+The browser evidence in browser-smoke.log was produced by Playwright Chromium and is not represented as WorkBuddy evidence.

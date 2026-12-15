@@ -1,0 +1,11 @@
+1
+00:00:00,000 --> 00:00:02,000
+John F. Kennedy：And so, my fellow Americans,
+
+2
+00:00:03,000 --> 00:00:05,000
+John F. Kennedy：ask not what your country can do for you
+
+3
+00:00:09,000 --> 00:00:11,000
+John F. Kennedy：ask what you can do for your country.
