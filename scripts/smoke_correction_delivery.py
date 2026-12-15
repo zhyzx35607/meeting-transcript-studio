@@ -243,6 +243,9 @@ def verify_reopened_correction(page: Page) -> None:
 
 def set_search_query(page: Page, query: str) -> None:
     page.locator("#meeting-search-meeting").select_option(value="")
+    page.wait_for_function(
+        "document.querySelector('#meeting-search-meeting').value === ''"
+    )
     page.locator("#meeting-search-query").fill(query)
 
 
@@ -267,6 +270,9 @@ def verify_cross_meeting_search(page: Page) -> None:
     assert "And so, my fellow Americans," in jfk_result.inner_text()
     jfk_result.click()
     page.wait_for_function(
+        "document.querySelector('#meeting-search-status').textContent.includes('已定位到')"
+    )
+    page.wait_for_function(
         f"""async () => {{
           const response = await fetch('/api/transcript');
           const record = await response.json();
@@ -290,6 +296,11 @@ def verify_cross_meeting_search(page: Page) -> None:
           return record.meeting_id === '{ORION_MEETING_ID}'
             && record.segments?.[0]?.text === '{CORRECTED_TEXT}';
         }}"""
+    )
+    page.wait_for_function(
+        f"""() => document.querySelector(
+          '#segment-list .segment[data-index="0"] .segment-text'
+        )?.textContent === '{CORRECTED_TEXT}'"""
     )
     assert page.locator('#segment-list .segment[data-index="0"] .segment-text').inner_text() == (
         CORRECTED_TEXT
@@ -352,7 +363,8 @@ def verify_subtitle_downloads(page: Page, downloads_dir: Path) -> None:
 
 def run() -> None:
     try:
-        from playwright.sync_api import Error as PlaywrightError, sync_playwright
+        from playwright.sync_api import Error as PlaywrightError
+        from playwright.sync_api import sync_playwright
     except ImportError as error:
         raise RuntimeError(
             "缺少 Playwright，请运行 `uv sync --extra browser-smoke` 后重试。"
