@@ -930,6 +930,7 @@ function renderSegments() {
 
     const actions = document.createElement('div');
     actions.className = 'segment-actions';
+    if (audioAvailable) actions.append(actionButton('下载原声', 'download-audio'));
     const editButton = actionButton(segment.editing ? '完成' : '校对', 'edit');
     actions.append(editButton);
     if (segment.editing) actions.append(actionButton('拆分', 'split'));
@@ -1878,6 +1879,8 @@ segmentList.addEventListener('click', async (event) => {
     }
   } else if (button.dataset.action === 'seek') {
     seekTo(segment.start);
+  } else if (button.dataset.action === 'download-audio') {
+    await downloadSegmentAudio(index, button);
   } else if (button.dataset.action === 'edit') {
     segment.editing = !segment.editing;
     renderSegments();
@@ -2731,6 +2734,44 @@ function downloadUrl(url, filename, revoke = false) {
   download.click();
   download.remove();
   if (revoke) setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+async function downloadSegmentAudio(index, button) {
+  const segment = segments[index];
+  if (!audioAvailable || !segment) return;
+  const meetingRevision = uploadRevision;
+  button.disabled = true;
+  setStatus(`正在生成第 ${index + 1} 段原声…`);
+  try {
+    await saveCurrentTranscript();
+    if (meetingRevision !== uploadRevision) return;
+    const response = await fetch('/api/audio-quote', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        selected_indices: [index],
+        titles: [`发言${index + 1}`],
+        before_seconds: 0,
+        after_seconds: 0,
+        format: 'm4a',
+      }),
+    });
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.detail || result.error || '原声下载失败。');
+    }
+    const blob = await response.blob();
+    if (meetingRevision !== uploadRevision) return;
+    const timestamp = formatQuoteTime(segment.start).replace(/[:.]/g, '-');
+    const filename = `原声片段-${String(index + 1).padStart(3, '0')}-${timestamp}.m4a`;
+    downloadUrl(URL.createObjectURL(blob), filename, true);
+    setStatus(`已下载第 ${index + 1} 段原声。`);
+  } catch (error) {
+    if (meetingRevision !== uploadRevision) return;
+    setStatus(error.message || '原声下载失败，请重试。', true);
+  } finally {
+    button.disabled = false;
+  }
 }
 
 async function splitSegment(index, editor) {

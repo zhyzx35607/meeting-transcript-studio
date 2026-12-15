@@ -50,6 +50,9 @@ def test_uploaded_real_audio_exports_mapped_m4a_quote(tmp_path: Path, monkeypatc
             app_script = response.read().decode("utf-8")
         assert "function selectedQuoteRange()" in app_script
         assert "fetch('/api/audio-quote'" in app_script
+        assert "actionButton('下载原声', 'download-audio')" in app_script
+        assert "async function downloadSegmentAudio(index, button)" in app_script
+        assert "selected_indices: [index]" in app_script
 
         boundary = "meeting-audio-quote-smoke"
         body = (
@@ -133,6 +136,18 @@ def test_uploaded_real_audio_exports_mapped_m4a_quote(tmp_path: Path, monkeypatc
         assert "00:00:00.000–00:00:06.250" in note
         assert "甲：开场发言" in note and "乙：预算待确认" in note
         assert "会议结束" not in note
+
+        segment_audio, _ = request_quote(
+            {
+                "selected_indices": [1],
+                "titles": ["发言2"],
+                "before_seconds": 0,
+                "after_seconds": 0,
+                "format": "m4a",
+            }
+        )
+        quote_path.write_bytes(segment_audio)
+        assert probe_duration(quote_path) == pytest.approx(2.0, abs=0.15)
 
         opening_bytes, _ = request_quote({"start_index": 0, "end_index": 0, "before_seconds": 5})
         quote_path.write_bytes(opening_bytes)
