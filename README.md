@@ -291,6 +291,12 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv
 3. 在清单中编辑事项或字段，按完成情况勾选状态；不再需要的条目可删除。
 4. 点击行动项的来源或时间戳回听原声，确认上下文后导出 Markdown、CSV 清单或 `.ics` 日历文件。
 
+可用精简 HTTP 冒烟脚本在脱敏本地转写上验证候选提取、负责人和截止日期编辑、原文时间戳保留及 Markdown 文件导出；脚本使用临时目录，不需要浏览器或语音识别模型：
+
+```bash
+python scripts/smoke_action_items_export.py
+```
+
 真实浏览器冒烟脚本会启动本地工作台，默认载入脱敏示例转写，再生成候选、修改负责人、点击来源回听并检查 Markdown 下载内容；如需额外验证真实语音识别，可使用 `--online` 上传示例音频并调用 faster-whisper。运行前需安装浏览器依赖，并将 Playwright 指向机器上已安装的 Chromium，不要重复下载浏览器。
 
 ```bash
