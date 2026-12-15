@@ -186,22 +186,23 @@ def verify_search_and_playback(page: Page) -> None:
     offset = player.evaluate(
         """audio => {
           audio.pause();
+          window.__smokeSeekEvents = [];
+          if (!window.__smokeSeekListenerInstalled) {
+            audio.addEventListener('seeked', () => {
+              window.__smokeSeekEvents.push(audio.currentTime);
+            });
+            window.__smokeSeekListenerInstalled = true;
+          }
           audio.currentTime = audio.duration / 2;
           return audio.currentTime;
         }"""
     )
     page.wait_for_function(
-        "offset => Math.abs(document.querySelector('#audio-player').currentTime - offset) < 0.05",
+        "offset => window.__smokeSeekEvents.length >= 1"
+        " && Math.abs(document.querySelector('#audio-player').currentTime - offset) < 0.05",
         arg=offset,
     )
-    player.evaluate(
-        """audio => {
-          window.__smokeSeekedTime = null;
-          audio.addEventListener('seeked', () => {
-            window.__smokeSeekedTime = audio.currentTime;
-          }, { once: true });
-        }"""
-    )
+    page.evaluate("document.querySelector('#audio-player').pause(); window.__smokeSeekEvents = []")
 
     page.locator("#search-input").fill("is called Aurora")
     page.wait_for_function(
@@ -211,8 +212,8 @@ def verify_search_and_playback(page: Page) -> None:
     result = page.locator('#search-results button[data-result-index="0"]')
     assert result.count() == 1, "搜索修正词应命中单个片段。"
     result.click()
-    page.wait_for_function("window.__smokeSeekedTime !== null", timeout=10_000)
-    seeked_time = float(page.evaluate("window.__smokeSeekedTime"))
+    page.wait_for_function("window.__smokeSeekEvents.length >= 1", timeout=10_000)
+    seeked_time = float(page.evaluate("window.__smokeSeekEvents[0]"))
     assert abs(seeked_time) < 0.05, f"搜索命中后播放器定位错误：{seeked_time} 秒。"
     page.wait_for_function(
         """() => !document.querySelector('#playback-location').hidden
