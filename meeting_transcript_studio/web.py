@@ -1394,7 +1394,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             query = request.get("query")
             if not isinstance(query, str):
                 raise TypeError("请提供搜索关键词")
-            result = search_transcript(self._load_record()["segments"], query)
+            result = search_transcript(
+                self._load_record()["segments"],
+                query,
+                speaker=request.get("speaker"),
+                unlabeled=request.get("unlabeled", False),
+            )
             self._send_json(HTTPStatus.OK, result)
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"搜索请求无效：{error}")

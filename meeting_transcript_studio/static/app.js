@@ -38,6 +38,7 @@ const searchNext = document.querySelector('#search-next');
 const emptySearch = document.querySelector('#empty-search');
 const meetingSearchInput = document.querySelector('#meeting-search-query');
 const meetingSearchSelect = document.querySelector('#meeting-search-meeting');
+const meetingSearchSpeaker = document.querySelector('#meeting-search-speaker');
 const meetingSearchDateFrom = document.querySelector('#meeting-search-date-from');
 const meetingSearchDateTo = document.querySelector('#meeting-search-date-to');
 const meetingSearchCount = document.querySelector('#meeting-search-count');
@@ -190,7 +191,12 @@ refreshDecisions();
 refreshMeetings();
 
 meetingSearchInput.addEventListener('input', scheduleMeetingSearch);
-for (const filter of [meetingSearchSelect, meetingSearchDateFrom, meetingSearchDateTo]) {
+for (const filter of [
+  meetingSearchSelect,
+  meetingSearchSpeaker,
+  meetingSearchDateFrom,
+  meetingSearchDateTo,
+]) {
   filter.addEventListener('change', scheduleMeetingSearch);
 }
 meetingSearchResults.addEventListener('click', (event) => {
@@ -2921,9 +2927,8 @@ searchInput.addEventListener('input', () => {
   scheduleSearch();
 });
 speakerFilter.addEventListener('change', () => {
-  updateSearchVisibility();
-  filterSearchResultsBySpeaker();
   updateSpeakerExportControls(true);
+  scheduleSearch();
 });
 speakerExportFormat?.addEventListener('change', () => {
   updateSpeakerExportControls(true);
@@ -2935,9 +2940,10 @@ function updateSearchVisibility() {
   for (const row of segmentList.querySelectorAll('.segment')) {
     const segment = segments[Number(row.dataset.index)];
     const matchesText = !query || segment.text.toLocaleLowerCase().includes(query);
+    const speakerName = normalizedSpeakerName(segment.speaker);
     const matchesSpeaker = filterValue === 'all'
-      || (filterValue === 'unlabeled' && !segment.speaker)
-      || (filterValue.startsWith('speaker:') && segment.speaker === filterValue.slice(8));
+      || (filterValue === 'unlabeled' && !speakerName)
+      || (filterValue.startsWith('speaker:') && speakerName === filterValue.slice(8));
     const isMatch = matchesText && matchesSpeaker;
     row.hidden = !isMatch;
     if (isMatch) visibleCount += 1;
@@ -2949,6 +2955,10 @@ function updateSearchVisibility() {
     ? '没有找到符合条件的片段'
     : '当前还没有转写片段';
   emptySearch.hidden = visibleCount > 0;
+}
+
+function normalizedSpeakerName(value) {
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 function scheduleSearch() {
@@ -2978,7 +2988,14 @@ async function runSearch(requestId) {
   try {
     await saveCurrentTranscript();
     if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
-    const result = await postJson('/api/search', { query: requestQuery });
+    const searchPayload = { query: requestQuery };
+    const filterValue = speakerFilter.value;
+    if (filterValue === 'unlabeled') {
+      searchPayload.unlabeled = true;
+    } else if (filterValue.startsWith('speaker:')) {
+      searchPayload.speaker = filterValue.slice(8);
+    }
+    const result = await postJson('/api/search', searchPayload);
     if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
     searchPending = false;
     allSearchMatches = Array.isArray(result.results) ? result.results : [];
@@ -2999,8 +3016,9 @@ function filterSearchResultsBySpeaker() {
   const filterValue = speakerFilter.value;
   searchMatches = allSearchMatches.filter((result) => (
     filterValue === 'all'
-      || (filterValue === 'unlabeled' && !result.speaker)
-      || (filterValue.startsWith('speaker:') && result.speaker === filterValue.slice(8))
+      || (filterValue === 'unlabeled' && !normalizedSpeakerName(result.speaker))
+      || (filterValue.startsWith('speaker:')
+        && normalizedSpeakerName(result.speaker) === filterValue.slice(8))
   ));
   activeSearchIndex = searchMatches.length ? Math.min(Math.max(activeSearchIndex, 0), searchMatches.length - 1) : -1;
   renderSearchResults(searchMatches.length);
@@ -3445,17 +3463,28 @@ async function refreshMeetings() {
     const result = await getJson('/api/meetings');
     if (requestId !== meetingsRequestId) return;
     const selectedId = meetingSearchSelect.value;
+    const selectedSpeaker = meetingSearchSpeaker.value;
     meetingSearchSelect.replaceChildren(new Option('全部会议', ''));
+    meetingSearchSpeaker.replaceChildren(new Option('全部发言人', ''));
+    const speakerNames = new Set();
     for (const meeting of Array.isArray(result.meetings) ? result.meetings : []) {
       const option = new Option(
         [meeting.meeting_name || '未命名会议', meeting.meeting_date].filter(Boolean).join(' · '),
         meeting.id,
       );
       meetingSearchSelect.add(option);
+      for (const speaker of Array.isArray(meeting.speakers) ? meeting.speakers : []) {
+        if (typeof speaker === 'string' && speaker.trim()) speakerNames.add(speaker.trim());
+      }
+    }
+    for (const speaker of [...speakerNames].sort((first, second) => first.localeCompare(second))) {
+      meetingSearchSpeaker.add(new Option(speaker, speaker));
     }
     const desiredId = activeMeetingId || selectedId;
     meetingSearchSelect.value = [...meetingSearchSelect.options]
       .some((option) => option.value === desiredId) ? desiredId : '';
+    meetingSearchSpeaker.value = [...meetingSearchSpeaker.options]
+      .some((option) => option.value === selectedSpeaker) ? selectedSpeaker : '';
   } catch (error) {
     if (requestId === meetingsRequestId) {
       meetingSearchStatus.textContent = error.message || '读取会议列表失败。';
@@ -3487,6 +3516,7 @@ async function runMeetingSearch(requestId) {
     const result = await postJson('/api/search/all', {
       query,
       meeting_id: meetingSearchSelect.value || null,
+      speaker: meetingSearchSpeaker.value || null,
       date_from: meetingSearchDateFrom.value || null,
       date_to: meetingSearchDateTo.value || null,
     });

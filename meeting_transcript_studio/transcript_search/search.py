@@ -57,16 +57,34 @@ def _timestamp(value: object) -> int | float | None:
 
 
 def search_transcript(
-    segments: Iterable[Mapping[str, object]], query: str, *, context_chars: int = 48
+    segments: Iterable[Mapping[str, object]],
+    query: str,
+    *,
+    context_chars: int = 48,
+    speaker: str | None = None,
+    unlabeled: bool = False,
 ) -> dict[str, object]:
     """返回每个字面匹配及其片段索引、时间戳和上下文。"""
     if not isinstance(query, str):
         raise TypeError("搜索关键词必须是字符串")
+    if speaker is not None and not isinstance(speaker, str):
+        raise TypeError("发言人筛选必须是字符串")
+    if not isinstance(unlabeled, bool):
+        raise TypeError("未标注筛选必须是布尔值")
+    if speaker is not None and unlabeled:
+        raise ValueError("不能同时筛选指定发言人和未标注片段")
     if not query:
         return {"query": query, "count": 0, "results": []}
 
+    selected_speaker = speaker.strip() if speaker is not None else None
     results: list[dict[str, object]] = []
     for segment_index, segment in enumerate(segments):
+        segment_speaker = segment.get("speaker")
+        segment_speaker_name = segment_speaker.strip() if isinstance(segment_speaker, str) else ""
+        if selected_speaker and segment_speaker_name != selected_speaker:
+            continue
+        if unlabeled and segment_speaker_name:
+            continue
         text = str(segment.get("text") or "")
         start_time = _timestamp(segment.get("start"))
         end_time = _timestamp(segment.get("end"))
@@ -80,7 +98,7 @@ def search_transcript(
                     "occurrence": occurrence,
                     "start": start_time,
                     "end": end_time,
-                    "speaker": segment.get("speaker"),
+                    "speaker": segment_speaker,
                     "text": text,
                     "context": _context(text, start, end, max(0, context_chars)),
                     "match": text[start:end],
@@ -126,7 +144,6 @@ def search_meetings(
     end_date = _date_filter(date_to, "结束日期")
     if start_date is not None and end_date is not None and start_date > end_date:
         raise ValueError("开始日期不能晚于结束日期")
-
     selected_id = meeting_id or None
     results: list[dict[str, object]] = []
     for meeting in meetings:

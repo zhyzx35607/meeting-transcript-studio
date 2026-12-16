@@ -46,6 +46,28 @@ def test_empty_or_unmatched_query_has_no_results() -> None:
     }
 
 
+def test_search_filters_by_speaker_and_unlabeled_without_renumbering_segments() -> None:
+    segments = [
+        {"speaker": "周宁", "text": "讨论 Aurora。"},
+        {"speaker": " 林然 ", "text": "讨论 Aurora。"},
+        {"speaker": None, "text": "讨论 Aurora。"},
+        {"speaker": "", "text": "讨论 Aurora。"},
+        {"speaker": "   ", "text": "讨论 Aurora。"},
+    ]
+
+    by_speaker = search_transcript(segments, "Aurora", speaker="林然")
+    assert by_speaker["count"] == 1
+    assert by_speaker["results"][0]["segment_index"] == 1
+
+    unlabeled = search_transcript(segments, "Aurora", unlabeled=True)
+    assert unlabeled["count"] == 3
+    assert [hit["segment_index"] for hit in unlabeled["results"]] == [2, 3, 4]
+
+    no_match = search_transcript(segments, "Aurora", speaker="未参会")
+    assert no_match["count"] == 0
+    assert no_match["message"] == "没有找到匹配内容。"
+
+
 @pytest.mark.parametrize(
     "timestamps",
     [
@@ -185,7 +207,6 @@ def test_cross_meeting_search_filters_by_inclusive_date_and_meeting() -> None:
     selected = search_meetings(meetings, "Aurora", meeting_id="b2")
     assert selected["count"] == 1
     assert selected["results"][0]["meeting_id"] == "b2"
-
 
 def test_cross_meeting_search_uses_latest_segments_and_validates_date_range() -> None:
     meeting = {
