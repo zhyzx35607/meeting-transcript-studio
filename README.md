@@ -246,7 +246,9 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv
 
 ### 发言人更名冒烟流程
 
-可用真实 Chromium、项目服务和脱敏预置转写执行浏览器冒烟。脚本验证当前会议的发言人称呼编辑、刷新后的持久化及导出；同时确认正文、时间戳、行动项负责人和既有决策不受影响。脚本使用 Playwright 的 `browser-smoke` 依赖并复用机器上已安装的 Chromium，不下载浏览器，不运行语音识别模型，也不调用外部转写服务。设置 `PLAYWRIGHT_BROWSERS_PATH` 指向已有 Chromium 缓存后，在项目根目录运行：
+可用真实 Chromium 和预置数据检查会议内更名、刷新后的保存结果及导出。更名浏览器冒烟在两场独立会议中仅修改其中一场，并确认另一场保持不变；导出的称呼会更新，片段正文和时间戳保持不变，行动项负责人及既有决策保持原值。脚本使用 `browser-smoke` 中的 Playwright，并复用已安装的 Chromium；以下命令不会下载浏览器或运行语音识别（ASR）。
+
+在项目根目录运行以下命令安装浏览器冒烟依赖、执行更名和相关离线浏览器冒烟，并运行与 CI 相同的 Ruff 和 pytest 检查。`smoke_action_items.py` 显式使用 `--offline`，避免调用语音识别：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -255,9 +257,13 @@ export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 uv sync --locked --extra browser-smoke
 uv run --locked python scripts/smoke_speaker_name_edit.py
+uv run --locked python scripts/smoke_offline_meeting_record.py
+uv run --locked python scripts/smoke_action_items.py --offline
+uv run --locked ruff check .
+uv run --locked pytest -q
 ```
 
-脚本生成的脱敏截图和验证输出保存在 `$TMPDIR` 下的 `speaker-name-edit-smoke` 目录；数据使用独立临时目录，不会修改已有会议记录。
+更名冒烟生成的截图和验证输出保存在 `$TMPDIR/speaker-name-edit-smoke`；三项浏览器冒烟均使用各自的临时会议数据，不会修改已有会议记录。运行前请确认 `PLAYWRIGHT_BROWSERS_PATH` 下已有 Chromium；安装命令只安装 Python 依赖，不下载浏览器。
 
 ### 章节标记浏览器冒烟
 
