@@ -96,6 +96,9 @@ const bulkSpeaker = document.querySelector('#bulk-speaker');
 const applySpeakerButton = document.querySelector('#apply-speaker');
 const speakerSelectionCount = document.querySelector('#speaker-selection-count');
 const audioQuotePanel = document.querySelector('#audio-quote-panel');
+const audioQuoteTitle = document.querySelector('#audio-quote-title');
+const audioQuoteDescription = document.querySelector('#audio-quote-description');
+const quoteAudioUnavailable = document.querySelector('#quote-audio-unavailable');
 const quoteSelectionCount = document.querySelector('#quote-selection-count');
 const quoteBeforeInput = document.querySelector('#quote-before');
 const quoteAfterInput = document.querySelector('#quote-after');
@@ -273,6 +276,8 @@ async function loadFile(file) {
   playbackSpeaker.style.removeProperty('--speaker-color');
   segmentList.inert = false;
   selectedQuoteSegments.clear();
+  selectedQuoteTitles.clear();
+  clearTranscriptSearchState(true);
   audioAvailable = false;
   speakerStats = null;
   if (transcriptionAbort) transcriptionAbort.abort();
@@ -906,17 +911,15 @@ function renderSegments() {
     translationCheckbox.setAttribute('aria-label', `选择第 ${index + 1} 段用于翻译`);
     translationSelectLabel.append(translationCheckbox, document.createTextNode('翻译'));
     meta.append(translationSelectLabel);
-    if (audioAvailable) {
-      const quoteLabel = document.createElement('label');
-      quoteLabel.className = 'segment-select-label quote-select-label';
-      const quoteCheckbox = document.createElement('input');
-      quoteCheckbox.type = 'checkbox';
-      quoteCheckbox.checked = selectedQuoteSegments.has(index);
-      quoteCheckbox.dataset.quoteSelect = String(index);
-      quoteCheckbox.setAttribute('aria-label', `选择第 ${index + 1} 段用于音频摘录`);
-      quoteLabel.append(quoteCheckbox, document.createTextNode('摘录'));
-      meta.append(quoteLabel);
-    }
+    const quoteLabel = document.createElement('label');
+    quoteLabel.className = 'segment-select-label quote-select-label';
+    const quoteCheckbox = document.createElement('input');
+    quoteCheckbox.type = 'checkbox';
+    quoteCheckbox.checked = selectedQuoteSegments.has(index);
+    quoteCheckbox.dataset.quoteSelect = String(index);
+    quoteCheckbox.setAttribute('aria-label', `选择第 ${index + 1} 段用于摘录`);
+    quoteLabel.append(quoteCheckbox, document.createTextNode('摘录'));
+    meta.append(quoteLabel);
     meta.append(timeField('起', segment.start, 'start'), timeField('止', segment.end, 'end'));
 
     const speaker = document.createElement('select');
@@ -1714,15 +1717,7 @@ segmentList.addEventListener('change', (event) => {
     return;
   }
   if (event.target.matches('[data-quote-select]')) {
-    const index = Number(event.target.dataset.quoteSelect);
-    if (event.target.checked) selectedQuoteSegments.add(index);
-    else {
-      selectedQuoteSegments.delete(index);
-      selectedQuoteTitles.delete(index);
-    }
-    invalidateQuotePreview();
-    quoteStatus.textContent = '';
-    updateQuoteSelectionUI();
+    setQuoteSegmentSelected(event.target.dataset.quoteSelect, event.target.checked);
     return;
   }
   if (event.target.matches('[data-segment-select]')) {
@@ -2477,6 +2472,38 @@ function selectedQuoteRange() {
   return selected.length ? { selected } : null;
 }
 
+function setQuoteSegmentSelected(indexValue, checked) {
+  const index = Number(indexValue);
+  if (!Number.isInteger(index) || !segments[index]) return;
+  if (checked) selectedQuoteSegments.add(index);
+  else {
+    selectedQuoteSegments.delete(index);
+    selectedQuoteTitles.delete(index);
+  }
+  for (const checkbox of document.querySelectorAll('[data-quote-select]')) {
+    if (Number(checkbox.dataset.quoteSelect) === index) checkbox.checked = checked;
+  }
+  invalidateQuotePreview();
+  quoteStatus.textContent = '';
+  updateQuoteSelectionUI();
+}
+
+function clearTranscriptSearchState(clearQuery = false) {
+  clearTimeout(searchTimer);
+  searchTimer = null;
+  searchRequestId += 1;
+  searchPending = false;
+  allSearchMatches = [];
+  searchMatches = [];
+  activeSearchIndex = -1;
+  if (clearQuery) {
+    searchInput.value = '';
+    speakerFilter.value = 'all';
+  }
+  renderSearchResults(0);
+  updateSearchVisibility();
+}
+
 function readQuoteRanges(response) {
   const header = response.headers.get('X-Audio-Quote-Ranges');
   if (!header) throw new Error('服务端未返回音频摘录边界。');
@@ -2728,8 +2755,9 @@ async function downloadAudioQuoteNote(selection = selectedQuoteRange(), filename
     }
     const blob = await response.blob();
     if (requestRevision !== quoteRequestRevision) return;
-    const ranges = readQuoteRanges(response);
+    const ranges = audioAvailable ? readQuoteRanges(response) : [];
     if (ranges.length) renderQuoteRanges(ranges);
+    else renderQuoteRanges([]);
     const filenameBase = filename || quoteFilenameBase(ranges, selection);
     if (audioUrl && isCurrentQuotePreview(selection)) downloadUrl(audioUrl, audioFilename || `${filenameBase}.m4a`);
     downloadUrl(URL.createObjectURL(blob), filename || `${filenameBase}.md`, true);

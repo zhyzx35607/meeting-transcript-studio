@@ -100,6 +100,12 @@ VTT
 
 会议详情中的“搜索会议原话”可用于在当前会议内查找。输入关键词后，结果会显示命中数量、片段时间和带关键词高亮的上下文。点击命中或使用“上一个”和“下一个”按钮，可跳到对应片段。会议有源录音且片段时间有效时，也可回听原声。可通过“筛选发言人”限定当前会议中的搜索范围。
 
+### 搜索关键词并制作原声摘录
+
+按“安装与启动”完成依赖安装后，在仓库根目录运行 `uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000`，再打开浏览器导入一场带源录音的会议并完成转写，或选择已有会议。在会议详情的“搜索会议原话”中输入关键词，点击命中结果即可定位对应片段；若会议有可播放的源录音且片段时间有效，播放器会跳到该处并播放原声。仅导入字幕的会议可以定位文字，但没有源录音可供回听或剪辑。
+
+在转写编辑器中勾选要分享的片段，点击“剪出这段原声”，试听并调整后下载 Markdown 摘录；需要音频文件时，也可一并下载 M4A。Markdown 会列出会议名称、各段原始时间范围和对应文字。生成与试听音频需要安装 FFmpeg（`ffmpeg` 和 `ffprobe`），详见下方“选中发言剪出原声”。
+
 ### 批量修改发言人姓名并同步整场会议
 
 打开工作台当前会议，在“发言统计与标注”区域找到发言人列表。修改一位或多位发言人姓名或角色，再点击“保存姓名并同步”。更名会应用到这场会议所有使用该发言人的转写片段；统计列表、已保存行动项中的发言人引用及之后导出的 Markdown、TXT、SRT、VTT 和 JSON 都会读取更新后的名称。刷新页面后可确认保存结果。若只需给新片段标注发言人，仍可使用片段旁的发言人选项或批量标注工具。
@@ -420,6 +426,12 @@ uv run --locked python scripts/smoke_transcript_search.py --asr
 
 ```bash
 uv run --locked python scripts/smoke_cross_meeting_search.py --fixtures
+```
+
+在已安装浏览器测试依赖且 Playwright 可使用 Chromium 的环境中，可运行关键词搜索、回听和摘录流程的浏览器冒烟：
+
+```bash
+uv run --locked python scripts/smoke_transcript_search_excerpt.py
 ```
 
 GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上使用 `uv sync --locked` 安装锁定依赖，然后依次运行 Ruff 和 pytest；整个作业设有 6 分钟超时，并将识别测试环境设为英语 `tiny.en`。uv 下载缓存由 Actions 缓存复用。

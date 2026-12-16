@@ -72,6 +72,7 @@ from .selected_audio_clips import (
     map_selected_segments,
     render_selected_audio,
     render_selected_note,
+    render_selected_transcript_note,
 )
 from .speaker_colors import normalize_speaker_colors
 from .speaker_labels import (
@@ -1693,43 +1694,53 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 with self.server.transcript_lock:
                     record = self._load_record()
                     source_path = self._audio_source_path(record)
-                    if source_path is None or not source_path.is_file():
-                        raise ValueError("没有可用的源录音，请重新导入并转写文件")
                     segments = record["segments"]
-                    duration = record["audio_duration"]
-                    if legacy_range is not None:
-                        quote_start, quote_end = map_segments_to_range(
-                            segments,
-                            legacy_range[0],
-                            legacy_range[1],
-                            duration,
-                            before,
-                            after,
+                    if (
+                        format_name == "note"
+                        and legacy_range is None
+                        and (source_path is None or not source_path.is_file())
+                    ):
+                        note = render_selected_transcript_note(
+                            record["meeting_name"], segments, indices, titles
                         )
                         clips = None
-                        note = (
-                            render_quote_note(
-                                record["meeting_name"],
-                                segments[legacy_range[0] : legacy_range[1] + 1],
-                                quote_start,
-                                quote_end,
-                            )
-                            if format_name == "note"
-                            else None
-                        )
                     else:
-                        quote_start = quote_end = 0.0
-                        clips = map_selected_segments(
-                            segments, indices, duration, before, after, titles=titles
-                        )
-                        note = (
-                            render_selected_note(record["meeting_name"], clips)
-                            if format_name == "note"
-                            else None
-                        )
-                    if format_name == "m4a":
-                        snapshot_path = Path(directory) / source_path.name
-                        os.link(source_path, snapshot_path)
+                        if source_path is None or not source_path.is_file():
+                            raise ValueError("没有可用的源录音，请重新导入并转写文件")
+                        duration = record["audio_duration"]
+                        if legacy_range is not None:
+                            quote_start, quote_end = map_segments_to_range(
+                                segments,
+                                legacy_range[0],
+                                legacy_range[1],
+                                duration,
+                                before,
+                                after,
+                            )
+                            clips = None
+                            note = (
+                                render_quote_note(
+                                    record["meeting_name"],
+                                    segments[legacy_range[0] : legacy_range[1] + 1],
+                                    quote_start,
+                                    quote_end,
+                                )
+                                if format_name == "note"
+                                else None
+                            )
+                        else:
+                            quote_start = quote_end = 0.0
+                            clips = map_selected_segments(
+                                segments, indices, duration, before, after, titles=titles
+                            )
+                            note = (
+                                render_selected_note(record["meeting_name"], clips)
+                                if format_name == "note"
+                                else None
+                            )
+                        if format_name == "m4a":
+                            snapshot_path = Path(directory) / source_path.name
+                            os.link(source_path, snapshot_path)
 
                 if format_name == "note":
                     content = note.encode("utf-8")
@@ -1744,7 +1755,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         self.send_header(
                             "Content-Disposition", 'attachment; filename="meeting-audio-clips.md"'
                         )
-                        self._send_quote_range_headers(clips)
+                        if clips is not None:
+                            self._send_quote_range_headers(clips)
                     self.send_header("Content-Length", str(len(content)))
                     self.send_header("X-Content-Type-Options", "nosniff")
                     self.end_headers()

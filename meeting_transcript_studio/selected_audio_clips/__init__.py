@@ -174,6 +174,56 @@ def render_selected_note(meeting_name: str, clips: Sequence[SelectedClip]) -> st
     return "\n".join(lines).rstrip() + "\n"
 
 
+def render_selected_transcript_note(
+    meeting_name: str,
+    segments: Sequence[Mapping[str, object]],
+    selected_indices: Sequence[int],
+    titles: Sequence[str] | None = None,
+) -> str:
+    """Render a selected-segment Markdown note without requiring source audio."""
+    if not selected_indices:
+        raise SelectedAudioClipError("请至少选择一段转写内容。")
+    if titles is not None and len(titles) != len(selected_indices):
+        raise SelectedAudioClipError("片段标题数量与所选片段不一致。")
+
+    name = Path(str(meeting_name).replace("\\", "/")).name or "未命名会议"
+    lines = ["# 会议音频摘录", "", f"- 原会议：{name}", "", "## 选段内容", ""]
+    seen: set[int] = set()
+    for position, index in enumerate(selected_indices):
+        if (
+            not isinstance(index, int)
+            or isinstance(index, bool)
+            or index < 0
+            or index >= len(segments)
+        ):
+            raise SelectedAudioClipError("所选转写片段无效，请重新选择。")
+        if index in seen:
+            raise SelectedAudioClipError("同一段转写内容不能重复选择。")
+        seen.add(index)
+
+        segment = segments[index]
+        title = str(titles[position]).strip() if titles is not None else ""
+        lines.append(f"### {position + 1}. {title or f'片段 {position + 1}'}")
+        start = segment.get("start")
+        end = segment.get("end")
+        if (
+            isinstance(start, (int, float))
+            and not isinstance(start, bool)
+            and isinstance(end, (int, float))
+            and not isinstance(end, bool)
+            and math.isfinite(start)
+            and math.isfinite(end)
+            and start >= 0
+            and end > start
+        ):
+            lines.append(f"- 时间范围：{_format_time(start)}–{_format_time(end)}")
+        speaker = str(segment.get("speaker") or "未标注").strip() or "未标注"
+        text = str(segment.get("text") or "").strip()
+        lines.append(f"- {speaker}：{text}")
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
 def _finite_number(value: object, label: str) -> float:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise SelectedAudioClipError(f"{label}无效。")
