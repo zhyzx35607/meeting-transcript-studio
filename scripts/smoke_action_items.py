@@ -106,6 +106,12 @@ def action_items(page: Page) -> list[dict[str, object]]:
     )
 
 
+def display_timestamp(seconds: object) -> str:
+    total_seconds = int(float(seconds))
+    minutes, remaining_seconds = divmod(total_seconds, 60)
+    return f"{minutes:02}:{remaining_seconds:02}"
+
+
 def prepare_offline_meeting(data_dir: Path) -> str:
     meeting_id = uuid.uuid4().hex
     meeting_dir = data_dir / "meetings" / meeting_id
@@ -281,6 +287,9 @@ def mark_item_done(page: Page, item: dict[str, object]) -> dict[str, object]:
         arg=item_id,
         timeout=30_000,
     )
+    assert row.locator("textarea[name='text']").evaluate(
+        "element => getComputedStyle(element).textDecorationLine"
+    ) == "line-through", "完成状态没有在行动项内容上显示划线。"
     page.wait_for_function(
         """async expected => {
           const response = await fetch('/api/action-items?status=all');
@@ -305,6 +314,13 @@ def mark_item_done(page: Page, item: dict[str, object]) -> dict[str, object]:
 def click_source_and_verify_audio(page: Page, item: dict[str, object]) -> None:
     row = page.locator(
         f'#action-items-list .action-item[data-item-id="{item["id"]!s}"]'
+    )
+    source_label = row.locator("[data-action-item-seek]").inner_text()
+    assert display_timestamp(item["start"]) in source_label, (
+        f"行动项没有显示来源时间戳 {item['start']}：{source_label}"
+    )
+    assert str(item["source_text"]) in source_label, (
+        f"行动项没有显示关联原文：{source_label}"
     )
     page.evaluate(
         """() => {
@@ -558,7 +574,7 @@ def run(offline: bool = True, evidence_dir: Path | None = None) -> None:
         )
 
 
-if __name__ == "__main__":
+def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument(
@@ -575,3 +591,7 @@ if __name__ == "__main__":
     )
     parser.set_defaults(offline=True)
     run(offline=parser.parse_args().offline)
+
+
+if __name__ == "__main__":
+    main()

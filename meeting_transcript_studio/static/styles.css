@@ -269,7 +269,7 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .action-items-list { display: grid; gap: 8px; margin-top: 12px; }
 .action-item-empty { margin: 0; padding: 13px; border-radius: 7px; background: #f4f5f0; color: #8a8e83; text-align: center; font-size: 10px; }
 .action-item { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 12px; padding: 11px; border: 1px solid #e8eae2; border-radius: 8px; background: #fffefa; }
-.action-item.is-done .action-item-text { color: #83877d; text-decoration: line-through; }
+.action-item.is-done .action-item-editor textarea[name="text"] { color: #83877d; text-decoration: line-through; }
 .action-item-source { display: flex; align-items: flex-start; gap: 8px; color: #65725d; font-size: 9px; line-height: 1.5; }
 .action-item-source button { border: 0; padding: 0; background: transparent; color: inherit; text-align: left; cursor: pointer; }
 .action-item-source button:hover { text-decoration: underline; }

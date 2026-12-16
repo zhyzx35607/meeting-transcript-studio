@@ -317,11 +317,11 @@ export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-smoke-venv"
 export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 uv sync --locked --extra browser-smoke
-uv run --locked python scripts/smoke_action_items.py
-uv run --locked python scripts/smoke_action_items.py --online
+uv run --locked python scripts/smoke_transcript_action_items.py
+uv run --locked python scripts/smoke_transcript_action_items.py --online
 ```
 
-默认脚本用脱敏预置转写与 `tests/fixtures/short.wav`，跳过模型下载和 ASR，但仍通过真实 Chromium 页面验证生成、编辑、标记、重启保留、来源定位/播放及 Markdown 下载。可选 `--online` 使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型；首次运行可能需要下载 `tiny.en`。两种模式的数据目录和下载目录均为临时目录，不会改动现有会议记录；Markdown 断言会对照持久化 `action_items.json` 中的事项、状态、负责人、来源原文及起止时间戳。
+默认脚本用脱敏预置转写与 `tests/fixtures/short.wav`，跳过模型下载和 ASR，但仍通过真实 Chromium 页面验证生成、可见时间戳、原文关联、编辑、勾选完成、重启保留、来源定位/播放及 Markdown 下载。可选 `--online` 使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型；首次运行可能需要下载 `tiny.en`。两种模式的数据目录和下载目录均为临时目录，不会改动现有会议记录；Markdown 断言会对照持久化 `action_items.json` 中的事项、状态、负责人、来源原文及起止时间戳。
 
 ### 从转写整理会议决策
 
