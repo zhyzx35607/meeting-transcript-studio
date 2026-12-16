@@ -1186,18 +1186,18 @@ function updateSpeakerExportControls(announce = false) {
   const namedSpeakers = speakers.filter((name) => typeof name === 'string' && name.trim());
   const filterValue = speakerFilter.value || 'all';
   const selectedSpeaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
-  const canExport = namedSpeakers.includes(selectedSpeaker);
+  const query = searchInput.value.trim();
+  const canExport = Boolean(query)
+    || filterValue === 'unlabeled'
+    || namedSpeakers.includes(selectedSpeaker);
   const formatLabel = speakerExportFormat?.value === 'markdown' ? 'Markdown' : 'TXT';
+  speakerExportButton.textContent = `导出筛选结果 ${formatLabel}`;
   speakerExportButton.disabled = !canExport || speakerExporting;
 
+  if (speakerExporting) return;
+
   let message = '';
-  if (filterValue === 'unlabeled') {
-    message = '未标注片段没有发言人信息，无法按发言人导出。';
-  } else if (!namedSpeakers.length) {
-    message = '暂无已标注发言人，请先添加发言人后再导出。';
-  } else if (!canExport) {
-    message = `请选择一位具体发言人，再导出该发言人的 ${formatLabel}。`;
-  }
+  if (!canExport) message = `请输入搜索关键词或选择发言人筛选，再导出筛选结果 ${formatLabel}。`;
 
   if (message) {
     speakerExportStatus.textContent = message;
@@ -2923,6 +2923,7 @@ function codePointOffsetToUtf16(value, offset) {
 }
 
 searchInput.addEventListener('input', () => {
+  updateSpeakerExportControls();
   updateSearchVisibility();
   scheduleSearch();
 });
@@ -3946,11 +3947,11 @@ function sanitizeSpeakerExportFilename(value, fallback) {
   return filename || fallback;
 }
 
-function speakerExportFilename(response, speaker, formatName = 'txt') {
+function speakerExportFilename(response, fallbackName, formatName = 'txt') {
   const extension = formatName === 'markdown' || formatName === 'md' ? 'md' : 'txt';
   const fallback = sanitizeSpeakerExportFilename(
-    `${speaker}-transcript.${extension}`,
-    `speaker-transcript.${extension}`,
+    `${fallbackName || 'search-results'}-transcript.${extension}`,
+    `search-results-transcript.${extension}`,
   );
   const disposition = response.headers.get('Content-Disposition') || '';
   const encodedFilename = disposition.match(/(?:^|;)\s*filename\*\s*=\s*([^;]+)/i)?.[1];
@@ -3975,43 +3976,70 @@ function speakerExportFilename(response, speaker, formatName = 'txt') {
 
 async function exportSpeakerTranscript() {
   const filterValue = speakerFilter.value || 'all';
+  const query = searchInput.value.trim();
   const speaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
+  const unlabeled = filterValue === 'unlabeled';
   const formatName = speakerExportFormat?.value === 'markdown' ? 'markdown' : 'txt';
   const formatLabel = formatName === 'markdown' ? 'Markdown' : 'TXT';
-  if (!speaker || !speakers.includes(speaker)) {
+  const canExport = Boolean(query)
+    || unlabeled
+    || (Boolean(speaker) && speakers.includes(speaker));
+  if (!canExport) {
     updateSpeakerExportControls(true);
     return;
   }
 
+  const exportContext = { filterValue, query, speaker, unlabeled };
+  const contextLabel = [
+    query ? `关键词“${query}”` : '',
+    speaker ? `发言人“${speaker}”` : '',
+    unlabeled ? '未标注片段' : '',
+  ].filter(Boolean).join(' · ');
+  const isCurrentContext = () => (
+    speakerFilter.value === exportContext.filterValue
+    && searchInput.value.trim() === exportContext.query
+  );
+
   speakerExporting = true;
   speakerExportButton.disabled = true;
-  setSpeakerExportStatus(`正在导出“${speaker}”的 ${formatLabel}…`);
+  setSpeakerExportStatus(`正在导出（${contextLabel}）${formatLabel}…`);
   try {
     await saveCurrentTranscript();
     if (exportFormat.value === 'html' && !await saveMinutes()) return;
+    const payload = { format: formatName };
+    if (query) payload.query = query;
+    if (speaker) payload.speaker = speaker;
+    if (unlabeled) payload.unlabeled = true;
     const response = await fetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ format: formatName, speaker }),
+      body: JSON.stringify(payload),
     });
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
-      throw new Error(result.detail || result.error || '按发言人导出失败，请重试。');
+      throw new Error(result.detail || result.error || '导出筛选结果失败，请重试。');
     }
     const blob = await response.blob();
-    const filename = speakerExportFilename(response, speaker, formatName);
+    const filename = speakerExportFilename(
+      response,
+      speaker || (unlabeled ? 'unlabeled' : 'search-results'),
+      formatName,
+    );
     downloadUrl(URL.createObjectURL(blob), filename, true);
-    if (speakerFilter.value === `speaker:${speaker}`) {
-      setSpeakerExportStatus(`已导出“${speaker}”的 ${formatLabel}。`);
-    }
+    if (isCurrentContext()) setSpeakerExportStatus(`已导出（${contextLabel}）${formatLabel}。`);
   } catch (error) {
-    const message = error.message || '按发言人导出失败，请重试。';
-    if (speakerFilter.value === `speaker:${speaker}`) setSpeakerExportStatus(message, true);
-    else setStatus(message, true);
+    const message = error.message || '导出筛选结果失败，请重试。';
+    if (isCurrentContext()) setSpeakerExportStatus(message, true);
   } finally {
     speakerExporting = false;
-    if (speakerFilter.value === `speaker:${speaker}`) {
-      speakerExportButton.disabled = !speakers.includes(speaker);
+    if (isCurrentContext()) {
+      const currentFilter = speakerFilter.value || 'all';
+      const currentSpeaker = currentFilter.startsWith('speaker:') ? currentFilter.slice(8).trim() : '';
+      speakerExportButton.disabled = !(
+        searchInput.value.trim()
+        || currentFilter === 'unlabeled'
+        || speakers.includes(currentSpeaker)
+      );
     } else {
       updateSpeakerExportControls();
     }
