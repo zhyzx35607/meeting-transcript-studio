@@ -76,7 +76,7 @@ def test_decisions_preserve_source_and_survive_server_restart(tmp_path: Path) ->
             {"renames": [{"from": "主持人", "to": "项目负责人"}]},
         )["segments"]
         assert _request(f"{base_url}/api/decisions")["decisions"] == [
-            {**edited, "speaker": "项目负责人"}, second,
+            edited, second,
         ]
 
         split = [

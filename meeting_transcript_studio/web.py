@@ -1024,16 +1024,17 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             renames = self._validated_speaker_renames(request.get("renames"))
             with self.server.transcript_lock:
                 record = self._load_record()
+                affected_segment_counts = {
+                    source: sum(
+                        1 for segment in record["segments"]
+                        if isinstance(segment.get("speaker"), str)
+                        and segment["speaker"].strip() == source
+                    )
+                    for source in renames
+                }
                 segments, speakers = rename_speakers(
                     record["segments"], record["speakers"], renames
                 )
-                action_items_path = self._action_items_path()
-                decisions_path = self._decisions_path()
-                paths = (self.server.transcript_path, action_items_path, decisions_path)
-                originals = {
-                    path: path.read_bytes() if path.exists() else None for path in paths
-                }
-
                 record["segments"] = segments
                 record["speakers"] = speakers
                 if record["undo_segments"] is not None:
@@ -1047,14 +1048,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     },
                     speakers,
                 )
-                try:
-                    items = rename_speaker_references(action_items_path, renames)
-                    decisions = rename_decision_speakers(decisions_path, renames)
-                    self._save_record(record)
-                except (OSError, TypeError, ValueError):
-                    for path, contents in originals.items():
-                        _restore_file(path, contents)
-                    raise
+                self._save_record(record)
 
             self._send_json(
                 HTTPStatus.OK,
@@ -1064,8 +1058,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "speaker_colors": record["speaker_colors"],
                     "speaker_summary": summarize_speakers(segments, speakers),
                     "speaker_stats": summarize_speaker_stats(segments, speakers),
-                    "action_items": items,
-                    "decisions": decisions,
+                    "affected_segment_counts": affected_segment_counts,
                 },
             )
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:

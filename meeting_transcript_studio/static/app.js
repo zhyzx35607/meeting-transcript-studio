@@ -83,6 +83,7 @@ const speakerSummary = document.querySelector('#speaker-summary');
 const speakerNameInput = document.querySelector('#new-speaker-name');
 const addSpeakerButton = document.querySelector('#add-speaker');
 const speakerList = document.querySelector('#speaker-list');
+const speakerRenameImpact = document.querySelector('#speaker-rename-impact');
 const applySpeakerRenamesButton = document.querySelector('#apply-speaker-renames');
 const speakerMergeSource = document.querySelector('#speaker-merge-source');
 const speakerMergeTarget = document.querySelector('#speaker-merge-target');
@@ -1231,7 +1232,7 @@ function renderSpeakerControls() {
     input.maxLength = 40;
     input.value = renameDrafts.get(name) ?? name;
     input.dataset.originalSpeaker = name;
-    input.setAttribute('aria-label', `修改发言人姓名：${name}`);
+    input.setAttribute('aria-label', `修改发言人称呼：${name}`);
     const colorLabel = document.createElement('label');
     colorLabel.className = 'speaker-color-control';
     colorLabel.title = `设置${name}的颜色`;
@@ -1523,8 +1524,17 @@ function updateSpeakerSelectionUI() {
 }
 
 function updateSpeakerRenameButton() {
-  applySpeakerRenamesButton.disabled = ![...speakerList.querySelectorAll('[data-original-speaker]')]
-    .some((input) => input.value.trim() !== input.dataset.originalSpeaker);
+  const changedSpeakers = [...speakerList.querySelectorAll('[data-original-speaker]')]
+    .filter((input) => input.value.trim() !== input.dataset.originalSpeaker);
+  const counts = changedSpeakers.map((input) => ({
+    source: input.dataset.originalSpeaker,
+    target: input.value.trim(),
+    count: segments.filter((segment) => String(segment.speaker ?? '').trim() === input.dataset.originalSpeaker).length,
+  }));
+  applySpeakerRenamesButton.disabled = !changedSpeakers.length;
+  speakerRenameImpact.textContent = counts.length
+    ? `将更新：${counts.map(({ source, target, count }) => `${source} → ${target || '（未填写）'}（${count} 段）`).join('；')}。仅限当前会议的转写片段及导出称呼，行动项负责人和决策记录不变。`
+    : '修改称呼后，仅更新当前会议中该发言人的转写片段；行动项负责人和决策记录不变。';
 }
 
 function formatDuration(seconds) {
@@ -1586,7 +1596,7 @@ async function renameSpeakers() {
   }
 
   applySpeakerRenamesButton.disabled = true;
-  applySpeakerRenamesButton.textContent = '正在同步…';
+  applySpeakerRenamesButton.textContent = '正在保存…';
   try {
     await saveCurrentTranscript();
     const result = await postJson('/api/speakers/rename', { renames });
@@ -1596,13 +1606,13 @@ async function renameSpeakers() {
     speakerStats = Array.isArray(result.speaker_stats) ? result.speaker_stats : null;
     renderSegments();
     updatePlaybackLocation();
-    await refreshActionItems({ refreshAssignees: true });
-    await refreshDecisions();
-    setStatus(`已统一更新 ${renames.length} 位发言人的姓名。`);
+    const affectedCount = Object.values(result.affected_segment_counts || {})
+      .reduce((total, count) => total + Number(count || 0), 0);
+    setStatus(`已更新 ${renames.length} 位发言人的称呼，共同步 ${affectedCount} 段转写。行动项负责人和决策记录保持不变。`);
   } catch (error) {
     setStatus(error.message || '批量更新发言人姓名失败，请重试。', true);
   } finally {
-    applySpeakerRenamesButton.textContent = '保存姓名并同步';
+    applySpeakerRenamesButton.textContent = '保存称呼并同步片段';
     updateSpeakerRenameButton();
   }
 }
