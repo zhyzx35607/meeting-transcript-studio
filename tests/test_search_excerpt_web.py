@@ -69,7 +69,8 @@ def test_subtitle_search_and_selected_markdown_excerpt_without_audio(tmp_path: P
         "1\n00:00:01,000 --> 00:00:02,500\n林然：Aurora 方案已确认。\n\n"
         "2\n00:00:03,000 --> 00:00:04,000\n周宁：仅用于摘录的中间内容。\n\n"
         "3\n00:00:06,000 --> 00:00:07,250\n李伟：Aurora 决定已经确认。\n\n"
-        "4\n00:00:08,000 --> 00:00:09,000\n赵敏：未选择的尾部内容。\n"
+        "4\n00:00:08,000 --> 00:00:09,000\n赵敏：未选择的尾部内容。\n\n"
+        "5\n00:00:01,000 --> 00:00:02,000\n王敏：同一起点的新增内容。\n"
     ).encode()
     second_subtitles = (
         "1\n00:00:02,000 --> 00:00:03,000\n陈晨：Aurora 只出现在另一场会议。\n"
@@ -101,6 +102,20 @@ def test_subtitle_search_and_selected_markdown_excerpt_without_audio(tmp_path: P
             "Aurora 决定已经确认。",
         ]
         assert all(result["speaker"] != "陈晨" for result in search["results"])
+        first_hit, second_hit = search["results"]
+        assert (
+            first_hit["segment_index"],
+            first_hit["start"],
+            first_hit["end"],
+            first_hit["match"],
+            first_hit["match_start"],
+            first_hit["match_end"],
+        ) == (0, 1.0, 2.5, "Aurora", 0, 6)
+        assert first_hit["timestamp_available"] is True
+        assert first_hit["context"] == "⟦Aurora⟧ 方案已确认。"
+        assert second_hit["segment_index"] == 2
+        assert second_hit["start"] == 6.0
+        assert second_hit["match"] == "Aurora"
 
         request = Request(
             f"{base_url}/api/audio-quote",
@@ -122,16 +137,46 @@ def test_subtitle_search_and_selected_markdown_excerpt_without_audio(tmp_path: P
             "# 会议音频摘录\n\n"
             "- 原会议：产品评审.srt\n\n"
             "## 选段内容\n\n"
-            "### 1. 结论\n"
-            "- 时间范围：00:00:06.000–00:00:07.250\n"
-            "- 李伟：Aurora 决定已经确认。\n\n"
-            "### 2. 线索\n"
+            "### 1. 线索\n"
             "- 时间范围：00:00:01.000–00:00:02.500\n"
-            "- 林然：Aurora 方案已确认。\n"
+            "- 林然：Aurora 方案已确认。\n\n"
+            "### 2. 结论\n"
+            "- 时间范围：00:00:06.000–00:00:07.250\n"
+            "- 李伟：Aurora 决定已经确认。\n"
         )
         assert "仅用于摘录的中间内容" not in note
         assert "未选择的尾部内容" not in note
+        assert "同一起点的新增内容" not in note
         assert "另一场会议" not in note
+
+        tied_request = Request(
+            f"{base_url}/api/audio-quote",
+            data=json.dumps(
+                {
+                    "format": "note",
+                    "selected_indices": [4, 0],
+                    "titles": ["先选的同起点段", "后选的同起点段"],
+                },
+                ensure_ascii=False,
+            ).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+        )
+        with opener.open(tied_request) as response:
+            tied_note = response.read().decode("utf-8")
+
+        assert tied_note.index("### 1. 先选的同起点段") < tied_note.index(
+            "### 2. 后选的同起点段"
+        )
+        assert (
+            "### 1. 先选的同起点段\n"
+            "- 时间范围：00:00:01.000–00:00:02.000\n"
+            "- 王敏：同一起点的新增内容。"
+        ) in tied_note
+        assert (
+            "### 2. 后选的同起点段\n"
+            "- 时间范围：00:00:01.000–00:00:02.500\n"
+            "- 林然：Aurora 方案已确认。"
+        ) in tied_note
 
         audio_request = Request(
             f"{base_url}/api/audio-quote",

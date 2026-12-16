@@ -142,12 +142,19 @@ def test_running_web_app_exports_two_selected_real_audio_clips(tmp_path: Path, m
         note_bytes, _ = request_export("note")
         note = note_bytes.decode("utf-8")
         assert "原会议：肯尼迪演说.wav" in note
-        assert note.index("结尾发言") < note.index("开场发言")
-        assert "原始时间范围：00:00:09.000–00:00:11.000" in note
-        assert "实际截取边界：00:00:08.800–00:00:11.000" in note
-        assert "ask what you can do for your country." in note
-        assert "原始时间范围：00:00:00.000–00:00:02.000" in note
-        assert "And so, my fellow Americans," in note
+        assert note.index("### 1. 开场发言") < note.index("### 2. 结尾发言")
+        assert (
+            "### 1. 开场发言\n"
+            "- 原始时间范围：00:00:00.000–00:00:02.000\n"
+            "- 实际截取边界：00:00:00.000–00:00:02.200\n"
+            "- [00:00:00.000–00:00:02.000] 未标注：And so, my fellow Americans,"
+        ) in note
+        assert (
+            "### 2. 结尾发言\n"
+            "- 原始时间范围：00:00:09.000–00:00:11.000\n"
+            "- 实际截取边界：00:00:08.800–00:00:11.000\n"
+            "- [00:00:09.000–00:00:11.000] 未标注：ask what you can do for your country."
+        ) in note
     finally:
         server.shutdown()
         server.server_close()

@@ -2562,9 +2562,17 @@ function formatQuoteTime(seconds) {
 }
 
 function updateQuoteSelectionUI() {
-  audioQuotePanel.hidden = !audioAvailable;
+  audioQuotePanel.hidden = !segments.length;
+  audioQuoteTitle.textContent = audioAvailable ? '剪出这段原声' : '导出会议原话摘录';
+  audioQuoteDescription.textContent = audioAvailable
+    ? '勾选要带走的片段；原声按勾选顺序试听，Markdown 摘录按会议时间排序。'
+    : '勾选要带走的片段，下载按会议时间排序的 Markdown 原话摘录。';
+  quoteAudioUnavailable.hidden = audioAvailable;
+  quoteBeforeInput.closest('.quote-padding-field').hidden = !audioAvailable;
+  quoteAfterInput.closest('.quote-padding-field').hidden = !audioAvailable;
+  quotePreviewButton.hidden = !audioAvailable;
   const selection = selectedQuoteRange();
-  quoteSelectionCount.textContent = `已选择 ${selectedQuoteSegments.size} 段，按勾选顺序导出`;
+  quoteSelectionCount.textContent = `已选择 ${selectedQuoteSegments.size} 段`;
   quoteTitleList.replaceChildren();
   quoteTitleList.hidden = !selection;
   selection?.selected.forEach((index, position) => {
@@ -2578,14 +2586,18 @@ function updateQuoteSelectionUI() {
     input.value = selectedQuoteTitles.get(index) ?? '';
     input.placeholder = `发言 ${index + 1}`;
     input.dataset.quoteTitle = String(index);
-    input.setAttribute('aria-label', `第 ${position + 1} 段音频标题`);
+    input.setAttribute('aria-label', `第 ${position + 1} 段摘录标题`);
     label.append(caption, input);
     quoteTitleList.append(label);
   });
   quotePreviewButton.disabled = !audioAvailable || !selection;
-  quoteNoteButton.disabled = !audioAvailable || !selection;
-  if (!selection && !quotePreview) {
+  quoteNoteButton.disabled = !selection;
+  if (!selection && !audioAvailable) {
+    quoteStatus.textContent = '当前会议没有可用的源录音；仍可搜索文字并下载 Markdown 摘录。';
+  } else if (!selection && !quotePreview) {
     quoteStatus.textContent = '在转写列表中勾选要摘录的发言。';
+  } else if (selection && !audioAvailable && !quoteStatus.textContent) {
+    quoteStatus.textContent = '当前会议没有可用的源录音，仍可下载 Markdown 文字摘录。';
   }
   quoteDownloadButton.disabled = !quotePreview || !isCurrentQuotePreview(selection);
 }
@@ -2706,7 +2718,7 @@ async function createAudioQuotePreview() {
     quotePreviewAudio.hidden = false;
     quoteDownloadButton.hidden = false;
     renderQuoteRanges(ranges);
-    quoteStatus.textContent = '已按勾选顺序生成原声，可试听并下载音频和 Markdown 摘录。';
+    quoteStatus.textContent = '已按勾选顺序生成原声；Markdown 摘录按会议时间排序。';
     updateQuoteSelectionUI();
   } catch (error) {
     if (requestRevision !== quoteRequestRevision) return;

@@ -155,7 +155,14 @@ def render_selected_note(meeting_name: str, clips: Sequence[SelectedClip]) -> st
         raise SelectedAudioClipError("没有选中的转写片段，无法生成文字摘录。")
     name = Path(str(meeting_name).replace("\\", "/")).name or "未命名会议"
     lines = ["# 会议音频摘录", "", f"- 原会议：{name}", "", "## 选段内容", ""]
-    for position, clip in enumerate(clips, start=1):
+    ordered_clips = sorted(
+        clips,
+        key=lambda clip: (
+            _finite_number(clip.source_start, "片段开始时间"),
+            _finite_number(clip.source_end, "片段结束时间"),
+        ),
+    )
+    for position, clip in enumerate(ordered_clips, start=1):
         title = clip.title or f"片段 {position}"
         lines.extend(
             [
@@ -189,6 +196,7 @@ def render_selected_transcript_note(
     name = Path(str(meeting_name).replace("\\", "/")).name or "未命名会议"
     lines = ["# 会议音频摘录", "", f"- 原会议：{name}", "", "## 选段内容", ""]
     seen: set[int] = set()
+    selected: list[tuple[int, int, str, Mapping[str, object]]] = []
     for position, index in enumerate(selected_indices):
         if (
             not isinstance(index, int)
@@ -203,7 +211,13 @@ def render_selected_transcript_note(
 
         segment = segments[index]
         title = str(titles[position]).strip() if titles is not None else ""
-        lines.append(f"### {position + 1}. {title or f'片段 {position + 1}'}")
+        selected.append((position, index, title, segment))
+
+    selected.sort(key=lambda item: _transcript_segment_time_key(item[3], item[0]))
+    for output_position, (_selection_position, _index, title, segment) in enumerate(
+        selected, start=1
+    ):
+        lines.append(f"### {output_position}. {title or f'片段 {output_position}'}")
         start = segment.get("start")
         end = segment.get("end")
         if (
@@ -241,6 +255,23 @@ def _padding(value: object, label: str) -> float:
     if seconds < 0 or seconds > MAX_PADDING_SECONDS:
         raise SelectedAudioClipError(f"{label}留白须为 0 至 {MAX_PADDING_SECONDS:g} 秒。")
     return seconds
+
+
+def _transcript_segment_time_key(
+    segment: Mapping[str, object], selection_position: int
+) -> tuple[int, float, int]:
+    start = segment.get("start")
+    if (
+        isinstance(start, (int, float))
+        and not isinstance(start, bool)
+    ):
+        try:
+            timestamp = float(start)
+        except OverflowError:
+            timestamp = math.inf
+        if math.isfinite(timestamp) and timestamp >= 0:
+            return 0, timestamp, selection_position
+    return 1, 0.0, selection_position
 
 
 def _format_time(seconds: float) -> str:
