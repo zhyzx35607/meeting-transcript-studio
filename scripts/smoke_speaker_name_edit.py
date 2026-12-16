@@ -292,6 +292,9 @@ def run() -> None:
                     f"保存前没有清楚显示本次影响的片段数量：{impact_message}"
                 )
                 assert "仅限当前会议" in impact_message, "更名提示没有说明只影响当前会议。"
+                screenshot_preview = output_dir / "rename-preview.png"
+                page.screenshot(path=str(screenshot_preview), full_page=True)
+                report["screenshots"].append(str(screenshot_preview))
                 page.locator("#apply-speaker-renames").click()
                 page.wait_for_function(
                     "document.querySelector('#status').textContent.includes('已更新 1 位发言人的称呼，共同步 2 段转写。')",
