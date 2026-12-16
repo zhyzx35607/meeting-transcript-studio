@@ -38,6 +38,7 @@ const searchNext = document.querySelector('#search-next');
 const emptySearch = document.querySelector('#empty-search');
 const meetingSearchInput = document.querySelector('#meeting-search-query');
 const meetingSearchSelect = document.querySelector('#meeting-search-meeting');
+const meetingSearchSpeaker = document.querySelector('#meeting-search-speaker');
 const meetingSearchDateFrom = document.querySelector('#meeting-search-date-from');
 const meetingSearchDateTo = document.querySelector('#meeting-search-date-to');
 const meetingSearchCount = document.querySelector('#meeting-search-count');
@@ -190,7 +191,12 @@ refreshDecisions();
 refreshMeetings();
 
 meetingSearchInput.addEventListener('input', scheduleMeetingSearch);
-for (const filter of [meetingSearchSelect, meetingSearchDateFrom, meetingSearchDateTo]) {
+for (const filter of [
+  meetingSearchSelect,
+  meetingSearchSpeaker,
+  meetingSearchDateFrom,
+  meetingSearchDateTo,
+]) {
   filter.addEventListener('change', scheduleMeetingSearch);
 }
 meetingSearchResults.addEventListener('click', (event) => {
@@ -1180,18 +1186,18 @@ function updateSpeakerExportControls(announce = false) {
   const namedSpeakers = speakers.filter((name) => typeof name === 'string' && name.trim());
   const filterValue = speakerFilter.value || 'all';
   const selectedSpeaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
-  const canExport = namedSpeakers.includes(selectedSpeaker);
+  const query = searchInput.value.trim();
+  const canExport = Boolean(query)
+    || filterValue === 'unlabeled'
+    || namedSpeakers.includes(selectedSpeaker);
   const formatLabel = speakerExportFormat?.value === 'markdown' ? 'Markdown' : 'TXT';
+  speakerExportButton.textContent = `导出筛选结果 ${formatLabel}`;
   speakerExportButton.disabled = !canExport || speakerExporting;
 
+  if (speakerExporting) return;
+
   let message = '';
-  if (filterValue === 'unlabeled') {
-    message = '未标注片段没有发言人信息，无法按发言人导出。';
-  } else if (!namedSpeakers.length) {
-    message = '暂无已标注发言人，请先添加发言人后再导出。';
-  } else if (!canExport) {
-    message = `请选择一位具体发言人，再导出该发言人的 ${formatLabel}。`;
-  }
+  if (!canExport) message = `请输入搜索关键词或选择发言人筛选，再导出筛选结果 ${formatLabel}。`;
 
   if (message) {
     speakerExportStatus.textContent = message;
@@ -2917,13 +2923,13 @@ function codePointOffsetToUtf16(value, offset) {
 }
 
 searchInput.addEventListener('input', () => {
+  updateSpeakerExportControls();
   updateSearchVisibility();
   scheduleSearch();
 });
 speakerFilter.addEventListener('change', () => {
-  updateSearchVisibility();
-  filterSearchResultsBySpeaker();
   updateSpeakerExportControls(true);
+  scheduleSearch();
 });
 speakerExportFormat?.addEventListener('change', () => {
   updateSpeakerExportControls(true);
@@ -2935,9 +2941,10 @@ function updateSearchVisibility() {
   for (const row of segmentList.querySelectorAll('.segment')) {
     const segment = segments[Number(row.dataset.index)];
     const matchesText = !query || segment.text.toLocaleLowerCase().includes(query);
+    const speakerName = normalizedSpeakerName(segment.speaker);
     const matchesSpeaker = filterValue === 'all'
-      || (filterValue === 'unlabeled' && !segment.speaker)
-      || (filterValue.startsWith('speaker:') && segment.speaker === filterValue.slice(8));
+      || (filterValue === 'unlabeled' && !speakerName)
+      || (filterValue.startsWith('speaker:') && speakerName === filterValue.slice(8));
     const isMatch = matchesText && matchesSpeaker;
     row.hidden = !isMatch;
     if (isMatch) visibleCount += 1;
@@ -2949,6 +2956,10 @@ function updateSearchVisibility() {
     ? '没有找到符合条件的片段'
     : '当前还没有转写片段';
   emptySearch.hidden = visibleCount > 0;
+}
+
+function normalizedSpeakerName(value) {
+  return typeof value === 'string' ? value.trim() : '';
 }
 
 function scheduleSearch() {
@@ -2978,7 +2989,14 @@ async function runSearch(requestId) {
   try {
     await saveCurrentTranscript();
     if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
-    const result = await postJson('/api/search', { query: requestQuery });
+    const searchPayload = { query: requestQuery };
+    const filterValue = speakerFilter.value;
+    if (filterValue === 'unlabeled') {
+      searchPayload.unlabeled = true;
+    } else if (filterValue.startsWith('speaker:')) {
+      searchPayload.speaker = filterValue.slice(8);
+    }
+    const result = await postJson('/api/search', searchPayload);
     if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
     searchPending = false;
     allSearchMatches = Array.isArray(result.results) ? result.results : [];
@@ -2999,8 +3017,9 @@ function filterSearchResultsBySpeaker() {
   const filterValue = speakerFilter.value;
   searchMatches = allSearchMatches.filter((result) => (
     filterValue === 'all'
-      || (filterValue === 'unlabeled' && !result.speaker)
-      || (filterValue.startsWith('speaker:') && result.speaker === filterValue.slice(8))
+      || (filterValue === 'unlabeled' && !normalizedSpeakerName(result.speaker))
+      || (filterValue.startsWith('speaker:')
+        && normalizedSpeakerName(result.speaker) === filterValue.slice(8))
   ));
   activeSearchIndex = searchMatches.length ? Math.min(Math.max(activeSearchIndex, 0), searchMatches.length - 1) : -1;
   renderSearchResults(searchMatches.length);
@@ -3445,17 +3464,28 @@ async function refreshMeetings() {
     const result = await getJson('/api/meetings');
     if (requestId !== meetingsRequestId) return;
     const selectedId = meetingSearchSelect.value;
+    const selectedSpeaker = meetingSearchSpeaker.value;
     meetingSearchSelect.replaceChildren(new Option('全部会议', ''));
+    meetingSearchSpeaker.replaceChildren(new Option('全部发言人', ''));
+    const speakerNames = new Set();
     for (const meeting of Array.isArray(result.meetings) ? result.meetings : []) {
       const option = new Option(
         [meeting.meeting_name || '未命名会议', meeting.meeting_date].filter(Boolean).join(' · '),
         meeting.id,
       );
       meetingSearchSelect.add(option);
+      for (const speaker of Array.isArray(meeting.speakers) ? meeting.speakers : []) {
+        if (typeof speaker === 'string' && speaker.trim()) speakerNames.add(speaker.trim());
+      }
+    }
+    for (const speaker of [...speakerNames].sort((first, second) => first.localeCompare(second))) {
+      meetingSearchSpeaker.add(new Option(speaker, speaker));
     }
     const desiredId = activeMeetingId || selectedId;
     meetingSearchSelect.value = [...meetingSearchSelect.options]
       .some((option) => option.value === desiredId) ? desiredId : '';
+    meetingSearchSpeaker.value = [...meetingSearchSpeaker.options]
+      .some((option) => option.value === selectedSpeaker) ? selectedSpeaker : '';
   } catch (error) {
     if (requestId === meetingsRequestId) {
       meetingSearchStatus.textContent = error.message || '读取会议列表失败。';
@@ -3487,6 +3517,7 @@ async function runMeetingSearch(requestId) {
     const result = await postJson('/api/search/all', {
       query,
       meeting_id: meetingSearchSelect.value || null,
+      speaker: meetingSearchSpeaker.value || null,
       date_from: meetingSearchDateFrom.value || null,
       date_to: meetingSearchDateTo.value || null,
     });
@@ -3916,11 +3947,11 @@ function sanitizeSpeakerExportFilename(value, fallback) {
   return filename || fallback;
 }
 
-function speakerExportFilename(response, speaker, formatName = 'txt') {
+function speakerExportFilename(response, fallbackName, formatName = 'txt') {
   const extension = formatName === 'markdown' || formatName === 'md' ? 'md' : 'txt';
   const fallback = sanitizeSpeakerExportFilename(
-    `${speaker}-transcript.${extension}`,
-    `speaker-transcript.${extension}`,
+    `${fallbackName || 'search-results'}-transcript.${extension}`,
+    `search-results-transcript.${extension}`,
   );
   const disposition = response.headers.get('Content-Disposition') || '';
   const encodedFilename = disposition.match(/(?:^|;)\s*filename\*\s*=\s*([^;]+)/i)?.[1];
@@ -3945,43 +3976,70 @@ function speakerExportFilename(response, speaker, formatName = 'txt') {
 
 async function exportSpeakerTranscript() {
   const filterValue = speakerFilter.value || 'all';
+  const query = searchInput.value.trim();
   const speaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
+  const unlabeled = filterValue === 'unlabeled';
   const formatName = speakerExportFormat?.value === 'markdown' ? 'markdown' : 'txt';
   const formatLabel = formatName === 'markdown' ? 'Markdown' : 'TXT';
-  if (!speaker || !speakers.includes(speaker)) {
+  const canExport = Boolean(query)
+    || unlabeled
+    || (Boolean(speaker) && speakers.includes(speaker));
+  if (!canExport) {
     updateSpeakerExportControls(true);
     return;
   }
 
+  const exportContext = { filterValue, query, speaker, unlabeled };
+  const contextLabel = [
+    query ? `关键词“${query}”` : '',
+    speaker ? `发言人“${speaker}”` : '',
+    unlabeled ? '未标注片段' : '',
+  ].filter(Boolean).join(' · ');
+  const isCurrentContext = () => (
+    speakerFilter.value === exportContext.filterValue
+    && searchInput.value.trim() === exportContext.query
+  );
+
   speakerExporting = true;
   speakerExportButton.disabled = true;
-  setSpeakerExportStatus(`正在导出“${speaker}”的 ${formatLabel}…`);
+  setSpeakerExportStatus(`正在导出（${contextLabel}）${formatLabel}…`);
   try {
     await saveCurrentTranscript();
     if (exportFormat.value === 'html' && !await saveMinutes()) return;
+    const payload = { format: formatName };
+    if (query) payload.query = query;
+    if (speaker) payload.speaker = speaker;
+    if (unlabeled) payload.unlabeled = true;
     const response = await fetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ format: formatName, speaker }),
+      body: JSON.stringify(payload),
     });
     if (!response.ok) {
       const result = await response.json().catch(() => ({}));
-      throw new Error(result.detail || result.error || '按发言人导出失败，请重试。');
+      throw new Error(result.detail || result.error || '导出筛选结果失败，请重试。');
     }
     const blob = await response.blob();
-    const filename = speakerExportFilename(response, speaker, formatName);
+    const filename = speakerExportFilename(
+      response,
+      speaker || (unlabeled ? 'unlabeled' : 'search-results'),
+      formatName,
+    );
     downloadUrl(URL.createObjectURL(blob), filename, true);
-    if (speakerFilter.value === `speaker:${speaker}`) {
-      setSpeakerExportStatus(`已导出“${speaker}”的 ${formatLabel}。`);
-    }
+    if (isCurrentContext()) setSpeakerExportStatus(`已导出（${contextLabel}）${formatLabel}。`);
   } catch (error) {
-    const message = error.message || '按发言人导出失败，请重试。';
-    if (speakerFilter.value === `speaker:${speaker}`) setSpeakerExportStatus(message, true);
-    else setStatus(message, true);
+    const message = error.message || '导出筛选结果失败，请重试。';
+    if (isCurrentContext()) setSpeakerExportStatus(message, true);
   } finally {
     speakerExporting = false;
-    if (speakerFilter.value === `speaker:${speaker}`) {
-      speakerExportButton.disabled = !speakers.includes(speaker);
+    if (isCurrentContext()) {
+      const currentFilter = speakerFilter.value || 'all';
+      const currentSpeaker = currentFilter.startsWith('speaker:') ? currentFilter.slice(8).trim() : '';
+      speakerExportButton.disabled = !(
+        searchInput.value.trim()
+        || currentFilter === 'unlabeled'
+        || speakers.includes(currentSpeaker)
+      );
     } else {
       updateSpeakerExportControls();
     }

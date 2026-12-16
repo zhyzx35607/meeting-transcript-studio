@@ -221,6 +221,11 @@ def test_txt_export_rejects_empty_unknown_and_unlabelled_speakers(tmp_path: Path
         url = f"{base_url}/api/export"
         _assert_bad_request(url, {"format": "txt", "speaker": "   "}, "发言人")
         _assert_bad_request(url, {"format": "txt", "speaker": "不存在的人"}, "发言人")
+        _assert_bad_request(
+            url,
+            {"format": "txt", "speaker": "林然", "unlabeled": True},
+            "不能同时使用",
+        )
 
         transcript_path.write_text(
             json.dumps(
@@ -234,3 +239,139 @@ def test_txt_export_rejects_empty_unknown_and_unlabelled_speakers(tmp_path: Path
             encoding="utf-8",
         )
         _assert_bad_request(url, {"format": "txt", "speaker": "林然"}, "发言人")
+
+
+def test_txt_export_filters_by_query_and_speaker(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "segments": [
+                    {
+                        "start": 63.25,
+                        "end": 68.5,
+                        "text": "周五发布新版本。",
+                        "speaker": "林然",
+                    },
+                    {
+                        "start": 70.0,
+                        "end": 74.0,
+                        "text": "周五提交测试结果。",
+                        "speaker": "周宁",
+                    },
+                    {
+                        "start": 80.0,
+                        "end": 81.5,
+                        "text": "周五确认上线。",
+                        "speaker": "林然",
+                    },
+                    {
+                        "start": 91.0,
+                        "end": 92.0,
+                        "text": "更新预算。",
+                        "speaker": "林然",
+                    },
+                ],
+                "speakers": ["林然", "周宁"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        content, _headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "txt", "query": "周五", "speaker": "林然"},
+        )
+
+    assert content.splitlines() == [
+        "[00:01:03:250–00:01:08:500] 林然：周五发布新版本。",
+        "[00:01:20:000–00:01:21:500] 林然：周五确认上线。",
+    ]
+
+
+def test_markdown_export_filters_by_query_without_speaker_filter(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "segments": [
+                    {
+                        "start": 1.5,
+                        "end": 3.0,
+                        "text": "预算下周复核。",
+                        "speaker": "林然",
+                    },
+                    {
+                        "start": 4.0,
+                        "end": 5.0,
+                        "text": "风险清单已更新。",
+                        "speaker": "周宁",
+                    },
+                    {
+                        "start": 7.125,
+                        "end": 7.875,
+                        "text": "预算仍需确认。",
+                        "speaker": "周宁",
+                    },
+                ],
+                "speakers": ["林然", "周宁"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        content, _headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "markdown", "query": "预算"},
+        )
+
+    assert content == (
+        "# 会议转写\n\n"
+        "**00:00:01:500–00:00:03:000** 林然：预算下周复核。\n\n"
+        "**00:00:07:125–00:00:07:875** 周宁：预算仍需确认。\n"
+    )
+
+
+def test_txt_export_can_filter_matching_unlabelled_segments(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "segments": [
+                    {
+                        "start": 0.25,
+                        "end": 1.25,
+                        "text": "周五更新议程。",
+                        "speaker": None,
+                    },
+                    {
+                        "start": 2.0,
+                        "end": 3.0,
+                        "text": "周五提交结果。",
+                        "speaker": "林然",
+                    },
+                    {"start": 4.0, "end": 5.0, "text": "议程仍待确认。"},
+                ],
+                "speakers": ["林然"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        content, _headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "txt", "query": "周五", "unlabeled": True},
+        )
+
+    assert content.splitlines() == [
+        "[00:00:00:250–00:00:01:250] 未标注：周五更新议程。",
+    ]

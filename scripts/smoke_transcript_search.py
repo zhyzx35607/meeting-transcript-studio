@@ -1,19 +1,22 @@
-"""在真实浏览器中验证录音转写、章节标记、搜索回听、批量修订和导出。
+"""在真实浏览器中验证搜索筛选、回听和发言人导出。
 
-运行前安装开发依赖及 Playwright 浏览器，例如：
+运行前安装开发依赖，并将 Playwright 指向已有 Chromium 缓存，例如：
+    export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
     UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv sync --extra browser-smoke
-    UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run playwright install chromium
     UV_PROJECT_ENVIRONMENT="${TMPDIR}/venv" uv run python scripts/smoke_transcript_search.py
 
-脚本上传原创 WAV 录音并调用真实转写模型，不读取预置转写结果。
+默认使用本地 VTT 和 WAV fixture，不调用 ASR。传入 --asr 可运行完整的真实转写、
+章节标记、搜索回听、批量修订和导出冒烟流程。
 """
 
 from __future__ import annotations
 
+import argparse
 import json
 import math
 import os
 import re
+import shutil
 import socket
 import subprocess
 import sys
@@ -21,8 +24,12 @@ import tempfile
 import time
 import urllib.error
 import urllib.request
+import uuid
+import wave
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+from meeting_transcript_studio.subtitle_import import parse_subtitles
 
 if TYPE_CHECKING:
     from playwright.sync_api import Page
@@ -30,8 +37,12 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
+SMOKE_AUDIO = ROOT / "tests" / "fixtures" / "short.wav"
+SMOKE_SUBTITLES = ROOT / "tests" / "fixtures" / "smoke-search-briefing.vtt"
 SEARCH_PHRASE = "Orion will launch in April"
 REPLACEMENT_PHRASE = "Aurora will launch in April"
+SMOKE_QUERY = "发布计划"
+SMOKE_SPEAKER = "甲方"
 
 
 def unused_port() -> int:
@@ -164,8 +175,15 @@ def assert_timestamp_metadata_unchanged(
     assert metadata_after == metadata_before, "修订改动了片段时间或说话人信息"
 
 
-def search_results(base_url: str, query: str) -> list[dict[str, object]]:
-    response = post_json(f"{base_url}/api/search", {"query": query})
+def search_results(
+    base_url: str, query: str, *, speaker_filter: str = "all"
+) -> list[dict[str, object]]:
+    payload: dict[str, object] = {"query": query}
+    if speaker_filter == "unlabeled":
+        payload["unlabeled"] = True
+    elif speaker_filter.startswith("speaker:"):
+        payload["speaker"] = speaker_filter.removeprefix("speaker:")
+    response = post_json(f"{base_url}/api/search", payload)
     return list(response["results"])
 
 
@@ -173,7 +191,8 @@ def search_and_check_count(
     page: Page, base_url: str, query: str
 ) -> list[dict[str, object]]:
     page.locator("#search-input").fill(query)
-    results = search_results(base_url, query)
+    speaker_filter = page.locator("#speaker-filter").input_value()
+    results = search_results(base_url, query, speaker_filter=speaker_filter)
     page.wait_for_function(
         "expected => document.querySelector('#search-count').textContent.trim() === `${expected} 处`",
         arg=len(results),
@@ -1028,14 +1047,15 @@ def verify_exports(
             )
 
 
-def run() -> None:
+def run_asr() -> None:
     if not RECORDING.is_file():
         raise FileNotFoundError(f"找不到原创冒烟录音：{RECORDING}")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
         raise RuntimeError(
-            "缺少 Playwright，请运行 `uv sync --extra browser-smoke` 并执行 `uv run playwright install chromium`。"
+            "缺少 Playwright，请运行 `uv sync --extra browser-smoke`，并将 "
+            "`PLAYWRIGHT_BROWSERS_PATH` 指向已安装 Chromium 的缓存目录。"
         ) from error
 
     environment = os.environ.copy()
@@ -1139,5 +1159,158 @@ def run() -> None:
     )
 
 
+def seed_fixture_transcript(data_dir: Path) -> None:
+    data_dir.mkdir(parents=True, exist_ok=True)
+    audio_name = f"audio-{uuid.uuid4().hex}.wav"
+    shutil.copyfile(SMOKE_AUDIO, data_dir / audio_name)
+    with wave.open(str(SMOKE_AUDIO), "rb") as audio:
+        audio_duration = audio.getnframes() / audio.getframerate()
+    segments = parse_subtitles(SMOKE_SUBTITLES.read_bytes(), "vtt")
+    record = {
+        "segments": segments,
+        "chapter_markers": [],
+        "topic_chapters": None,
+        "topic_chapters_generated": False,
+        "speakers": [SMOKE_SPEAKER, "乙方"],
+        "speaker_colors": {},
+        "undo_segments": None,
+        "undo_patches": None,
+        "audio_source": audio_name,
+        "audio_duration": audio_duration,
+        "meeting_name": "搜索筛选冒烟",
+        "minutes_summary": "",
+    }
+    (data_dir / "transcript.json").write_text(
+        json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+
+
+def verify_fixture_search_and_exports(
+    page: Page, base_url: str, downloads: Path
+) -> None:
+    rows = page.locator("#segment-list .segment")
+    page.wait_for_function(
+        "document.querySelectorAll('#segment-list .segment').length === 2",
+        timeout=30_000,
+    )
+    page.locator("#speaker-filter").select_option(f"speaker:{SMOKE_SPEAKER}")
+    page.locator("#search-input").fill(SMOKE_QUERY)
+    page.wait_for_function(
+        """() => {
+          const rows = [...document.querySelectorAll('#segment-list .segment')];
+          return rows.length === 2 && rows.filter(row => !row.hidden).length === 1
+            && rows[0].hidden === false && rows[1].hidden === true;
+        }""",
+        timeout=30_000,
+    )
+    assert page.locator("#segment-count").inner_text().strip() == "1 / 2 段"
+
+    results = search_and_check_count(page, base_url, SMOKE_QUERY)
+    assert len(results) == 1, f"发言人和关键词组合筛选应命中一个片段：{results}"
+    assert int(results[0]["segment_index"]) == 0
+    hit = choose_search_result(page, base_url, SMOKE_QUERY, 0)
+    assert int(hit["segment_index"]) == 0
+    assert rows.nth(0).is_visible() and rows.nth(1).is_hidden(), (
+        "搜索定位后说话人和关键词筛选结果不正确。"
+    )
+
+    expected_txt = (
+        "[00:00:01:000–00:00:03:500] 甲方："
+        "发布计划将在四月开始，风险清单待确认。\n"
+    )
+    expected_markdown = (
+        "# 发言人摘要：甲方\n\n"
+        "**00:00:01:000–00:00:03:500** 甲方："
+        "发布计划将在四月开始，风险清单待确认。\n"
+    )
+    for format_name, expected in (("txt", expected_txt), ("markdown", expected_markdown)):
+        page.locator("#speaker-export-format").select_option(format_name)
+        with page.expect_download(timeout=30_000) as download_event:
+            page.locator("#speaker-export").click()
+        download_path = downloads / f"filtered.{format_name}"
+        download_event.value.save_as(download_path)
+        actual = download_path.read_text(encoding="utf-8")
+        assert actual == expected, (
+            f"按发言人与关键词筛选的 {format_name.upper()} 内容不符："
+            f"{actual!r} != {expected!r}"
+        )
+
+
+def run() -> None:
+    for fixture in (SMOKE_AUDIO, SMOKE_SUBTITLES):
+        if not fixture.is_file():
+            raise FileNotFoundError(f"找不到本地冒烟 fixture：{fixture}")
+    try:
+        from playwright.sync_api import sync_playwright
+    except ImportError as error:
+        raise RuntimeError(
+            "缺少 Playwright，请运行 `uv sync --extra browser-smoke`，并将 "
+            "`PLAYWRIGHT_BROWSERS_PATH` 指向已安装 Chromium 的缓存目录。"
+        ) from error
+
+    with tempfile.TemporaryDirectory(prefix="transcript-search-fixture-smoke-") as temporary:
+        temp_dir = Path(temporary)
+        data_dir = temp_dir / "meeting-data"
+        seed_fixture_transcript(data_dir)
+        environment = os.environ.copy()
+        environment["MTS_DATA_DIR"] = str(data_dir)
+        port = unused_port()
+        base_url = f"http://127.0.0.1:{port}"
+        log_path = temp_dir / "server.log"
+        downloads = temp_dir / "downloads"
+        downloads.mkdir()
+        app = None
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            context = browser.new_context(accept_downloads=True)
+            page = context.new_page()
+            page.set_default_timeout(30_000)
+            browser_errors: list[str] = []
+            page.on(
+                "console",
+                lambda message: browser_errors.append(f"console.error: {message.text}")
+                if message.type == "error"
+                else None,
+            )
+            page.on("pageerror", lambda error: browser_errors.append(f"pageerror: {error}"))
+            page.on(
+                "response",
+                lambda response: browser_errors.append(
+                    f"HTTP {response.status}: {response.url}"
+                )
+                if response.status >= 500
+                else None,
+            )
+            app = start_app(port, environment, log_path)
+            try:
+                wait_for_server(app, base_url)
+                page.goto(base_url, wait_until="networkidle")
+                verify_fixture_search_and_exports(page, base_url, downloads)
+                if browser_errors:
+                    raise AssertionError(
+                        "浏览器检查发现 console.error、页面异常或 HTTP 5xx：\n"
+                        + "\n".join(browser_errors)
+                    )
+            finally:
+                if app.poll() is None:
+                    stop_app(app)
+                context.close()
+                browser.close()
+                if log_path.exists():
+                    log = log_path.read_text(encoding="utf-8", errors="replace")
+                    if "Traceback" in log:
+                        raise RuntimeError(f"网页服务日志包含异常：\n{log}")
+
+    print("通过：本地字幕搜索、发言人/关键词筛选、回听定位和 TXT/Markdown 导出。")
+
+
 if __name__ == "__main__":
-    run()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--asr",
+        action="store_true",
+        help="上传录音并运行完整的真实 ASR 冒烟流程。",
+    )
+    arguments = parser.parse_args()
+    (run_asr if arguments.asr else run)()

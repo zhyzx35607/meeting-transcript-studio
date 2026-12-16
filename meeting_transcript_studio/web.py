@@ -1394,7 +1394,12 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             query = request.get("query")
             if not isinstance(query, str):
                 raise TypeError("请提供搜索关键词")
-            result = search_transcript(self._load_record()["segments"], query)
+            result = search_transcript(
+                self._load_record()["segments"],
+                query,
+                speaker=request.get("speaker"),
+                unlabeled=request.get("unlabeled", False),
+            )
             self._send_json(HTTPStatus.OK, result)
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"搜索请求无效：{error}")
@@ -1525,10 +1530,21 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             format_name = request.get("format")
             if format_name == "md":
                 format_name = "markdown"
+            filter_request = any(
+                key in request for key in ("query", "speaker", "unlabeled")
+            )
+            query = request.get("query", "")
+            if not isinstance(query, str):
+                raise TypeError("搜索关键词必须是字符串")
+            query = query.strip()
+            requested_speaker = request.get("speaker")
             speaker_export = "speaker" in request
+            speaker: str | None = None
             speaker_filename: str | None = None
+            unlabeled = request.get("unlabeled", False)
+            if not isinstance(unlabeled, bool):
+                raise TypeError("未标注筛选必须是布尔值")
             if speaker_export:
-                requested_speaker = request.get("speaker")
                 if not isinstance(requested_speaker, str) or not requested_speaker.strip():
                     raise ValueError("请指定要导出的发言人姓名")
                 speaker = requested_speaker.strip()
@@ -1536,10 +1552,17 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     speaker.encode("utf-8")
                 except UnicodeEncodeError as error:
                     raise ValueError("发言人姓名包含无效字符，请重新选择") from error
+            filtered_export = filter_request
+            if filtered_export:
+                if not query and speaker is None and not unlabeled:
+                    raise ValueError("请至少指定一个有效的筛选条件")
+                if speaker is not None and unlabeled:
+                    raise ValueError("发言人筛选与未标注筛选不能同时使用")
                 if format_name not in {"txt", "markdown"}:
-                    raise ValueError("按发言人导出仅支持 TXT 或 Markdown 格式，请选择 TXT 或 Markdown")
+                    raise ValueError("按筛选条件导出仅支持 TXT 或 Markdown 格式，请选择 TXT 或 Markdown")
 
-                saved_segments = self._load_record()["segments"]
+                record = self._load_record()
+                saved_segments = record["segments"]
                 if not saved_segments:
                     raise ValueError("没有已保存的转写片段，请先保存转写后再导出")
                 actual_speakers = {
@@ -1547,25 +1570,42 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     for segment in saved_segments
                     if isinstance(segment.get("speaker"), str) and segment["speaker"].strip()
                 }
-                if not actual_speakers:
+                if speaker is not None and not actual_speakers:
                     raise ValueError(
                         "当前转写没有发言人标注，无法按发言人导出，请先标注发言人"
                     )
-                if speaker not in actual_speakers:
+                if speaker is not None and speaker not in actual_speakers:
                     raise ValueError("未找到该发言人的转写片段，请检查姓名后重试")
-                segments = [
-                    segment
-                    for segment in saved_segments
-                    if isinstance(segment.get("speaker"), str)
-                    and segment["speaker"].strip() == speaker
-                ]
-                if not segments:
-                    raise ValueError("该发言人没有可导出的转写片段，请先保存转写内容")
 
-                safe_speaker = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', "_", speaker)
-                safe_speaker = safe_speaker.strip(" .")[:120].rstrip(" .") or "speaker"
-                extension = "md" if format_name == "markdown" else "txt"
-                speaker_filename = f"{safe_speaker}-transcript.{extension}"
+                matching_indices = None
+                if query:
+                    matches = search_transcript(saved_segments, query)["results"]
+                    matching_indices = {
+                        result["segment_index"] for result in matches
+                    }
+                segments = []
+                for index, segment in enumerate(saved_segments):
+                    segment_speaker = segment.get("speaker")
+                    segment_speaker = (
+                        segment_speaker.strip()
+                        if isinstance(segment_speaker, str)
+                        else ""
+                    )
+                    if speaker is not None and segment_speaker != speaker:
+                        continue
+                    if unlabeled and segment_speaker:
+                        continue
+                    if matching_indices is not None and index not in matching_indices:
+                        continue
+                    segments.append(segment)
+                if not segments:
+                    raise ValueError("没有找到符合筛选条件的转写片段，请检查关键词和筛选条件后重试")
+
+                if speaker is not None:
+                    safe_speaker = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', "_", speaker)
+                    safe_speaker = safe_speaker.strip(" .")[:120].rstrip(" .") or "speaker"
+                    extension = "md" if format_name == "markdown" else "txt"
+                    speaker_filename = f"{safe_speaker}-transcript.{extension}"
             else:
                 record = self._load_record()
                 segments = record["segments"]
