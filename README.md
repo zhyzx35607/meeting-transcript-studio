@@ -336,6 +336,17 @@ uv run --locked python scripts/smoke_transcript_action_items.py --online
 
 默认脚本用脱敏预置转写与 `tests/fixtures/short.wav`，跳过模型下载和 ASR，但仍通过真实 Chromium 页面验证生成、可见时间戳、原文关联、编辑、勾选完成、重启保留、来源定位/播放及 Markdown 下载。可选 `--online` 使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型；首次运行可能需要下载 `tiny.en`。两种模式的数据目录和下载目录均为临时目录，不会改动现有会议记录；Markdown 断言会对照持久化 `action_items.json` 中的事项、状态、负责人、来源原文及起止时间戳。
 
+如需快速验证从选中转写创建行动项、刷新后保留及精确定位来源原文，可运行精简的真实浏览器冒烟。该脚本使用临时预置会议和 `tests/fixtures/short.wav`，不运行语音识别；还会检查编辑、完成状态持久化、音频跳转及浏览器错误。先安装浏览器冒烟依赖，并复用已安装的 Chromium：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-action-items-smoke-venv"
+export UV_CACHE_DIR="$TMPDIR/meeting-action-items-uv-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_meeting_action_items.py
+```
+
 ### 从转写整理会议决策
 
 转写完成后，在转写列表中选中作出决定的片段，点击“添加决策”，填写决策表述后点击“保存决策”。记录会显示在会议详情的“会议决策”区域，可以编辑决策表述或删除记录。每条决策保留来源片段的时间戳和发言人信息。点击决策记录中的时间戳或原文，可让播放器跳到对应位置并播放原声，便于核对当时语境。决策随会议保存，刷新页面或重启工作台后仍可查看。

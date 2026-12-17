@@ -332,6 +332,14 @@ def click_source_and_verify_audio(page: Page, item: dict[str, object]) -> None:
         }"""
     )
     row.locator("[data-action-item-seek]").click()
+    source_segment = page.locator(
+        f'#segment-list [data-index="{item["segment_index"]}"]'
+    )
+    source_highlight = source_segment.locator("mark.action-item-source-highlight")
+    source_highlight.wait_for(state="visible", timeout=5_000)
+    assert source_highlight.inner_text() == item["source_text"], (
+        f"行动项未精确定位到关联原文：{source_highlight.inner_text()} != {item['source_text']}"
+    )
     page.wait_for_function(
         """() => {
           const player = document.querySelector('#audio-player');
