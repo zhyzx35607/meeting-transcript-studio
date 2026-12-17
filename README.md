@@ -232,7 +232,7 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 
 ### 导出 SRT 或 WebVTT 字幕
 
-在会议详情页完成转写校对和发言人标注后，在记录列表右上方的格式菜单选择“字幕 SRT”或“WebVTT 字幕”，点击“导出”即可下载字幕文件。导出前工作台会保存当前编辑，字幕使用最新片段的起止时间和文字；已标注发言人的条目会以“发言人：正文”显示，没有发言人标注时则只显示正文。SRT 文件使用序号和逗号毫秒时间戳，WebVTT 文件以 `WEBVTT` 标记开头并使用点号毫秒时间戳。下载的 `.srt` 或 `.vtt` 文件可直接导入支持相应字幕格式的视频播放器或剪辑软件。
+在会议详情页完成转写校对和发言人标注后，在记录列表右上方的格式菜单选择“字幕 SRT”或“WebVTT 字幕”，点击“导出”即可下载字幕文件。导出前工作台会保存当前编辑，字幕使用最新片段的起止时间和文字；已标注发言人的条目会以“发言人：正文”显示，没有发言人标注时则只显示正文。SRT 文件使用序号和逗号毫秒时间戳，WebVTT 文件以 `WEBVTT` 标记开头并使用点号毫秒时间戳。若当前没有转写片段，导出不会生成文件，并会提示“当前没有可导出的会议记录。”下载的 `.srt` 或 `.vtt` 文件可直接导入支持相应字幕格式的视频播放器或剪辑软件。
 
 ### 导出带时间戳的 Markdown 转录
 
@@ -447,6 +447,12 @@ MTS_DATA_DIR=./会议数据 uv run --locked meeting-transcript-studio
 
 ```bash
 uv run --locked python scripts/smoke_transcript_markdown_export.py
+```
+
+运行 SRT 冒烟脚本可验证字幕导出：它启动真实本地工作台，通过 HTTP 保存带时间戳的多段转录稿，再从已保存记录下载 SRT 文件并检查序号、时间范围、正文和发言人；同时确认空转录稿可保存且会返回无片段状态。脚本使用 `$TMPDIR` 下的临时数据，不需要浏览器、音频或语音识别模型：
+
+```bash
+python scripts/smoke_transcript_srt_export.py
 ```
 
 转录校对的真实浏览器冒烟会启动本地工作台并载入临时示例会议，验证取消、保存失败提示、校对保存、刷新恢复、关键词搜索和 Markdown 下载，同时检查片段顺序、时间戳及发言人信息未变。脚本不运行语音识别，也不访问外部服务；运行前需安装仓库依赖并准备可用的 Playwright Chromium。截图和导出的 Markdown 会保留在 `$TMPDIR/transcript-corrections-smoke-artifacts/`：
