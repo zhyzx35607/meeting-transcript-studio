@@ -179,17 +179,17 @@ PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright
 
 ### 发言人筛选与 TXT 导出浏览器冒烟
 
-该浏览器冒烟使用隔离的 `$TMPDIR` 临时数据、`browser-smoke` 可选依赖中的 Playwright，以及机器上已安装的 Chromium。将 Playwright 指向现有浏览器缓存后，在仓库根目录执行：
+该浏览器冒烟使用 `tests/fixtures/short.wav` 和隔离的 `$TMPDIR` 临时会议数据，不调用语音识别模型；运行需要 `browser-smoke` 可选依赖中的 Playwright，以及机器上已安装的 Chromium。将 Playwright 指向现有浏览器缓存后，在仓库根目录执行：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-smoke-venv"
 uv sync --locked --extra browser-smoke
-uv run --locked python scripts/smoke_transcript_speaker_filter.py
+uv run --locked python scripts/smoke_speaker_transcript_export.py
 ```
 
-其中 `browser-smoke` 会提供 Playwright Python 依赖；脚本复用 `PLAYWRIGHT_BROWSERS_PATH` 下已安装的 Chromium，不需要再次安装浏览器。命令通过 `uv run` 使用锁定环境启动本地工作台，并验证按发言人筛选、真实下载带时间戳的 TXT 文件，以及在发言人筛选下输入无匹配关键词时页面的无匹配提示和导出错误提示。
+其中 `browser-smoke` 会提供 Playwright Python 依赖；脚本复用 `PLAYWRIGHT_BROWSERS_PATH` 下已安装的 Chromium，不需要再次安装浏览器。复制整段命令即可安装锁定依赖并运行真实浏览器冒烟。脚本启动本地工作台，验证按发言人筛选后只显示目标片段、下载 TXT 中的时间戳和正文，以及在筛选下输入无匹配关键词时页面的无匹配提示和导出错误提示；同时检查浏览器错误、页面异常和服务器 5xx 响应。
 
 ### 会议详情、转写与发言统计入口恢复冒烟
 
