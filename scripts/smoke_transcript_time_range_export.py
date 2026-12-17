@@ -17,7 +17,6 @@ if TYPE_CHECKING:
     from playwright.sync_api import Page
 
 
-ROOT = Path(__file__).resolve().parents[1]
 TARGET_SPEAKER = "林然（产品）"
 OTHER_SPEAKER = "周宁"
 VTT_CONTENT = f"""WEBVTT
@@ -25,11 +24,17 @@ VTT_CONTENT = f"""WEBVTT
 00:00:00.000 --> 00:00:00.800
 范围开始之前的内容。
 
-00:00:02.000 --> 00:00:03.000
+00:00:01.000 --> 00:00:02.500
 <v {TARGET_SPEAKER}>确认新版本周五发布。</v>
 
-00:00:05.000 --> 00:00:07.000
+00:00:03.000 --> 00:00:04.000
 <v {OTHER_SPEAKER}>研发团队提交测试结果。</v>
+
+00:00:05.000 --> 00:00:06.000
+开场补充。
+
+00:00:07.000 --> 00:00:08.000
+<v {TARGET_SPEAKER}>我再补充一项。</v>
 """
 
 
@@ -55,40 +60,63 @@ def wait_for_visible_segments(page: Page, expected: list[int]) -> None:
     )
 
 
+def download_time_range_txt(page: Page, downloads: Path, filename: str) -> list[str]:
+    with page.expect_download(timeout=30_000) as download_event:
+        page.locator("#time-range-export").click()
+    download_path = downloads / filename
+    download_event.value.save_as(download_path)
+    return download_path.read_text(encoding="utf-8").splitlines()
+
+
 def verify_time_range_export(page: Page, downloads: Path) -> None:
     page.wait_for_function(
-        "document.querySelector('#status').textContent.includes('转写完成，共 3 段。')",
+        "document.querySelector('#status').textContent.includes('转写完成，共 5 段。')",
         timeout=30_000,
     )
-    page.locator('#segment-list .segment[data-index="2"]').wait_for()
-    assert page.locator("#segment-list .segment[data-index]").count() == 3, (
-        "VTT 导入后未得到 3 段转写"
+    page.locator('#segment-list .segment[data-index="4"]').wait_for()
+    assert page.locator("#segment-list .segment[data-index]").count() == 5, (
+        "VTT 导入后未得到 5 段转写"
     )
     page.locator("#time-range-start").fill("1")
     page.locator("#time-range-end").fill("6")
-    wait_for_visible_segments(page, [1, 2])
-    assert visible_segment_indexes(page) == [1, 2], "1–6 秒筛选未仅显示相交片段"
-    assert not page.locator('#segment-list .segment[data-index="0"]').is_visible(), (
-        "1–6 秒筛选后范围外片段仍可见"
-    )
+    wait_for_visible_segments(page, [1, 2, 3])
+    assert visible_segment_indexes(page) == [1, 2, 3], "1–6 秒筛选未仅显示相交片段"
+    for index in (0, 4):
+        assert not page.locator(
+            f'#segment-list .segment[data-index="{index}"]'
+        ).is_visible(), f"1–6 秒筛选后范围外片段仍可见（索引 {index}）"
 
-    with page.expect_download(timeout=30_000) as download_event:
-        page.locator("#time-range-export").click()
-    download_path = downloads / "time-range.txt"
-    download_event.value.save_as(download_path)
-    actual_lines = download_path.read_text(encoding="utf-8").splitlines()
+    actual_lines = download_time_range_txt(page, downloads, "time-range-1-to-6.txt")
     expected_lines = [
-        f"[00:00:02:000–00:00:03:000] {TARGET_SPEAKER}：确认新版本周五发布。",
-        f"[00:00:05:000–00:00:07:000] {OTHER_SPEAKER}：研发团队提交测试结果。",
+        f"[00:00:01:000–00:00:02:500] {TARGET_SPEAKER}：确认新版本周五发布。",
+        f"[00:00:03:000–00:00:04:000] {OTHER_SPEAKER}：研发团队提交测试结果。",
+        "[00:00:05:000–00:00:06:000] 未标注：开场补充。",
     ]
     assert actual_lines == expected_lines, (
         f"时间范围下载的 TXT 内容不符：{actual_lines} != {expected_lines}"
     )
 
+    page.locator("#time-range-start").fill("3.5")
+    page.locator("#time-range-end").fill("5.5")
+    wait_for_visible_segments(page, [2, 3])
+    assert visible_segment_indexes(page) == [2, 3], "3.5–5.5 秒筛选未仅显示相交片段"
+    for index in (0, 1, 4):
+        assert not page.locator(
+            f'#segment-list .segment[data-index="{index}"]'
+        ).is_visible(), f"3.5–5.5 秒筛选后范围外片段仍可见（索引 {index}）"
+    actual_lines = download_time_range_txt(page, downloads, "time-range-3-5-to-5-5.txt")
+    expected_lines = [
+        "[00:00:03:000–00:00:04:000] 周宁：研发团队提交测试结果。",
+        "[00:00:05:000–00:00:06:000] 未标注：开场补充。",
+    ]
+    assert actual_lines == expected_lines, (
+        f"既有 3.5–5.5 秒 TXT 检查不符：{actual_lines} != {expected_lines}"
+    )
+
     page.locator("#time-range-start").fill("")
     page.locator("#time-range-end").fill("")
-    wait_for_visible_segments(page, [0, 1, 2])
-    assert visible_segment_indexes(page) == [0, 1, 2], "清空时间范围后未恢复全部片段"
+    wait_for_visible_segments(page, [0, 1, 2, 3, 4])
+    assert visible_segment_indexes(page) == [0, 1, 2, 3, 4], "清空时间范围后未恢复全部片段"
 
     page.locator("#time-range-start").fill("8.1")
     page.locator("#time-range-end").fill("8.9")
@@ -176,7 +204,7 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：真实导入三段 VTT 后，1–6 秒 TXT 下载内容及无匹配提示均符合预期。")
+    print("通过：真实导入五段 VTT 后，1–6 秒 TXT 下载内容及无匹配提示均符合预期。")
 
 
 if __name__ == "__main__":
