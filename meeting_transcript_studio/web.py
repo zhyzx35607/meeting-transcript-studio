@@ -90,6 +90,7 @@ from .terminology_correction import (
     preview_replacements,
 )
 from .transcript_search import search_meetings, search_transcript
+from .transcript_time_range import filter_segments_by_time_range
 from .transcript_translation import TranslationError, translate_segments
 from .transcription import transcribe_audio
 
@@ -1564,8 +1565,11 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 format_name = "markdown"
             action_items = []
             filter_request = any(
-                key in request for key in ("query", "speaker", "unlabeled")
+                key in request for key in ("query", "speaker", "unlabeled", "start", "end")
             )
+            time_range_requested = "start" in request or "end" in request
+            if time_range_requested and not ("start" in request and "end" in request):
+                raise ValueError("起始时间和结束时间必须同时提供")
             query = request.get("query", "")
             if not isinstance(query, str):
                 raise TypeError("搜索关键词必须是字符串")
@@ -1587,7 +1591,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError("发言人姓名包含无效字符，请重新选择") from error
             filtered_export = filter_request
             if filtered_export:
-                if not query and speaker is None and not unlabeled:
+                if not query and speaker is None and not unlabeled and not time_range_requested:
                     raise ValueError("请至少指定一个有效的筛选条件")
                 if speaker is not None and unlabeled:
                     raise ValueError("发言人筛选与未标注筛选不能同时使用")
@@ -1631,7 +1635,15 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     if matching_indices is not None and index not in matching_indices:
                         continue
                     segments.append(segment)
+                if time_range_requested:
+                    segments = filter_segments_by_time_range(
+                        segments, request["start"], request["end"]
+                    )
                 if not segments:
+                    if time_range_requested:
+                        raise ValueError(
+                            "指定时间范围内没有找到符合条件的转写片段，请调整时间或筛选条件后重试"
+                        )
                     raise ValueError("没有找到符合筛选条件的转写片段，请检查关键词和筛选条件后重试")
 
                 if speaker is not None:
