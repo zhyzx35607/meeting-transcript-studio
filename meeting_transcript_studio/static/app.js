@@ -1336,6 +1336,57 @@ function updateTimeRangeControls(clearStatus = false) {
   else if (clearStatus) setTimeRangeExportStatus('');
 }
 
+async function exportTimeRangeTranscript() {
+  const { range, error } = readTimeRangeFilter();
+  if (error) {
+    setTimeRangeExportStatus(error, true);
+    return;
+  }
+  if (!range) {
+    setTimeRangeExportStatus('请填写有效的起始和结束时间后再导出。', true);
+    return;
+  }
+  if (!segmentList.querySelector('.segment:not([hidden])')) {
+    setTimeRangeExportStatus(
+      '指定时间范围内没有找到符合条件的转写片段，请调整时间或筛选条件后重试。',
+      true,
+    );
+    return;
+  }
+
+  timeRangeExporting = true;
+  updateTimeRangeControls();
+  setTimeRangeExportStatus('正在导出时间范围 TXT…');
+  try {
+    await saveCurrentTranscript();
+    const filterValue = speakerFilter.value || 'all';
+    const speaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
+    const query = searchInput.value.trim();
+    const payload = { format: 'txt', start: range.start, end: range.end };
+    if (query) payload.query = query;
+    if (speaker) payload.speaker = speaker;
+    if (filterValue === 'unlabeled') payload.unlabeled = true;
+
+    const response = await fetch('/api/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.detail || result.error || '导出时间范围失败，请重试。');
+    }
+    const blob = await response.blob();
+    downloadUrl(URL.createObjectURL(blob), '会议记录-时间范围.txt', true);
+    setTimeRangeExportStatus('已导出时间范围 TXT。');
+  } catch (error) {
+    setTimeRangeExportStatus(error.message || '导出时间范围失败，请重试。', true);
+  } finally {
+    timeRangeExporting = false;
+    updateTimeRangeControls();
+  }
+}
+
 function resetTimeRange() {
   timeRangeStartInput.value = '';
   timeRangeEndInput.value = '';
@@ -3148,9 +3199,14 @@ function updateSearchVisibility() {
   const { range } = readTimeRangeFilter();
   let visibleCount = 0;
   const filterValue = speakerFilter.value;
+  const matchingSegmentIndexes = searchPending
+    ? null
+    : new Set(searchMatches.map(({ segment_index }) => segment_index));
   for (const row of segmentList.querySelectorAll('.segment')) {
     const segment = segments[Number(row.dataset.index)];
-    const matchesText = !query || segment.text.toLocaleLowerCase().includes(query);
+    const matchesText = !query || (searchPending
+      ? segment.text.toLocaleLowerCase().includes(query)
+      : matchingSegmentIndexes.has(Number(row.dataset.index)));
     const speakerName = normalizedSpeakerName(segment.speaker);
     const matchesSpeaker = filterValue === 'all'
       || (filterValue === 'unlabeled' && !speakerName)
