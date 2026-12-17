@@ -184,19 +184,37 @@ PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright
   uv run --locked python scripts/smoke_transcript_time_range_export.py
 ```
 
-### 发言人筛选与 TXT 导出浏览器冒烟
+### 组合筛选与导出浏览器冒烟
 
-该浏览器冒烟使用 `tests/fixtures/short.wav` 和隔离的 `$TMPDIR` 临时会议数据，不调用语音识别模型；运行需要 `browser-smoke` 可选依赖中的 Playwright，以及机器上已安装的 Chromium。将 Playwright 指向现有浏览器缓存后，在仓库根目录执行：
+按发言人和时间范围导出的网页入口及实现位置如下，便于从界面一路追到后端：
+
+- 页面控件在 `meeting_transcript_studio/static/index.html` 的 `#time-range-start`、`#time-range-end`、`#time-range-export`、`#speaker-filter` 和 `#speaker-export`。
+- 前端筛选与导出在 `meeting_transcript_studio/static/app.js` 的 `renderSegments`、`readTimeRangeFilter`、`exportTimeRangeTranscript` 和 `exportSpeakerTranscript`；有效范围按闭区间相交，导出保留原始时间戳。
+- 组合筛选请求由 `meeting_transcript_studio/web.py` 的 `_export` 处理，时间范围校验和相交筛选由 `meeting_transcript_studio/transcript_time_range/time_range.py` 的 `filter_segments_by_time_range` 实现。
+- 本节的简体中文操作说明对应前面的“按发言人筛选并导出 TXT/Markdown”和“按时间范围筛选并导出 TXT”；可执行证据脚本为 `scripts/smoke_transcript_filtered_export.py`。
+
+脚本使用 `tests/fixtures/short.wav` 和临时会议数据，不调用语音识别模型。它启动真实本地工作台，通过 `/api/meetings/select` 载入脱敏样例，选择“林然（产品）”，填写 `6.5`–`7.5` 秒，在浏览器中确认页面只显示第 4 段（`1 / 4 段`），然后实际下载 TXT 并逐行核验发言人、正文、原始起止时间戳及与范围相交关系。它还验证无匹配关键词、无匹配时间范围，以及缺少结束值、非法数字、负数、`Infinity` 和逆序范围提示；浏览器 `console.error`、页面异常、HTTP 5xx 或服务日志 `Traceback` 也会使脚本失败。
+
+在仓库根目录执行以下命令即可复现（Chromium 可由最后一条命令安装）：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-smoke-venv"
 uv sync --locked --extra browser-smoke
-uv run --locked python scripts/smoke_speaker_transcript_export.py
+uv run --locked playwright install --with-deps chromium
+uv run --locked python scripts/smoke_transcript_filtered_export.py
 ```
 
-其中 `browser-smoke` 会提供 Playwright Python 依赖；脚本复用 `PLAYWRIGHT_BROWSERS_PATH` 下已安装的 Chromium，不需要再次安装浏览器。复制整段命令即可安装锁定依赖并运行真实浏览器冒烟。脚本启动本地工作台，验证按发言人和时间范围筛选后只显示目标片段、下载 TXT 中的时间戳和正文，以及在筛选下输入无匹配关键词时页面的无匹配提示和导出错误提示；同时检查浏览器错误、页面异常和服务器 5xx 响应。
+本次真实运行输出包含：
+
+```text
+通过：已通过会议选择接口载入脱敏样例并启动真实本地工作台。
+通过：林然（产品）+ 6.5–7.5 秒实际下载 TXT，并核对发言人、正文和原始时间戳。
+下载内容：[00:00:07:000–00:00:08:000] 林然（产品）：我再补充一项。
+通过：无匹配关键词、无匹配时间范围及缺失/非法/负数/无穷/逆序范围提示均符合预期。
+```
+
+CI 的实际工作流差异在 `.github/workflows/ci.yml`：依赖安装从 `uv sync --locked` 改为 `uv sync --locked --extra browser-smoke`，单元检查后新增 `uv run --locked playwright install --with-deps chromium` 和 `uv run --locked python scripts/smoke_transcript_filtered_export.py`；冒烟步骤没有 `continue-on-error`。因此脚本任何断言失败都会以非零状态退出并阻断该 CI job，而不是只记录警告。旧的 `scripts/smoke_speaker_transcript_export.py` 仍可用于兼容性的窄覆盖检查。
 
 ### 会议详情、转写与发言统计入口恢复冒烟
 

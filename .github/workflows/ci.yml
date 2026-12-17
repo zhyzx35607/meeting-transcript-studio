@@ -9,7 +9,7 @@ on:
 jobs:
   test:
     runs-on: ubuntu-latest
-    timeout-minutes: 6
+    timeout-minutes: 10
     env:
       UV_HTTP_TIMEOUT: "180"
       UV_HTTP_RETRIES: "10"
@@ -19,7 +19,7 @@ jobs:
         with:
           enable-cache: true
           cache-dependency-glob: uv.lock
-      - run: uv sync --locked
+      - run: uv sync --locked --extra browser-smoke
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
       - run: uv run --locked ruff check . && uv run --locked pytest -q
@@ -28,3 +28,9 @@ jobs:
           MTS_MODEL_CACHE: ${{ runner.temp }}/meeting-transcript-studio/models
           MTS_LANGUAGE: en
           MTS_MODEL: tiny.en
+      - run: uv run --locked playwright install --with-deps chromium
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+      - run: uv run --locked python scripts/smoke_transcript_filtered_export.py
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
