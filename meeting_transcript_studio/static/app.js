@@ -832,6 +832,7 @@ function renderSegments() {
   segments.forEach((segment, index) => {
     const row = document.createElement('article');
     row.className = 'segment';
+    row.classList.toggle('is-editing', Boolean(segment.editing));
     row.dataset.index = String(index);
     if (segment.speaker) {
       row.dataset.speaker = segment.speaker;
@@ -867,7 +868,8 @@ function renderSegments() {
     if (segment.editing) {
       const editor = document.createElement('textarea');
       editor.className = 'segment-editor';
-      editor.value = segment.text;
+      editor.value = segment.textDraft ?? segment.text;
+      editor.disabled = Boolean(segment.textSaving);
       editor.dataset.field = 'text';
       editor.setAttribute('aria-label', `校对第 ${index + 1} 段文字`);
       body.append(editor);
@@ -906,6 +908,13 @@ function renderSegments() {
       comparison.append(translated);
     }
     content.append(comparison);
+    if (segment.textSaveError) {
+      const error = document.createElement('p');
+      error.className = 'segment-save-error';
+      error.textContent = segment.textSaveError;
+      error.setAttribute('role', 'alert');
+      content.append(error);
+    }
 
     const meta = document.createElement('div');
     meta.className = 'segment-meta';
@@ -951,9 +960,18 @@ function renderSegments() {
 
     const actions = document.createElement('div');
     actions.className = 'segment-actions';
-    const editButton = actionButton(segment.editing ? '完成' : '校对', 'edit');
-    actions.append(editButton);
-    if (segment.editing) actions.append(actionButton('拆分', 'split'));
+    if (segment.editing) {
+      const saveButton = actionButton(segment.textSaving ? '保存中…' : '保存', 'save-text');
+      saveButton.disabled = Boolean(segment.textSaving);
+      saveButton.classList.add('segment-action-primary');
+      const cancelButton = actionButton('取消', 'cancel-text');
+      const splitButton = actionButton('拆分', 'split');
+      cancelButton.disabled = Boolean(segment.textSaving);
+      splitButton.disabled = Boolean(segment.textSaving);
+      actions.append(saveButton, cancelButton, splitButton);
+    } else {
+      actions.append(actionButton('校对', 'edit'));
+    }
     actions.append(actionButton(segment.translationEditing ? '完成译文' : '编辑译文', 'edit-translation'));
     const addActionItemButton = actionButton('添加行动项', 'add-action-item');
     addActionItemButton.classList.add('segment-action-add');
@@ -1763,12 +1781,12 @@ segmentList.addEventListener('input', (event) => {
   const row = event.target.closest('.segment');
   const segment = segments[Number(row.dataset.index)];
   if (field === 'text') {
-    if (segment.text !== event.target.value) {
-      segment.translation = '';
-      segment.translation_language = '';
-      segment.translationEditing = false;
-    }
-    segment.text = event.target.value;
+    segment.textDraft = event.target.value;
+    delete segment.textSaveError;
+    row.querySelector('.segment-save-error')?.remove();
+    saveTranscriptDraft(segment);
+    invalidateReplacementPreview();
+    return;
   }
   if (field === 'translation') segment.translation = event.target.value;
   if (field === 'start' || field === 'end') {
@@ -1781,13 +1799,8 @@ segmentList.addEventListener('input', (event) => {
     invalidateQuotePreview();
     updateQuoteSelectionUI();
   }
-  if (field === 'text') {
-    if (selectedQuoteSegments.has(Number(row.dataset.index))) invalidateQuotePreview();
-    updateSearchVisibility();
-    scheduleSearch();
-  }
   invalidateReplacementPreview();
-  if (field === 'text' || field === 'translation' || segment[field] !== undefined) scheduleSave();
+  if (field === 'translation' || segment[field] !== undefined) scheduleSave();
   if (field === 'translation') updateTranslationSelectionUI();
 });
 
@@ -1985,12 +1998,52 @@ segmentList.addEventListener('click', async (event) => {
   } else if (button.dataset.action === 'seek') {
     seekTo(segment.start);
   } else if (button.dataset.action === 'edit') {
-    segment.editing = !segment.editing;
+    if (segment.textDraft === undefined) segment.textDraft = segment.text;
+    delete segment.textSaveError;
+    segment.editing = true;
     renderSegments();
-    if (segment.editing) {
-      const editor = segmentList.querySelector(`[data-index="${index}"] .segment-editor`);
-      editor.focus();
+    const editor = segmentList.querySelector(`[data-index="${index}"] .segment-editor`);
+    editor?.focus();
+  } else if (button.dataset.action === 'save-text') {
+    if (segment.textSaving) return;
+    const text = segment.textDraft ?? segment.text;
+    if (text === segment.text) {
+      segment.editing = false;
+      delete segment.textDraft;
+      removeTranscriptDraft(index);
+      delete segment.textSaveError;
+      renderSegments();
+      return;
     }
+    segment.textSaving = true;
+    delete segment.textSaveError;
+    renderSegments();
+    try {
+      await saveTranscriptText(segment, text);
+      segment.editing = false;
+      segment.textSaving = false;
+      delete segment.textDraft;
+      delete segment.textSaveError;
+      invalidateQuotePreview();
+      invalidateReplacementPreview();
+      updateSearchVisibility();
+      scheduleSearch();
+      renderSegments();
+      setStatus('段落文字已保存。');
+    } catch (error) {
+      segment.textSaving = false;
+      segment.textSaveError = error.message || '保存失败，请重试。';
+      renderSegments();
+      segmentList.querySelector(`[data-index="${segments.indexOf(segment)}"] .segment-editor`)?.focus();
+      setStatus(segment.textSaveError, true);
+    }
+  } else if (button.dataset.action === 'cancel-text') {
+    if (segment.textSaving) return;
+    segment.editing = false;
+    delete segment.textDraft;
+    removeTranscriptDraft(index);
+    delete segment.textSaveError;
+    renderSegments();
   } else if (button.dataset.action === 'edit-translation') {
     segment.translationEditing = !segment.translationEditing;
     renderSegments();
@@ -2843,15 +2896,16 @@ function downloadUrl(url, filename, revoke = false) {
 
 async function splitSegment(index, editor) {
   const current = segments[index];
+  const currentText = editor.value;
   let splitAt = editor.selectionStart;
-  if (splitAt <= 0 || splitAt >= editor.value.length) {
-    const midpoint = Math.floor(editor.value.length / 2);
-    const nextSpace = editor.value.indexOf(' ', midpoint);
-    const previousSpace = editor.value.lastIndexOf(' ', midpoint);
+  if (splitAt <= 0 || splitAt >= currentText.length) {
+    const midpoint = Math.floor(currentText.length / 2);
+    const nextSpace = currentText.indexOf(' ', midpoint);
+    const previousSpace = currentText.lastIndexOf(' ', midpoint);
     splitAt = nextSpace >= 0 ? nextSpace : previousSpace >= 0 ? previousSpace : midpoint;
   }
-  const rawFirst = editor.value.slice(0, splitAt);
-  const rawSecond = editor.value.slice(splitAt);
+  const rawFirst = currentText.slice(0, splitAt);
+  const rawSecond = currentText.slice(splitAt);
   const firstText = rawFirst.trim();
   const secondText = rawSecond.trim();
   if (!firstText || !secondText) {
@@ -2863,7 +2917,7 @@ async function splitSegment(index, editor) {
   const secondStart = splitAt + rawSecond.indexOf(secondText);
   const secondEnd = secondStart + secondText.length;
   const duration = Math.max(0, current.end - current.start);
-  const ratio = Math.min(1, Math.max(0, splitAt / Math.max(1, editor.value.length)));
+  const ratio = Math.min(1, Math.max(0, splitAt / Math.max(1, currentText.length)));
   const splitTime = current.start + duration * ratio;
 
   let actionAnchors = [];
@@ -2888,7 +2942,7 @@ async function splitSegment(index, editor) {
             char_end: codePointLength(oldText.slice(0, sourceEnd)),
           };
         }
-        if (editor.value.slice(sourceStart, sourceEnd) !== item.source_text) {
+        if (currentText.slice(sourceStart, sourceEnd) !== item.source_text) {
           throw new Error('请先保存原文修改，再调整行动项关联位置。');
         }
 
@@ -2903,8 +2957,8 @@ async function splitSegment(index, editor) {
         return {
           id: item.id,
           segment_index: targetIndex,
-          char_start: codePointLength(editor.value.slice(segmentStart, sourceStart)),
-          char_end: codePointLength(editor.value.slice(segmentStart, sourceEnd)),
+          char_start: codePointLength(currentText.slice(segmentStart, sourceStart)),
+          char_end: codePointLength(currentText.slice(segmentStart, sourceEnd)),
         };
       });
     decisionAnchors = (Array.isArray(savedDecisions) ? savedDecisions : [])
@@ -2922,7 +2976,7 @@ async function splitSegment(index, editor) {
             char_end: codePointLength(oldText.slice(0, sourceEnd)),
           };
         }
-        if (editor.value.slice(sourceStart, sourceEnd) !== decision.source_text) {
+        if (currentText.slice(sourceStart, sourceEnd) !== decision.source_text) {
           throw new Error('请先保存原文修改，再调整决策关联位置。');
         }
 
@@ -2936,8 +2990,8 @@ async function splitSegment(index, editor) {
         return {
           id: decision.id,
           segment_index: useLeft ? index : index + 1,
-          char_start: codePointLength(editor.value.slice(segmentStart, sourceStart)),
-          char_end: codePointLength(editor.value.slice(segmentStart, sourceEnd)),
+          char_start: codePointLength(currentText.slice(segmentStart, sourceStart)),
+          char_end: codePointLength(currentText.slice(segmentStart, sourceEnd)),
         };
       });
   } catch (error) {
@@ -2948,9 +3002,14 @@ async function splitSegment(index, editor) {
   invalidateQuotePreview();
   selectedQuoteSegments.clear();
   invalidateSpeakerStats();
+  invalidateReplacementPreview();
+  const splitBase = { ...current };
+  delete splitBase.textDraft;
+  delete splitBase.textSaving;
+  delete splitBase.textSaveError;
   segments.splice(index, 1,
-    { ...current, text: firstText, end: splitTime, translation: '', translation_language: '', editing: false, translationEditing: false },
-    { ...current, text: secondText, start: splitTime, translation: '', translation_language: '', editing: false, translationEditing: false },
+    { ...splitBase, text: firstText, end: splitTime, translation: '', translation_language: '', editing: false, translationEditing: false },
+    { ...splitBase, text: secondText, start: splitTime, translation: '', translation_language: '', editing: false, translationEditing: false },
   );
   selectedSpeakerSegments.clear();
   selectedTranslationSegments.clear();
@@ -3463,7 +3522,7 @@ async function applyReplacements() {
       || previewId !== previewRequestId
     ) return;
     if (!Array.isArray(result.segments)) throw new Error('服务未返回修订后的会议记录。');
-    replaceCurrentSegments(result.segments);
+    replaceCurrentSegments(result.segments, { restoreDrafts: true });
     const replaced = Number(result.replaced ?? selected.length);
     undoButton.disabled = replaced === 0;
     invalidateReplacementPreview();
@@ -3489,7 +3548,7 @@ async function undoReplacements() {
       setStatus('没有可撤销的修正。');
       return;
     }
-    replaceCurrentSegments(result.segments);
+    replaceCurrentSegments(result.segments, { restoreDrafts: true });
     undoButton.disabled = true;
     invalidateReplacementPreview();
     renderSegments();
@@ -3501,12 +3560,13 @@ async function undoReplacements() {
   }
 }
 
-function replaceCurrentSegments(receivedSegments) {
+function replaceCurrentSegments(receivedSegments, { restoreDrafts = false } = {}) {
   invalidateQuotePreview();
   invalidateSpeakerMergePreview();
   invalidateSpeakerStats();
   selectedQuoteSegments.clear();
   selectedTranslationSegments.clear();
+  if (!restoreDrafts) writeTranscriptDrafts([]);
   segments.splice(0, segments.length, ...receivedSegments.map((segment) => ({
     start: Number(segment.start ?? 0),
     end: Number(segment.end ?? segment.start ?? 0),
@@ -3518,6 +3578,7 @@ function replaceCurrentSegments(receivedSegments) {
   })));
   mergeSpeakerNames(speakers);
   selectedSpeakerSegments.clear();
+  if (restoreDrafts) restoreTranscriptDrafts();
 }
 
 async function getJson(path) {
@@ -3739,7 +3800,7 @@ async function restoreTranscript() {
     else clearSavedPlayer();
     restoreSpeakerColors(result.speaker_colors);
     speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : []));
-    replaceCurrentSegments(result.segments);
+    replaceCurrentSegments(result.segments, { restoreDrafts: true });
     speakerStats = Array.isArray(result.speaker_stats) ? result.speaker_stats : null;
     undoButton.disabled = result.can_undo !== true;
     transcriptCard.hidden = !segments.length;
@@ -3799,15 +3860,111 @@ function scheduleSave() {
   }, 300);
 }
 
-function transcriptSavePayload() {
-  const snapshot = segments.map(({ start, end, text, speaker, translation, translation_language }) => ({
-    start, end, text, speaker, translation: translation || '', translation_language: translation_language || '',
-  }));
+function transcriptDraftStorageKey(meetingId = activeMeetingId) {
+  return meetingId ? `meeting-transcript-studio:drafts:${meetingId}` : null;
+}
+
+function readTranscriptDrafts() {
+  const key = transcriptDraftStorageKey();
+  if (!key) return [];
+  try {
+    const drafts = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(drafts) ? drafts : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTranscriptDrafts(drafts) {
+  const key = transcriptDraftStorageKey();
+  if (!key) return;
+  try {
+    if (drafts.length) localStorage.setItem(key, JSON.stringify(drafts));
+    else localStorage.removeItem(key);
+  } catch {}
+}
+
+function transcriptDraftMatchesSegment(draft, segment, index) {
+  return draft.index === index
+    && draft.start === segment.start
+    && draft.end === segment.end
+    && draft.speaker === segment.speaker
+    && draft.originalText === segment.text
+    && typeof draft.text === 'string';
+}
+
+function saveTranscriptDraft(segment) {
+  const index = segments.indexOf(segment);
+  if (index < 0) return;
+  const drafts = readTranscriptDrafts().filter((draft) => draft.index !== index);
+  if (segment.textDraft !== segment.text) {
+    drafts.push({
+      index,
+      start: segment.start,
+      end: segment.end,
+      speaker: segment.speaker,
+      originalText: segment.text,
+      text: segment.textDraft,
+    });
+  }
+  writeTranscriptDrafts(drafts);
+}
+
+function removeTranscriptDraft(index) {
+  if (index < 0) return;
+  writeTranscriptDrafts(readTranscriptDrafts().filter((draft) => draft.index !== index));
+}
+
+function restoreTranscriptDrafts() {
+  const drafts = readTranscriptDrafts();
+  const validDrafts = [];
+  for (const draft of drafts) {
+    const segment = Number.isInteger(draft.index) ? segments[draft.index] : null;
+    if (!segment || !transcriptDraftMatchesSegment(draft, segment, draft.index)) continue;
+    segment.textDraft = draft.text;
+    segment.editing = true;
+    validDrafts.push(draft);
+  }
+  writeTranscriptDrafts(validDrafts);
+}
+
+function transcriptSaveSnapshot(includeDrafts = false) {
+  const savedDrafts = [];
+  const snapshot = segments.map((segment, index) => {
+    const text = includeDrafts ? segment.textDraft ?? segment.text : segment.text;
+    if (includeDrafts && segment.textDraft !== undefined) {
+      savedDrafts.push({ segment, index, text });
+    }
+    return {
+      start: segment.start,
+      end: segment.end,
+      text,
+      speaker: segment.speaker,
+      translation: segment.translation || '',
+      translation_language: segment.translation_language || '',
+    };
+  });
   return {
-    segments: snapshot,
-    speakers: [...speakers],
-    speaker_colors: { ...speakerColors },
+    payload: {
+      segments: snapshot,
+      speakers: [...speakers],
+      speaker_colors: { ...speakerColors },
+    },
+    savedDrafts,
   };
+}
+
+function reconcileSavedTranscriptDrafts(savedDrafts) {
+  for (const { segment, index, text } of savedDrafts) {
+    if (segments[index] !== segment) continue;
+    segment.text = text;
+    if (segment.textDraft === text) {
+      delete segment.textDraft;
+      removeTranscriptDraft(index);
+    } else if (segment.textDraft !== undefined) {
+      saveTranscriptDraft(segment);
+    }
+  }
 }
 
 function flushPendingTranscriptSave() {
@@ -3815,7 +3972,7 @@ function flushPendingTranscriptSave() {
   saveTimer = null;
   if (savedTranscriptRevision >= transcriptRevision) return;
 
-  const body = JSON.stringify(transcriptSavePayload());
+  const body = JSON.stringify(transcriptSaveSnapshot().payload);
   try {
     if (navigator.sendBeacon?.(
       '/api/transcript/save',
@@ -3833,25 +3990,52 @@ function flushPendingTranscriptSave() {
 
 window.addEventListener('pagehide', flushPendingTranscriptSave);
 
-function saveTranscript() {
+function saveTranscript({ includeDrafts = false } = {}) {
   clearTimeout(saveTimer);
   saveTimer = null;
-  const revision = transcriptRevision;
-  const payload = transcriptSavePayload();
   const request = saveQueue.catch(() => {}).then(async () => {
+    const revision = transcriptRevision;
+    const { payload, savedDrafts } = transcriptSaveSnapshot(includeDrafts);
     const result = await postJson('/api/transcript/save', payload);
+    if (includeDrafts) reconcileSavedTranscriptDrafts(savedDrafts);
     savedTranscriptRevision = Math.max(savedTranscriptRevision, revision);
     if (result.topic_chapters_invalidated && !chaptersDirty) await loadTopicChapters();
-    return result;
+    return revision;
   });
   saveQueue = request;
-  return request.then(() => revision);
+  return request;
+}
+
+function saveTranscriptText(segment, text) {
+  clearTimeout(saveTimer);
+  saveTimer = null;
+  transcriptRevision += 1;
+  const request = saveQueue.catch(() => {}).then(async () => {
+    const index = segments.indexOf(segment);
+    if (index < 0) throw new Error('段落已发生变化，请刷新后重试。');
+    const revision = transcriptRevision;
+    const payload = transcriptSaveSnapshot().payload;
+    payload.segments[index].text = text;
+    const result = await postJson('/api/transcript/save', payload);
+    segment.text = text;
+    if (segment.textDraft === text) {
+      delete segment.textDraft;
+      removeTranscriptDraft(index);
+    } else if (segment.textDraft !== undefined) {
+      saveTranscriptDraft(segment);
+    }
+    savedTranscriptRevision = Math.max(savedTranscriptRevision, revision);
+    if (result.topic_chapters_invalidated && !chaptersDirty) await loadTopicChapters();
+    return revision;
+  });
+  saveQueue = request;
+  return request;
 }
 
 async function saveCurrentTranscript() {
   let savedRevision;
   do {
-    savedRevision = await saveTranscript();
+    savedRevision = await saveTranscript({ includeDrafts: true });
   } while (savedRevision !== transcriptRevision);
 }
 

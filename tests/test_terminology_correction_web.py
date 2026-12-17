@@ -256,7 +256,7 @@ def test_editing_segment_invalidates_preview_and_keeps_latest_selected_text(
             page.locator('#segment-list [data-action="edit"]').nth(1).click()
             editor = page.locator('#segment-list [aria-label="校对第 2 段文字"]')
             assert editor.input_value() == "合作方说明更新后的背景"
-            page.locator('#segment-list [data-action="edit"]').nth(3).click()
+            page.locator('#segment-list [data-index="3"] [data-action="edit"]').click()
             editor = page.locator('#segment-list [aria-label="校对第 4 段文字"]')
             assert editor.input_value() == "乙方提出建议"
         finally:
@@ -287,8 +287,8 @@ def test_unsaved_segment_edit_survives_immediate_reload(tmp_path: Path) -> None:
             assert saved["segments"][0]["text"] == "甲方介绍议题"
 
             page.reload()
-            page.locator('#segment-list [data-action="edit"]').first.click()
             editor = page.locator('#segment-list [aria-label="校对第 1 段文字"]')
+            editor.wait_for()
             assert editor.input_value() == "刷新前尚未触发自动保存"
         finally:
             browser.close()
