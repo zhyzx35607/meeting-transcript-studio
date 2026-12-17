@@ -86,6 +86,10 @@ const speakerFilter = document.querySelector('#speaker-filter');
 const speakerExportFormat = document.querySelector('#speaker-export-format');
 const speakerExportButton = document.querySelector('#speaker-export');
 const speakerExportStatus = document.querySelector('#speaker-export-status');
+const timeRangeStartInput = document.querySelector('#time-range-start');
+const timeRangeEndInput = document.querySelector('#time-range-end');
+const timeRangeExportButton = document.querySelector('#time-range-export');
+const timeRangeExportStatus = document.querySelector('#time-range-export-status');
 const speakerSummary = document.querySelector('#speaker-summary');
 const speakerNameInput = document.querySelector('#new-speaker-name');
 const addSpeakerButton = document.querySelector('#add-speaker');
@@ -143,6 +147,7 @@ let speakerMergeLoading = false;
 let speakerMergeSaving = false;
 let speakerExporting = false;
 let speakerExportStatusMessage = '';
+let timeRangeExporting = false;
 const speakerColorPalette = ['#C96F57', '#4F7C91', '#8B6EAD', '#7B8E46', '#B2783D', '#4D8A78', '#B15F82', '#6B75A8'];
 let actionItems = [];
 let decisions = [];
@@ -332,6 +337,7 @@ async function loadFile(file) {
   selectedTranslationSegments.clear();
   translationStatus.textContent = '';
   speakerFilter.value = 'all';
+  resetTimeRange();
   invalidateReplacementPreview();
   renderSegments();
 
@@ -998,6 +1004,7 @@ function renderSegments() {
   updateSpeakerSelectionUI();
   updateQuoteSelectionUI();
   updateTranslationSelectionUI();
+  updateTimeRangeControls();
   updateSearchVisibility();
   renderMinutesPreview();
 }
@@ -1284,6 +1291,55 @@ function clearSpeakerExportStatus() {
   speakerExportStatus.textContent = '';
   speakerExportStatus.classList.remove('error');
   if (previousMessage && statusBox.textContent === previousMessage) setStatus('');
+}
+
+function readTimeRangeFilter() {
+  const startText = timeRangeStartInput.value.trim();
+  const endText = timeRangeEndInput.value.trim();
+  if (!startText && !endText) return { range: null, error: '' };
+  if (!startText || !endText) {
+    return { range: null, error: '请同时填写起始和结束时间，时间范围筛选暂未生效。' };
+  }
+  const start = Number(startText);
+  const end = Number(endText);
+  const decimalPattern = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i;
+  if (!decimalPattern.test(startText) || !decimalPattern.test(endText)
+    || !isValidTimestamp(start) || !isValidTimestamp(end)) {
+    return { range: null, error: '时间范围必须填写有限的非负秒数，当前时间范围筛选暂未生效。' };
+  }
+  if (start > end) {
+    return { range: null, error: '起始时间不能晚于结束时间，时间范围筛选暂未生效。' };
+  }
+  return { range: { start, end }, error: '' };
+}
+
+function segmentMatchesTimeRange(segment, range) {
+  if (!range) return true;
+  return Boolean(segment)
+    && isValidTimestamp(segment.start) && isValidTimestamp(segment.end)
+    && segment.start <= segment.end
+    && segment.start <= range.end && segment.end >= range.start;
+}
+
+function setTimeRangeExportStatus(message, isError = false) {
+  timeRangeExportStatus.textContent = message;
+  timeRangeExportStatus.classList.toggle('error', isError);
+}
+
+function updateTimeRangeControls(clearStatus = false) {
+  const { error } = readTimeRangeFilter();
+  timeRangeExportButton.disabled = timeRangeExporting || !segments.length;
+  for (const input of [timeRangeStartInput, timeRangeEndInput]) {
+    input.setAttribute('aria-invalid', String(Boolean(error)));
+  }
+  if (error) setTimeRangeExportStatus(error, true);
+  else if (clearStatus) setTimeRangeExportStatus('');
+}
+
+function resetTimeRange() {
+  timeRangeStartInput.value = '';
+  timeRangeEndInput.value = '';
+  updateTimeRangeControls(true);
 }
 
 function updateSpeakerExportControls(announce = false) {
@@ -1610,6 +1666,7 @@ speakerSummary.addEventListener('click', (event) => {
   const speaker = button.dataset.speakerStatUnlabeled === 'true' ? '' : button.dataset.speakerStat;
   const index = segments.findIndex((segment) => String(segment.speaker ?? '').trim() === speaker);
   if (index < 0) return;
+  resetTimeRange();
   if (speakerFilter.value !== 'all') speakerFilter.value = 'all';
   if (searchInput.value) {
     searchInput.value = '';
@@ -3067,18 +3124,28 @@ function codePointOffsetToUtf16(value, offset) {
 
 searchInput.addEventListener('input', () => {
   updateSpeakerExportControls();
+  updateTimeRangeControls(true);
   updateSearchVisibility();
   scheduleSearch();
 });
 speakerFilter.addEventListener('change', () => {
   updateSpeakerExportControls(true);
+  updateTimeRangeControls(true);
   scheduleSearch();
 });
 speakerExportFormat?.addEventListener('change', () => {
   updateSpeakerExportControls(true);
 });
+for (const input of [timeRangeStartInput, timeRangeEndInput]) {
+  input.addEventListener('input', () => {
+    updateTimeRangeControls(true);
+    updateSpeakerExportControls();
+    filterSearchResults();
+  });
+}
 function updateSearchVisibility() {
   const query = searchInput.value.trim().toLocaleLowerCase();
+  const { range } = readTimeRangeFilter();
   let visibleCount = 0;
   const filterValue = speakerFilter.value;
   for (const row of segmentList.querySelectorAll('.segment')) {
@@ -3088,14 +3155,14 @@ function updateSearchVisibility() {
     const matchesSpeaker = filterValue === 'all'
       || (filterValue === 'unlabeled' && !speakerName)
       || (filterValue.startsWith('speaker:') && speakerName === filterValue.slice(8));
-    const isMatch = matchesText && matchesSpeaker;
+    const isMatch = matchesText && matchesSpeaker && segmentMatchesTimeRange(segment, range);
     row.hidden = !isMatch;
     if (isMatch) visibleCount += 1;
   }
-  segmentCount.textContent = filterValue === 'all' && !query
+  segmentCount.textContent = filterValue === 'all' && !query && !range
     ? `${segments.length} 段`
     : `${visibleCount} / ${segments.length} 段`;
-  emptySearch.textContent = query || filterValue !== 'all'
+  emptySearch.textContent = query || filterValue !== 'all' || range
     ? '没有找到符合条件的片段'
     : '当前还没有转写片段';
   emptySearch.hidden = visibleCount > 0;
@@ -3143,7 +3210,7 @@ async function runSearch(requestId) {
     if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
     searchPending = false;
     allSearchMatches = Array.isArray(result.results) ? result.results : [];
-    filterSearchResultsBySpeaker();
+    filterSearchResults();
     updateSearchVisibility();
   } catch (error) {
     if (requestId === searchRequestId) {
@@ -3156,13 +3223,15 @@ async function runSearch(requestId) {
   }
 }
 
-function filterSearchResultsBySpeaker() {
+function filterSearchResults() {
   const filterValue = speakerFilter.value;
+  const { range } = readTimeRangeFilter();
   searchMatches = allSearchMatches.filter((result) => (
-    filterValue === 'all'
+    (filterValue === 'all'
       || (filterValue === 'unlabeled' && !normalizedSpeakerName(result.speaker))
       || (filterValue.startsWith('speaker:')
-        && normalizedSpeakerName(result.speaker) === filterValue.slice(8))
+        && normalizedSpeakerName(result.speaker) === filterValue.slice(8)))
+    && segmentMatchesTimeRange(segments[result.segment_index], range)
   ));
   activeSearchIndex = searchMatches.length ? Math.min(Math.max(activeSearchIndex, 0), searchMatches.length - 1) : -1;
   renderSearchResults(searchMatches.length);
@@ -3192,7 +3261,7 @@ function renderSearchResults(count) {
   });
   searchPrevious.disabled = searchMatches.length < 2;
   searchNext.disabled = searchMatches.length < 2;
-  emptySearch.hidden = !searchInput.value.trim() || searchPending || searchMatches.length > 0;
+  updateSearchVisibility();
 }
 
 function appendContextMarkup(parent, context) {
@@ -3235,6 +3304,7 @@ function focusTranscriptSegment(index) {
   if (target?.hidden) {
     searchInput.value = '';
     speakerFilter.value = 'all';
+    resetTimeRange();
     scheduleSearch();
   }
   focusTranscriptRow(target);
@@ -3259,6 +3329,7 @@ function focusTranscriptAt(time) {
   if (target?.hidden) {
     searchInput.value = '';
     speakerFilter.value = 'all';
+    resetTimeRange();
     scheduleSearch();
   }
   focusTranscriptRow(target);
@@ -3835,6 +3906,7 @@ async function restoreTranscript() {
     const result = await getJson('/api/transcript');
     if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
     activeMeetingId = result.meeting_id || 'legacy';
+    resetTimeRange();
     audioAvailable = result.audio_available === true;
     if (audioAvailable) restoreSavedPlayer(result.meeting_name);
     else clearSavedPlayer();
@@ -4111,6 +4183,7 @@ document.querySelector('#copy-all').addEventListener('click', async () => {
 document.querySelector('.export-button').addEventListener('click', () => exportTranscript());
 markdownExportButton.addEventListener('click', () => exportTranscript('md'));
 speakerExportButton.addEventListener('click', exportSpeakerTranscript);
+timeRangeExportButton.addEventListener('click', exportTimeRangeTranscript);
 
 chapterList.addEventListener('click', (event) => {
   const button = event.target.closest('[data-chapter-action="seek"]');

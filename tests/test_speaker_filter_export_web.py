@@ -292,6 +292,92 @@ def test_txt_export_filters_by_query_and_speaker(tmp_path: Path) -> None:
     ]
 
 
+def test_txt_export_filters_by_time_range_and_keeps_original_timestamps(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "segments": [
+                    {
+                        "start": 1.0,
+                        "end": 2.5,
+                        "text": "范围之前。",
+                        "speaker": "林然",
+                    },
+                    {
+                        "start": 3.0,
+                        "end": 4.0,
+                        "text": "先确认发布时间。",
+                        "speaker": "周宁",
+                    },
+                    {
+                        "start": 5.0,
+                        "end": 6.0,
+                        "text": "再补充测试计划。",
+                        "speaker": "林然",
+                    },
+                    {
+                        "start": 6.1,
+                        "end": 7.0,
+                        "text": "范围之后。",
+                        "speaker": "周宁",
+                    },
+                ],
+                "speakers": ["林然", "周宁"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        content, _headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "txt", "start": 3.5, "end": 5.5},
+        )
+
+    assert content.splitlines() == [
+        "[00:00:03:000–00:00:04:000] 周宁：先确认发布时间。",
+        "[00:00:05:000–00:00:06:000] 林然：再补充测试计划。",
+    ]
+
+
+def test_txt_export_rejects_empty_invalid_and_incomplete_time_ranges(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "segments": [
+                    {"start": 1.0, "end": 2.0, "text": "讨论发布计划。", "speaker": "林然"}
+                ],
+                "speakers": ["林然"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        url = f"{base_url}/api/export"
+        _assert_bad_request(
+            url,
+            {"format": "txt", "start": 8.1, "end": 8.9},
+            "时间范围",
+        )
+        _assert_bad_request(
+            url,
+            {"format": "txt", "start": 5, "end": 3},
+            "不能晚于",
+        )
+        _assert_bad_request(url, {"format": "txt", "start": 1}, "结束时间")
+
+
 def test_markdown_export_filters_by_query_without_speaker_filter(tmp_path: Path) -> None:
     transcript_path = tmp_path / "transcript.json"
     transcript_path.write_text(
@@ -375,3 +461,114 @@ def test_txt_export_can_filter_matching_unlabelled_segments(tmp_path: Path) -> N
     assert content.splitlines() == [
         "[00:00:00:250–00:00:01:250] 未标注：周五更新议程。",
     ]
+
+
+def test_txt_export_combines_time_range_with_query_speaker_and_unlabelled_filters(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "segments": [
+                    {"start": 1, "end": 2, "text": "周五提前讨论。", "speaker": "林然"},
+                    {"start": 3, "end": 4, "text": "周五发布。", "speaker": "林然"},
+                    {"start": 4, "end": 5, "text": "预算待确认。", "speaker": "林然"},
+                    {"start": 5, "end": 6, "text": "周五测试。", "speaker": "周宁"},
+                    {"start": 6, "end": 7, "text": "周五更新议程。", "speaker": None},
+                    {"start": 7, "end": 8, "text": "周五补充结论。"},
+                    {"start": 8, "end": 8.25, "text": "其他未标注发言。"},
+                    {"start": 9, "end": 10, "text": "周五稍后补充。"},
+                    {"start": 11, "end": 12, "text": "周五稍后确认。", "speaker": "林然"},
+                ],
+                "speakers": ["林然", "周宁"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        url = f"{base_url}/api/export"
+        payload = {"format": "txt", "query": "周五", "start": 3.5, "end": 8.5}
+        query_content, _headers = _post_export(url, payload)
+        speaker_content, _headers = _post_export(url, {**payload, "speaker": "林然"})
+        unlabelled_content, _headers = _post_export(url, {**payload, "unlabeled": True})
+
+    assert query_content.splitlines() == [
+        "[00:00:03:000–00:00:04:000] 林然：周五发布。",
+        "[00:00:05:000–00:00:06:000] 周宁：周五测试。",
+        "[00:00:06:000–00:00:07:000] 未标注：周五更新议程。",
+        "[00:00:07:000–00:00:08:000] 未标注：周五补充结论。",
+    ]
+    assert speaker_content.splitlines() == [
+        "[00:00:03:000–00:00:04:000] 林然：周五发布。",
+    ]
+    assert unlabelled_content.splitlines() == [
+        "[00:00:06:000–00:00:07:000] 未标注：周五更新议程。",
+        "[00:00:07:000–00:00:08:000] 未标注：周五补充结论。",
+    ]
+
+
+def test_txt_export_includes_both_closed_boundaries_for_single_time_point(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "segments": [
+                    {"start": 0, "end": 2.9, "text": "时间点之前。"},
+                    {"start": 1, "end": 3, "text": "恰好结束。"},
+                    {"start": 2, "end": 4, "text": "包含时间点。"},
+                    {"start": 3, "end": 5, "text": "恰好开始。"},
+                    {"start": 3.1, "end": 6, "text": "时间点之后。"},
+                ],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        content, _headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "txt", "start": 3, "end": 3},
+        )
+
+    assert content.splitlines() == [
+        "[00:00:01:000–00:00:03:000] 未标注：恰好结束。",
+        "[00:00:02:000–00:00:04:000] 未标注：包含时间点。",
+        "[00:00:03:000–00:00:05:000] 未标注：恰好开始。",
+    ]
+
+
+def test_txt_export_rejects_invalid_time_values_and_end_without_start(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps({"segments": [{"start": 0, "end": 2, "text": "讨论发布计划。"}]}),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        url = f"{base_url}/api/export"
+        for field, label in (("start", "开始时间"), ("end", "结束时间")):
+            for value, detail in (
+                (-1, "无效"),
+                (True, "必须是秒数"),
+                (False, "必须是秒数"),
+                ("1", "必须是秒数"),
+                (None, "必须是秒数"),
+                (float("nan"), "无效"),
+                (float("inf"), "无效"),
+                (float("-inf"), "无效"),
+            ):
+                payload = {"format": "txt", "start": 0, "end": 2, field: value}
+                _assert_bad_request(url, payload, f"{label}{detail}")
+        _assert_bad_request(
+            url,
+            {"format": "txt", "end": 2},
+            "起始时间和结束时间必须同时提供",
+        )
