@@ -375,6 +375,7 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .segment-text { border: 0; background: transparent; color: #30342e; padding: 3px 0; text-align: left; line-height: 1.85; font-size: 13px; white-space: pre-wrap; cursor: pointer; flex: 1; min-width: 0; }
 .segment-text:hover { color: var(--green-dark); }
 .segment-text mark { background: #f2e8b6; color: inherit; border-radius: 2px; }
+.segment-text mark.action-item-source-highlight { background: #f3d67c; box-shadow: 0 0 0 2px rgba(190, 145, 38, .22); }
 .segment-editor { width: 100%; min-height: 76px; border: 1px solid #dfe3d8; border-radius: 7px; padding: 9px 10px; resize: vertical; background: #fdfdf9; color: #30342e; font-size: 13px; line-height: 1.75; }
 .segment-save-error { margin: 7px 0 0; color: #a53b32; font-size: 11px; line-height: 1.5; }
 .segment-body .segment-editor { min-width: 0; flex: 1; width: 0; }

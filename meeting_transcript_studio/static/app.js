@@ -155,6 +155,7 @@ let activePlaybackIndex = -1;
 let activePlaybackRow = null;
 let focusedTranscriptRow = null;
 let transcriptFocusTimer = null;
+let transcriptSourceAnchor = null;
 let searchMatches = [];
 let allSearchMatches = [];
 let activeSearchIndex = -1;
@@ -879,7 +880,12 @@ function renderSegments() {
       textButton.type = 'button';
       textButton.dataset.action = 'seek';
       textButton.title = '点击跳转到录音位置';
-      appendHighlightedText(textButton, segment.text, searchInput.value.trim());
+      appendHighlightedText(
+        textButton,
+        segment.text,
+        searchInput.value.trim(),
+        transcriptSourceRange(index, segment),
+      );
       body.append(textButton);
     }
     comparison.append(body);
@@ -2086,8 +2092,7 @@ actionItemCandidatesList.addEventListener('click', (event) => {
   }
   const segment = segments[candidate.segment_index];
   if (!segment) return;
-  segmentList.querySelector(`[data-index="${candidate.segment_index}"]`)
-    ?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  focusTranscriptSource(candidate.segment_index, candidate);
   seekTo(segment.start);
 });
 for (const [link, format] of [[actionItemsExportMarkdown, 'markdown'], [actionItemsExportCsv, 'csv']]) {
@@ -2104,8 +2109,7 @@ actionItemsList.addEventListener('click', async (event) => {
   if (sourceButton) {
     const item = actionItems.find(({ id }) => String(id) === sourceButton.dataset.actionItemSeek);
     if (!item) return;
-    const segment = segmentList.querySelector(`[data-index="${Number(item.segment_index)}"]`);
-    if (segment) segment.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    focusTranscriptSource(item.segment_index, item);
     seekTo(item.start);
     return;
   }
@@ -3226,6 +3230,7 @@ function focusSearchResult(index) {
 function focusTranscriptSegment(index) {
   const segmentIndex = Number(index);
   if (!Number.isInteger(segmentIndex) || segmentIndex < 0) return false;
+  clearTranscriptSourceAnchor();
   const target = segmentList.querySelector(`[data-index="${segmentIndex}"]`);
   if (target?.hidden) {
     searchInput.value = '';
@@ -3239,6 +3244,7 @@ function focusTranscriptSegment(index) {
 function focusTranscriptAt(time) {
   const targetTime = Number(time);
   if (!Number.isFinite(targetTime)) return;
+  clearTranscriptSourceAnchor();
   seekTo(targetTime);
   if (!segments.length) return;
 
@@ -3256,6 +3262,45 @@ function focusTranscriptAt(time) {
     scheduleSearch();
   }
   focusTranscriptRow(target);
+}
+
+function focusTranscriptSource(index, anchor) {
+  const segmentIndex = Number(index);
+  const segment = segments[segmentIndex];
+  if (!segment || !Number.isInteger(segmentIndex) || segmentIndex < 0) return false;
+  if (!focusTranscriptSegment(segmentIndex)) return false;
+  transcriptSourceAnchor = { segmentIndex, item: anchor };
+  renderTranscriptSegmentText(segmentIndex);
+  return true;
+}
+
+function clearTranscriptSourceAnchor() {
+  if (!transcriptSourceAnchor) return;
+  const { segmentIndex } = transcriptSourceAnchor;
+  transcriptSourceAnchor = null;
+  renderTranscriptSegmentText(segmentIndex);
+}
+
+function transcriptSourceRange(index, segment) {
+  if (transcriptSourceAnchor?.segmentIndex !== index) return null;
+  try {
+    return sourceSpanForAnchor(transcriptSourceAnchor.item, segment.text, '原文');
+  } catch {
+    return null;
+  }
+}
+
+function renderTranscriptSegmentText(index) {
+  const segment = segments[index];
+  const textButton = segmentList.querySelector(`[data-index="${index}"] .segment-text`);
+  if (!segment || !textButton) return;
+  textButton.replaceChildren();
+  appendHighlightedText(
+    textButton,
+    segment.text,
+    searchInput.value.trim(),
+    transcriptSourceRange(index, segment),
+  );
 }
 
 function focusTranscriptRow(row) {
@@ -4368,24 +4413,43 @@ async function exportTranscript(format = exportFormat.value) {
   }
 }
 
-function appendHighlightedText(parent, text, query) {
-  if (!query) {
+function appendHighlightedText(parent, text, query, sourceRange = null) {
+  const highlights = [];
+  if (query) {
+    const lowerText = text.toLocaleLowerCase();
+    const lowerQuery = query.toLocaleLowerCase();
+    for (let found = lowerText.indexOf(lowerQuery); found >= 0;
+      found = lowerText.indexOf(lowerQuery, found + query.length)) {
+      highlights.push({ start: found, end: found + query.length, type: 'search' });
+    }
+  }
+  if (sourceRange && sourceRange[0] >= 0 && sourceRange[1] > sourceRange[0]
+      && sourceRange[1] <= text.length) {
+    highlights.push({ start: sourceRange[0], end: sourceRange[1], type: 'source' });
+  }
+  if (!highlights.length) {
     parent.textContent = text;
     return;
   }
-  const lowerText = text.toLocaleLowerCase();
-  const lowerQuery = query.toLocaleLowerCase();
-  let position = 0;
-  let found = lowerText.indexOf(lowerQuery, position);
-  while (found >= 0) {
-    parent.append(document.createTextNode(text.slice(position, found)));
+
+  const boundaries = [...new Set([0, text.length, ...highlights.flatMap(({ start, end }) => [start, end])])]
+    .sort((left, right) => left - right);
+  for (let index = 0; index < boundaries.length - 1; index += 1) {
+    const start = boundaries[index];
+    const end = boundaries[index + 1];
+    const activeTypes = new Set(highlights
+      .filter((highlight) => highlight.start <= start && highlight.end >= end)
+      .map(({ type }) => type));
+    if (!activeTypes.size) {
+      parent.append(document.createTextNode(text.slice(start, end)));
+      continue;
+    }
     const mark = document.createElement('mark');
-    mark.textContent = text.slice(found, found + query.length);
+    if (activeTypes.has('source')) mark.classList.add('action-item-source-highlight');
+    if (activeTypes.has('search')) mark.classList.add('transcript-search-highlight');
+    mark.textContent = text.slice(start, end);
     parent.append(mark);
-    position = found + query.length;
-    found = lowerText.indexOf(lowerQuery, position);
   }
-  parent.append(document.createTextNode(text.slice(position)));
 }
 
 function parseTimestamp(value) {
