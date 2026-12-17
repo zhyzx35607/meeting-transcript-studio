@@ -2611,7 +2611,8 @@ function renderActionItems() {
   if (!actionItems.length) {
     const empty = document.createElement('p');
     empty.className = 'action-item-empty';
-    empty.textContent = actionItemsFilter.value === 'done' ? '还没有已完成的行动项。'
+    empty.textContent = !segments.length ? '尚无转录内容，请先导入会议音频或字幕。'
+      : actionItemsFilter.value === 'done' ? '还没有已完成的行动项。'
       : actionItemsFilter.value === 'open' ? '没有未完成的行动项。'
         : actionItemsAssigneeFilter.value !== 'all' || actionItemsDueDateFilter.value
           ? '没有符合筛选条件的行动项。' : '还没有行动项，从某段转写旁添加一条吧。';

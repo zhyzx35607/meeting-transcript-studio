@@ -487,8 +487,8 @@ def _timestamp(value: Any, label: str) -> float:
 
 def _time(value: Any) -> str:
     try:
-        total = max(0, round(float(value or 0)))
-    except (TypeError, ValueError):
+        total = max(0, math.floor(float(value or 0) + 0.5))
+    except (OverflowError, TypeError, ValueError):
         total = 0
     minutes, seconds = divmod(total, 60)
     hours, minutes = divmod(minutes, 60)
