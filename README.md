@@ -158,7 +158,7 @@ uv run --locked python scripts/smoke_speaker_summary.py
 
 ### 按发言人筛选并导出 TXT/Markdown
 
-在会议详情的“筛选发言人”菜单中选择一位发言人，会议记录会只显示该发言人的片段；选择“全部发言人”可恢复完整转写。选择目标发言人后，在“格式”菜单中选择 TXT（默认）或 Markdown，再点击“导出该发言人”即可下载该发言人的逐段转写内容及时间戳。Markdown 摘要会以发言人姓名为标题，并保留每段的时间戳、发言人和正文。若会议没有可用的发言人标注，工作台会提示先补充或标注发言人；请先在“发言统计与标注”区域完成标注，再重新导出。
+在会议详情的“筛选发言人”菜单中选择一位发言人或“未标注”，会议记录会只显示符合条件的片段；选择“全部发言人”可清除发言人筛选。也可在“搜索会议原话”中输入关键词，关键词与发言人筛选会同时生效。选择 TXT（默认）或 Markdown，再点击“导出筛选结果”，即可导出当前筛选结果；只输入关键词时会导出关键词匹配片段，选择“未标注”时可导出未标注片段，也可同时叠加关键词筛选。导出内容保留每段的发言人、起止时间戳和正文；Markdown 还会包含会议或发言人标题。筛选结果为空时，页面会提示“没有找到符合条件的片段”，导出时会显示无匹配条件的错误说明。
 
 ### 发言人筛选与 TXT 导出浏览器冒烟
 
@@ -169,10 +169,10 @@ export TMPDIR="${TMPDIR:-/tmp}"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-smoke-venv"
 uv sync --locked --extra browser-smoke
-uv run --locked python scripts/smoke_speaker_filter_export.py
+uv run --locked python scripts/smoke_transcript_speaker_filter.py
 ```
 
-其中 `browser-smoke` 会提供 Playwright Python 依赖；脚本复用 `PLAYWRIGHT_BROWSERS_PATH` 下已安装的 Chromium，不需要再次安装浏览器。命令通过 `uv run` 使用锁定环境运行 `python scripts/smoke_speaker_filter_export.py`，并验证发言人筛选、带时间戳的 TXT 下载以及缺少发言人标注时的提示。
+其中 `browser-smoke` 会提供 Playwright Python 依赖；脚本复用 `PLAYWRIGHT_BROWSERS_PATH` 下已安装的 Chromium，不需要再次安装浏览器。命令通过 `uv run` 使用锁定环境启动本地工作台，并验证按发言人筛选、真实下载带时间戳的 TXT 文件，以及在发言人筛选下输入无匹配关键词时页面的无匹配提示和导出错误提示。
 
 ### 会议详情、转写与发言统计入口恢复冒烟
 

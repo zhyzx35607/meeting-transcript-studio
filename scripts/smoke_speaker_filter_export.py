@@ -25,7 +25,8 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
 TARGET_SPEAKER = "林然（产品）"
-NO_SPEAKER_MESSAGE = "暂无已标注发言人，请先添加发言人后再导出。"
+NO_MATCH_QUERY = "不存在的会议原话"
+NO_MATCH_EXPORT_MESSAGE = "没有找到符合筛选条件的转写片段，请检查关键词和筛选条件后重试"
 TARGET_SEGMENTS = [
     {
         "start": 1.0,
@@ -123,18 +124,6 @@ def verify_speaker_filter_and_export(page: Page, downloads: Path) -> None:
     )
 
 
-def verify_empty_speaker_message(page: Page) -> None:
-    page.wait_for_function(
-        """expected => document.querySelector('#speaker-export-status')
-          .textContent.trim() === expected""",
-        arg=NO_SPEAKER_MESSAGE,
-        timeout=30_000,
-    )
-    assert page.locator("#speaker-export").is_disabled(), (
-        "没有已标注发言人的会议不应启用发言人 TXT 导出。"
-    )
-
-
 def run() -> None:
     if not RECORDING.is_file():
         raise FileNotFoundError(f"找不到脱敏冒烟录音：{RECORDING}")
@@ -158,15 +147,6 @@ def run() -> None:
             speakers=[TARGET_SPEAKER, "周宁"],
             audio_duration=audio_duration,
         )
-        empty_meeting_id = seed_meeting(
-            data_dir,
-            meeting_name="无发言人冒烟",
-            segments=[
-                {"start": 1.0, "end": 2.0, "text": "尚未标注发言人。", "speaker": None}
-            ],
-            speakers=[],
-            audio_duration=audio_duration,
-        )
 
         environment = os.environ.copy()
         environment["MTS_DATA_DIR"] = str(data_dir)
@@ -185,7 +165,9 @@ def run() -> None:
             browser_errors: list[str] = []
             page.on(
                 "console",
-                lambda message: browser_errors.append(f"console.error: {message.text}")
+                lambda message: browser_errors.append(
+                    f"console.error: {message.text} ({message.location})"
+                )
                 if message.type == "error"
                 else None,
             )
@@ -207,9 +189,31 @@ def run() -> None:
                 page.locator('#segment-list .segment[data-index="3"]').wait_for()
                 verify_speaker_filter_and_export(page, downloads)
 
-                select_meeting(page, empty_meeting_id)
-                page.locator('#segment-list .segment[data-index="0"]').wait_for()
-                verify_empty_speaker_message(page)
+                page.locator("#speaker-filter").select_option(f"speaker:{TARGET_SPEAKER}")
+                page.locator("#search-input").fill(NO_MATCH_QUERY)
+                page.wait_for_function(
+                    """() => {
+                      const rows = [...document.querySelectorAll('#segment-list .segment')];
+                      return rows.length === 4 && rows.every(row => row.hidden)
+                        && document.querySelector('#search-input').value === '不存在的会议原话'
+                        && !document.querySelector('#empty-search').hidden;
+                    }""",
+                    timeout=30_000,
+                )
+                assert page.locator("#empty-search").inner_text().strip() == (
+                    "没有找到符合条件的片段"
+                ), "无匹配筛选结果时没有显示清晰提示。"
+                assert page.locator("#segment-count").inner_text().strip() == "0 / 4 段"
+                page.locator("#speaker-export").click()
+                page.wait_for_function(
+                    "expected => document.querySelector('#speaker-export-status')"
+                    ".textContent.trim() === expected",
+                    arg=NO_MATCH_EXPORT_MESSAGE,
+                    timeout=30_000,
+                )
+                assert page.locator("#speaker-export-status").evaluate(
+                    "element => element.classList.contains('error')"
+                ), "无匹配筛选导出提示未标记为错误。"
                 if browser_errors:
                     raise AssertionError(
                         "浏览器检查发现 console.error、页面异常或 HTTP 5xx：\n"
@@ -225,7 +229,7 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：发言人筛选、TXT 下载内容和无发言人提示均符合预期。")
+    print("通过：发言人筛选、TXT 下载内容及无匹配筛选和导出提示均符合预期。")
 
 
 if __name__ == "__main__":
