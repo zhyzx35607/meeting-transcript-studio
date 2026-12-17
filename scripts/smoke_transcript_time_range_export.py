@@ -1,17 +1,13 @@
-"""通过真实浏览器验证按时间范围导出转写及无匹配提示。
+"""通过真实浏览器验证导入 VTT 后按时间范围导出转写及无匹配提示。
 
-脚本使用脱敏预置转写片段和静音 WAV，不会上传录音或调用转写模型。
-运行前准备 browser-smoke 依赖，并将 PLAYWRIGHT_BROWSERS_PATH 指向已有 Chromium 缓存。
+脚本使用临时 VTT 文件，不会上传录音或调用转写模型。运行前准备 browser-smoke
+依赖，并将 PLAYWRIGHT_BROWSERS_PATH 指向已有 Chromium 缓存。
 """
 
 from __future__ import annotations
 
-import json
 import os
-import shutil
 import tempfile
-import uuid
-import wave
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -22,75 +18,19 @@ if TYPE_CHECKING:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
 TARGET_SPEAKER = "林然（产品）"
 OTHER_SPEAKER = "周宁"
-SEGMENTS = [
-    {
-        "start": 1.0,
-        "end": 2.5,
-        "text": "确认新版本周五发布。",
-        "speaker": TARGET_SPEAKER,
-    },
-    {
-        "start": 3.0,
-        "end": 4.0,
-        "text": "研发团队提交测试结果。",
-        "speaker": OTHER_SPEAKER,
-    },
-    {"start": 5.0, "end": 6.0, "text": "开场补充。", "speaker": None},
-    {
-        "start": 7.0,
-        "end": 8.0,
-        "text": "我再补充一项。",
-        "speaker": TARGET_SPEAKER,
-    },
-]
+VTT_CONTENT = f"""WEBVTT
 
+00:00:00.000 --> 00:00:00.800
+范围开始之前的内容。
 
-def seed_meeting(data_dir: Path, audio_duration: float) -> str:
-    meeting_id = uuid.uuid4().hex
-    meeting_dir = data_dir / "meetings" / meeting_id
-    meeting_dir.mkdir(parents=True)
-    audio_name = f"audio-{meeting_id}.wav"
-    shutil.copyfile(RECORDING, meeting_dir / audio_name)
-    record = {
-        "segments": SEGMENTS,
-        "chapter_markers": [],
-        "topic_chapters": None,
-        "topic_chapters_generated": False,
-        "speakers": [TARGET_SPEAKER, OTHER_SPEAKER],
-        "speaker_colors": {},
-        "undo_segments": None,
-        "undo_patches": None,
-        "audio_source": audio_name,
-        "audio_duration": audio_duration,
-        "meeting_name": "转写时间范围导出冒烟",
-        "meeting_date": "2026-12-14",
-        "minutes_summary": "确认新版本周五发布，研发团队提交测试结果。",
-    }
-    (meeting_dir / "transcript.json").write_text(
-        json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
-    )
-    return meeting_id
+00:00:02.000 --> 00:00:03.000
+<v {TARGET_SPEAKER}>确认新版本周五发布。</v>
 
-
-def select_meeting(page: Page, meeting_id: str) -> None:
-    result = page.evaluate(
-        """async meetingId => {
-          const response = await fetch('/api/meetings/select', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ meeting_id: meetingId }),
-          });
-          return { ok: response.ok, body: await response.json() };
-        }""",
-        meeting_id,
-    )
-    assert result["ok"] and result["body"].get("meeting_id") == meeting_id, (
-        f"选择会议失败：{result}"
-    )
-    page.reload(wait_until="networkidle")
+00:00:05.000 --> 00:00:07.000
+<v {OTHER_SPEAKER}>研发团队提交测试结果。</v>
+"""
 
 
 def visible_segment_indexes(page: Page) -> list[int]:
@@ -116,15 +56,21 @@ def wait_for_visible_segments(page: Page, expected: list[int]) -> None:
 
 
 def verify_time_range_export(page: Page, downloads: Path) -> None:
-    page.locator('#segment-list .segment[data-index="3"]').wait_for()
-    page.locator("#time-range-start").fill("3.5")
-    page.locator("#time-range-end").fill("5.5")
+    page.wait_for_function(
+        "document.querySelector('#status').textContent.includes('转写完成，共 3 段。')",
+        timeout=30_000,
+    )
+    page.locator('#segment-list .segment[data-index="2"]').wait_for()
+    assert page.locator("#segment-list .segment[data-index]").count() == 3, (
+        "VTT 导入后未得到 3 段转写"
+    )
+    page.locator("#time-range-start").fill("1")
+    page.locator("#time-range-end").fill("6")
     wait_for_visible_segments(page, [1, 2])
-    assert visible_segment_indexes(page) == [1, 2], "时间范围筛选未仅显示相交片段"
-    for index in (0, 3):
-        assert not page.locator(
-            f'#segment-list .segment[data-index="{index}"]'
-        ).is_visible(), f"时间范围筛选后索引 {index} 的片段仍可见"
+    assert visible_segment_indexes(page) == [1, 2], "1–6 秒筛选未仅显示相交片段"
+    assert not page.locator('#segment-list .segment[data-index="0"]').is_visible(), (
+        "1–6 秒筛选后范围外片段仍可见"
+    )
 
     with page.expect_download(timeout=30_000) as download_event:
         page.locator("#time-range-export").click()
@@ -132,8 +78,8 @@ def verify_time_range_export(page: Page, downloads: Path) -> None:
     download_event.value.save_as(download_path)
     actual_lines = download_path.read_text(encoding="utf-8").splitlines()
     expected_lines = [
-        f"[00:00:03:000–00:00:04:000] {OTHER_SPEAKER}：研发团队提交测试结果。",
-        "[00:00:05:000–00:00:06:000] 未标注：开场补充。",
+        f"[00:00:02:000–00:00:03:000] {TARGET_SPEAKER}：确认新版本周五发布。",
+        f"[00:00:05:000–00:00:07:000] {OTHER_SPEAKER}：研发团队提交测试结果。",
     ]
     assert actual_lines == expected_lines, (
         f"时间范围下载的 TXT 内容不符：{actual_lines} != {expected_lines}"
@@ -141,8 +87,8 @@ def verify_time_range_export(page: Page, downloads: Path) -> None:
 
     page.locator("#time-range-start").fill("")
     page.locator("#time-range-end").fill("")
-    wait_for_visible_segments(page, [0, 1, 2, 3])
-    assert visible_segment_indexes(page) == [0, 1, 2, 3], "清空时间范围后未恢复全部片段"
+    wait_for_visible_segments(page, [0, 1, 2])
+    assert visible_segment_indexes(page) == [0, 1, 2], "清空时间范围后未恢复全部片段"
 
     page.locator("#time-range-start").fill("8.1")
     page.locator("#time-range-end").fill("8.9")
@@ -164,8 +110,6 @@ def verify_time_range_export(page: Page, downloads: Path) -> None:
 
 
 def run() -> None:
-    if not RECORDING.is_file():
-        raise FileNotFoundError(f"找不到脱敏冒烟录音：{RECORDING}")
     try:
         from playwright.sync_api import sync_playwright
     except ImportError as error:
@@ -173,13 +117,12 @@ def run() -> None:
             "缺少 Playwright，请先在当前 Python 环境安装 browser-smoke 依赖。"
         ) from error
 
-    with wave.open(str(RECORDING), "rb") as audio:
-        audio_duration = audio.getnframes() / audio.getframerate()
-
     with tempfile.TemporaryDirectory(prefix="transcript-time-range-export-smoke-") as temporary:
         temp_dir = Path(temporary)
         data_dir = temp_dir / "meeting-data"
-        meeting_id = seed_meeting(data_dir, audio_duration)
+        data_dir.mkdir()
+        vtt_path = temp_dir / "time-range-regression.vtt"
+        vtt_path.write_text(VTT_CONTENT, encoding="utf-8")
         environment = os.environ.copy()
         environment["MTS_DATA_DIR"] = str(data_dir)
         port = unused_port()
@@ -216,7 +159,7 @@ def run() -> None:
             try:
                 wait_for_server(app, base_url)
                 page.goto(base_url, wait_until="networkidle")
-                select_meeting(page, meeting_id)
+                page.locator("#file-input").set_input_files(vtt_path)
                 verify_time_range_export(page, downloads)
                 if browser_errors:
                     raise AssertionError(
@@ -233,7 +176,7 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：时间范围 TXT 下载内容及无匹配导出提示均符合预期。")
+    print("通过：真实导入三段 VTT 后，1–6 秒 TXT 下载内容及无匹配提示均符合预期。")
 
 
 if __name__ == "__main__":

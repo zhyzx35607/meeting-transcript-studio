@@ -170,7 +170,7 @@ uv run --locked python scripts/smoke_speaker_summary.py
 
 该入口始终导出 TXT 转写内容，不会修改源录音，也不等同于“剪出这段原声”；后者用于生成音频摘录。
 
-按上文设置隔离环境并安装依赖后，可复用已有 Chromium 运行真实页面冒烟；脚本使用本地会议样例，检查筛选结果、下载文件中的时间戳与发言人、清空范围以及无匹配提示，不调用语音模型：
+按上文设置隔离环境并安装依赖后，可复用已有 Chromium 运行真实页面冒烟；脚本会通过工作台上传三段临时 VTT，按 Issue #72 的 `1`–`6` 秒范围筛选并下载，逐行核对 TXT 内容，再检查清空范围及无匹配提示，不调用语音模型：
 
 ```bash
 PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}" \
