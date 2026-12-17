@@ -1550,6 +1550,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             format_name = request.get("format")
             if format_name == "md":
                 format_name = "markdown"
+            action_items = []
             filter_request = any(
                 key in request for key in ("query", "speaker", "unlabeled")
             )
@@ -1627,7 +1628,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     extension = "md" if format_name == "markdown" else "txt"
                     speaker_filename = f"{safe_speaker}-transcript.{extension}"
             else:
-                record = self._load_record()
+                with self.server.transcript_lock:
+                    record = self._load_record()
+                    if format_name == "markdown":
+                        action_items = list_items(self._action_items_path())
                 segments = record["segments"]
                 if not segments:
                     segments = self._validated_segments(request.get("segments", []))
@@ -1643,6 +1647,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 if speaker_export and format_name == "markdown"
                 else render_export(export_content, format_name)
             )
+            if action_items:
+                content = f"{content.rstrip()}\n\n#{render_markdown(action_items)}"
             suffix = "md" if format_name == "markdown" else format_name
             filename = f"transcript.{suffix}"
             self.send_response(HTTPStatus.OK)

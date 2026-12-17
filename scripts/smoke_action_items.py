@@ -34,6 +34,7 @@ RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
 OFFLINE_RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
 SMOKE_ASSIGNEE = "行动项冒烟负责人"
 EDITED_ASSIGNEE = "会议行动项验证人"
+EDITED_DUE_DATE = "2026-12-22"
 OFFLINE_ACTION_TEXT = "参会者甲负责在2026年12月20日前提交预算方案。"
 
 
@@ -254,18 +255,22 @@ def add_generated_candidate(page: Page) -> dict[str, object]:
 def edit_saved_assignee(page: Page, item: dict[str, object]) -> dict[str, object]:
     row = page.locator("#action-items-list .action-item").filter(has_text=str(item["text"]))
     row.locator('[name="assignee"]').fill(EDITED_ASSIGNEE)
+    row.locator('[name="due_date"]').fill(EDITED_DUE_DATE)
     row.locator("[data-action-item-save]").click()
     page.wait_for_function(
         """async expected => {
           const response = await fetch('/api/action-items?status=all');
           const data = await response.json();
-          return data.items.length === 1 && data.items[0].assignee === expected;
+          return data.items.length === 1
+            && data.items[0].assignee === expected.assignee
+            && data.items[0].due_date === expected.due_date;
         }""",
-        arg=EDITED_ASSIGNEE,
+        arg={"assignee": EDITED_ASSIGNEE, "due_date": EDITED_DUE_DATE},
         timeout=30_000,
     )
     edited = action_items(page)[0]
     assert edited["assignee"] == EDITED_ASSIGNEE
+    assert edited["due_date"] == EDITED_DUE_DATE
     return edited
 
 
@@ -306,7 +311,7 @@ def mark_item_done(page: Page, item: dict[str, object]) -> dict[str, object]:
     completed = updated[0]
     assert str(completed["id"]) == item_id
     assert completed["status"] == "done"
-    for field in ("text", "assignee", "source_text", "segment_index", "start", "end"):
+    for field in ("text", "assignee", "due_date", "source_text", "segment_index", "start", "end"):
         assert completed[field] == item[field], f"标记完成后行动项字段发生变化：{field}"
     return completed
 
@@ -374,6 +379,7 @@ def verify_markdown_export(
     assert f"- [{checked}] {persisted_item['text']}" in markdown
     assert str(persisted_item["text"]) in markdown
     assert f"负责人：{persisted_item['assignee']}" in markdown
+    assert f"截止日期：{persisted_item['due_date']}" in markdown
     assert str(persisted_item["source_text"]) in markdown
     total_seconds = round(float(persisted_item["start"]))
     hours, remainder = divmod(total_seconds, 3_600)
@@ -385,6 +391,24 @@ def verify_markdown_export(
     assert f"{hours:02}:{minutes:02}:{seconds:02}" in markdown
 
 
+def verify_meeting_markdown_export(
+    page: Page, download_dir: Path, item: dict[str, object]
+) -> None:
+    with page.expect_download(timeout=30_000) as event:
+        page.locator("#export-markdown").click()
+    markdown_path = download_dir / "meeting-transcript.md"
+    event.value.save_as(markdown_path)
+    markdown = markdown_path.read_text(encoding="utf-8")
+    transcript, heading, action_items_markdown = markdown.partition("\n## 会议行动项\n")
+    assert heading, "完整会议 Markdown 没有包含行动项章节。"
+    assert str(item["source_text"]) in transcript, "完整会议 Markdown 丢失了转写原文。"
+    checked = "x" if item.get("status") == "done" else " "
+    assert f"- [{checked}] {item['text']}" in action_items_markdown
+    assert f"负责人：{item['assignee']}" in action_items_markdown
+    assert f"截止日期：{item['due_date']}" in action_items_markdown
+    assert str(item["source_text"]) in action_items_markdown
+
+
 def assert_restored_item(
     restored: dict[str, object], expected: dict[str, object]
 ) -> None:
@@ -393,6 +417,7 @@ def assert_restored_item(
         "id",
         "text",
         "assignee",
+        "due_date",
         "status",
         "source_text",
         "segment_index",
@@ -513,6 +538,7 @@ def run(offline: bool = True, evidence_dir: Path | None = None) -> None:
                 item = mark_item_done(page, item)
                 click_source_and_verify_audio(page, item)
                 verify_markdown_export(page, downloads, action_items_path, item)
+                verify_meeting_markdown_export(page, downloads, item)
                 if evidence_dir is not None:
                     page.screenshot(
                         path=evidence_dir / "meeting-before-restart.png", full_page=True
@@ -536,6 +562,7 @@ def run(offline: bool = True, evidence_dir: Path | None = None) -> None:
                 assert_restored_item(restored, item)
                 click_source_and_verify_audio(page, restored)
                 verify_markdown_export(page, downloads, action_items_path, restored)
+                verify_meeting_markdown_export(page, downloads, restored)
                 if evidence_dir is not None:
                     page.screenshot(
                         path=evidence_dir / "meeting-after-restart.png", full_page=True
@@ -572,13 +599,13 @@ def run(offline: bool = True, evidence_dir: Path | None = None) -> None:
 
     if offline:
         print(
-            "通过：脱敏离线浏览器冒烟、候选生成、编辑负责人、标记完成、"
-            "重启保留、来源音频跳转播放及持久化 Markdown 导出断言。"
+            "通过：脱敏离线浏览器冒烟、候选生成、编辑负责人和截止日期、标记完成、"
+            "重启保留、来源音频跳转播放、独立行动项及完整会议 Markdown 导出断言。"
         )
     else:
         print(
-            "通过：真实录音转写、生成候选、修改负责人、标记完成、"
-            "重启恢复、回听来源片段及持久化 Markdown 导出断言。"
+            "通过：真实录音转写、生成候选、修改负责人和截止日期、标记完成、"
+            "重启恢复、回听来源片段、独立行动项及完整会议 Markdown 导出断言。"
         )
 
 
