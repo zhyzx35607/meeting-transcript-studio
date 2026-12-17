@@ -4322,6 +4322,13 @@ async function exportSpeakerTranscript() {
     updateSpeakerExportControls(true);
     return;
   }
+  if (!segmentList.querySelector('.segment:not([hidden])')) {
+    setSpeakerExportStatus(
+      '没有找到符合筛选条件的转写片段，请检查关键词和筛选条件后重试',
+      true,
+    );
+    return;
+  }
 
   const exportContext = { filterValue, query, speaker, unlabeled };
   const contextLabel = [
