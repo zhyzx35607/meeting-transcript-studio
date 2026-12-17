@@ -65,6 +65,7 @@ from .decision_log import (
     rename_speaker_references as rename_decision_speakers,
 )
 from .exporters import render_bilingual_subtitles, render_export, render_speaker_markdown
+from .follow_up_draft import render_follow_up_draft
 from .minutes_export import render_minutes_pdf
 from .selected_audio_clips import (
     SelectedAudioClipError,
@@ -482,6 +483,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 },
             )
             return
+        if path == "/api/follow-up-draft":
+            self._follow_up_draft()
+            return
         if path == "/api/topic-chapters":
             self._topic_chapters()
             return
@@ -602,6 +606,22 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
 
     def _action_items_path(self) -> Path:
         return self.server.transcript_path.with_name("action_items.json")
+
+    def _follow_up_draft(self) -> None:
+        try:
+            with self.server.transcript_lock:
+                record = self._load_record()
+                items = list_items(self._action_items_path())
+            self._send_json(
+                HTTPStatus.OK,
+                {"draft": render_follow_up_draft(record, items)},
+            )
+        except (TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"生成跟进邮件草稿失败：{error}")
+        except OSError as error:
+            self._send_error(
+                HTTPStatus.INTERNAL_SERVER_ERROR, f"读取跟进邮件草稿失败：{error}"
+            )
 
     def _decisions_path(self) -> Path:
         return self.server.transcript_path.with_name("decisions.json")
