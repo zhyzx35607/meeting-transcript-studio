@@ -21,7 +21,6 @@ from typing import BinaryIO
 
 from playwright.sync_api import Page, sync_playwright
 
-
 ROOT = Path(__file__).resolve().parents[1]
 ORIGINAL_TEXT = "请由项目组确认百川引擎的上线时间。"
 CORRECTED_TEXT = "请由项目组确认星河引擎的上线时间。"
@@ -151,9 +150,15 @@ def assert_metadata_unchanged(
     )
 
 
-def check_browser(page: Page, console_errors: list[str], page_errors: list[str]) -> None:
+def check_browser(
+    page: Page,
+    console_errors: list[str],
+    page_errors: list[str],
+    http_errors: list[str],
+) -> None:
     assert not console_errors, f"浏览器控制台出现错误：{console_errors}"
     assert not page_errors, f"页面脚本出现异常：{page_errors}"
+    assert not http_errors, f"浏览器请求出现失败响应：{http_errors}"
 
 
 def run() -> Path:
@@ -197,24 +202,37 @@ def run() -> Path:
 
             console_errors: list[str] = []
             page_errors: list[str] = []
+            http_errors: list[str] = []
+            expected_failure_console_errors: list[str] = []
+            expected_failure_responses: list[tuple[int, str]] = []
+            expected_failure_active = {"value": False}
+
+            def record_console_error(message: object) -> None:
+                if message.type != "error":
+                    return
+                if expected_failure_active["value"]:
+                    expected_failure_console_errors.append(message.text)
+                else:
+                    console_errors.append(message.text)
+
+            def record_response(response: object) -> None:
+                if response.status < 400:
+                    return
+                if (
+                    expected_failure_active["value"]
+                    and response.status == 400
+                    and response.url == f"{base_url}/api/transcript/save"
+                ):
+                    expected_failure_responses.append((response.status, response.url))
+                else:
+                    http_errors.append(f"HTTP {response.status}: {response.url}")
+
             with sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
                 page = browser.new_page(accept_downloads=True, viewport={"width": 1440, "height": 1100})
-                page.on(
-                    "console",
-                    lambda message: console_errors.append(message.text)
-                    if message.type == "error"
-                    else None,
-                )
+                page.on("console", record_console_error)
                 page.on("pageerror", lambda error: page_errors.append(str(error)))
-                page.on(
-                    "response",
-                    lambda response: page_errors.append(
-                        f"HTTP {response.status}: {response.url}"
-                    )
-                    if response.status >= 500
-                    else None,
-                )
+                page.on("response", record_response)
                 page.goto(base_url, wait_until="networkidle")
                 page.locator("#segment-list .segment").nth(0).wait_for()
                 assert page.locator("#segment-list .segment").count() == 2
@@ -226,6 +244,23 @@ def run() -> Path:
                 first_segment.get_by_role("button", name="取消").click()
                 assert first_segment.locator(".segment-text").inner_text() == ORIGINAL_TEXT
                 assert get_json(base_url, "/api/transcript")["segments"] == SAMPLE_SEGMENTS
+                page.reload(wait_until="networkidle")
+                first_segment = page.locator("#segment-list .segment").nth(0)
+                assert first_segment.locator(".segment-editor").count() == 0
+                assert first_segment.locator(".segment-text").inner_text() == ORIGINAL_TEXT
+
+                first_segment.get_by_role("button", name="校对").click()
+                first_segment.locator(".segment-editor").fill("刷新后可恢复的草稿")
+                page.reload(wait_until="networkidle")
+                first_segment = page.locator("#segment-list .segment").nth(0)
+                assert first_segment.locator(".segment-editor").input_value() == "刷新后可恢复的草稿"
+                assert get_json(base_url, "/api/transcript")["segments"] == SAMPLE_SEGMENTS
+                first_segment.get_by_role("button", name="取消").click()
+                assert first_segment.locator(".segment-text").inner_text() == ORIGINAL_TEXT
+                page.reload(wait_until="networkidle")
+                first_segment = page.locator("#segment-list .segment").nth(0)
+                assert first_segment.locator(".segment-editor").count() == 0
+                assert first_segment.locator(".segment-text").inner_text() == ORIGINAL_TEXT
 
                 first_segment = page.locator("#segment-list .segment").nth(0)
                 first_segment.get_by_role("button", name="校对").click()
@@ -240,8 +275,19 @@ def run() -> Path:
                         body=json.dumps({"detail": "模拟保存失败"}, ensure_ascii=False),
                     ),
                 )
+                expected_failure_active["value"] = True
                 first_segment.get_by_role("button", name="保存").click()
                 first_segment.locator(".segment-save-error[role=alert]").wait_for()
+                expected_failure_active["value"] = False
+                assert expected_failure_responses == [
+                    (400, f"{base_url}/api/transcript/save")
+                ], f"预期保存失败场景应产生一次转录保存 HTTP 400：{expected_failure_responses}"
+                assert len(expected_failure_console_errors) == 1 and "400" in (
+                    expected_failure_console_errors[0]
+                ), (
+                    "预期保存失败场景应产生一条对应的浏览器资源错误："
+                    f"{expected_failure_console_errors}"
+                )
                 assert editor.input_value() == "保存失败时保留的草稿"
                 assert first_segment.locator(".segment-text").count() == 0
                 assert get_json(base_url, "/api/transcript")["segments"] == SAMPLE_SEGMENTS
@@ -281,7 +327,7 @@ def run() -> Path:
 
                 screenshot_path = artifacts_dir / "校对后会议详情.png"
                 page.screenshot(path=str(screenshot_path), full_page=True)
-                check_browser(page, console_errors, page_errors)
+                check_browser(page, console_errors, page_errors, http_errors)
                 browser.close()
 
             after_restart = get_json(base_url, "/api/transcript")["segments"]

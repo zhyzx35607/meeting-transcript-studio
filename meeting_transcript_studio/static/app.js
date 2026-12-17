@@ -1784,6 +1784,8 @@ segmentList.addEventListener('input', (event) => {
     segment.textDraft = event.target.value;
     delete segment.textSaveError;
     row.querySelector('.segment-save-error')?.remove();
+    saveTranscriptDraft(segment);
+    invalidateReplacementPreview();
     return;
   }
   if (field === 'translation') segment.translation = event.target.value;
@@ -1996,7 +1998,7 @@ segmentList.addEventListener('click', async (event) => {
   } else if (button.dataset.action === 'seek') {
     seekTo(segment.start);
   } else if (button.dataset.action === 'edit') {
-    segment.textDraft = segment.text;
+    if (segment.textDraft === undefined) segment.textDraft = segment.text;
     delete segment.textSaveError;
     segment.editing = true;
     renderSegments();
@@ -2008,6 +2010,7 @@ segmentList.addEventListener('click', async (event) => {
     if (text === segment.text) {
       segment.editing = false;
       delete segment.textDraft;
+      removeTranscriptDraft(index);
       delete segment.textSaveError;
       renderSegments();
       return;
@@ -2038,6 +2041,7 @@ segmentList.addEventListener('click', async (event) => {
     if (segment.textSaving) return;
     segment.editing = false;
     delete segment.textDraft;
+    removeTranscriptDraft(index);
     delete segment.textSaveError;
     renderSegments();
   } else if (button.dataset.action === 'edit-translation') {
@@ -3518,7 +3522,7 @@ async function applyReplacements() {
       || previewId !== previewRequestId
     ) return;
     if (!Array.isArray(result.segments)) throw new Error('服务未返回修订后的会议记录。');
-    replaceCurrentSegments(result.segments);
+    replaceCurrentSegments(result.segments, { restoreDrafts: true });
     const replaced = Number(result.replaced ?? selected.length);
     undoButton.disabled = replaced === 0;
     invalidateReplacementPreview();
@@ -3544,7 +3548,7 @@ async function undoReplacements() {
       setStatus('没有可撤销的修正。');
       return;
     }
-    replaceCurrentSegments(result.segments);
+    replaceCurrentSegments(result.segments, { restoreDrafts: true });
     undoButton.disabled = true;
     invalidateReplacementPreview();
     renderSegments();
@@ -3556,12 +3560,13 @@ async function undoReplacements() {
   }
 }
 
-function replaceCurrentSegments(receivedSegments) {
+function replaceCurrentSegments(receivedSegments, { restoreDrafts = false } = {}) {
   invalidateQuotePreview();
   invalidateSpeakerMergePreview();
   invalidateSpeakerStats();
   selectedQuoteSegments.clear();
   selectedTranslationSegments.clear();
+  if (!restoreDrafts) writeTranscriptDrafts([]);
   segments.splice(0, segments.length, ...receivedSegments.map((segment) => ({
     start: Number(segment.start ?? 0),
     end: Number(segment.end ?? segment.start ?? 0),
@@ -3573,6 +3578,7 @@ function replaceCurrentSegments(receivedSegments) {
   })));
   mergeSpeakerNames(speakers);
   selectedSpeakerSegments.clear();
+  if (restoreDrafts) restoreTranscriptDrafts();
 }
 
 async function getJson(path) {
@@ -3794,7 +3800,7 @@ async function restoreTranscript() {
     else clearSavedPlayer();
     restoreSpeakerColors(result.speaker_colors);
     speakers.splice(0, speakers.length, ...(Array.isArray(result.speakers) ? result.speakers : []));
-    replaceCurrentSegments(result.segments);
+    replaceCurrentSegments(result.segments, { restoreDrafts: true });
     speakerStats = Array.isArray(result.speaker_stats) ? result.speaker_stats : null;
     undoButton.disabled = result.can_undo !== true;
     transcriptCard.hidden = !segments.length;
@@ -3854,15 +3860,111 @@ function scheduleSave() {
   }, 300);
 }
 
-function transcriptSavePayload() {
-  const snapshot = segments.map(({ start, end, text, speaker, translation, translation_language }) => ({
-    start, end, text, speaker, translation: translation || '', translation_language: translation_language || '',
-  }));
+function transcriptDraftStorageKey(meetingId = activeMeetingId) {
+  return meetingId ? `meeting-transcript-studio:drafts:${meetingId}` : null;
+}
+
+function readTranscriptDrafts() {
+  const key = transcriptDraftStorageKey();
+  if (!key) return [];
+  try {
+    const drafts = JSON.parse(localStorage.getItem(key) || '[]');
+    return Array.isArray(drafts) ? drafts : [];
+  } catch {
+    return [];
+  }
+}
+
+function writeTranscriptDrafts(drafts) {
+  const key = transcriptDraftStorageKey();
+  if (!key) return;
+  try {
+    if (drafts.length) localStorage.setItem(key, JSON.stringify(drafts));
+    else localStorage.removeItem(key);
+  } catch {}
+}
+
+function transcriptDraftMatchesSegment(draft, segment, index) {
+  return draft.index === index
+    && draft.start === segment.start
+    && draft.end === segment.end
+    && draft.speaker === segment.speaker
+    && draft.originalText === segment.text
+    && typeof draft.text === 'string';
+}
+
+function saveTranscriptDraft(segment) {
+  const index = segments.indexOf(segment);
+  if (index < 0) return;
+  const drafts = readTranscriptDrafts().filter((draft) => draft.index !== index);
+  if (segment.textDraft !== segment.text) {
+    drafts.push({
+      index,
+      start: segment.start,
+      end: segment.end,
+      speaker: segment.speaker,
+      originalText: segment.text,
+      text: segment.textDraft,
+    });
+  }
+  writeTranscriptDrafts(drafts);
+}
+
+function removeTranscriptDraft(index) {
+  if (index < 0) return;
+  writeTranscriptDrafts(readTranscriptDrafts().filter((draft) => draft.index !== index));
+}
+
+function restoreTranscriptDrafts() {
+  const drafts = readTranscriptDrafts();
+  const validDrafts = [];
+  for (const draft of drafts) {
+    const segment = Number.isInteger(draft.index) ? segments[draft.index] : null;
+    if (!segment || !transcriptDraftMatchesSegment(draft, segment, draft.index)) continue;
+    segment.textDraft = draft.text;
+    segment.editing = true;
+    validDrafts.push(draft);
+  }
+  writeTranscriptDrafts(validDrafts);
+}
+
+function transcriptSaveSnapshot(includeDrafts = false) {
+  const savedDrafts = [];
+  const snapshot = segments.map((segment, index) => {
+    const text = includeDrafts ? segment.textDraft ?? segment.text : segment.text;
+    if (includeDrafts && segment.textDraft !== undefined) {
+      savedDrafts.push({ segment, index, text });
+    }
+    return {
+      start: segment.start,
+      end: segment.end,
+      text,
+      speaker: segment.speaker,
+      translation: segment.translation || '',
+      translation_language: segment.translation_language || '',
+    };
+  });
   return {
-    segments: snapshot,
-    speakers: [...speakers],
-    speaker_colors: { ...speakerColors },
+    payload: {
+      segments: snapshot,
+      speakers: [...speakers],
+      speaker_colors: { ...speakerColors },
+    },
+    savedDrafts,
   };
+}
+
+function reconcileSavedTranscriptDrafts(savedDrafts) {
+  for (const { segment, index, text } of savedDrafts) {
+    if (segments[index] !== segment) continue;
+    segment.text = text;
+    if (segment.textDraft === text) {
+      delete segment.textDraft;
+      removeTranscriptDraft(index);
+    } else if (segment.textDraft !== undefined) {
+      saveTranscriptDraft(segment);
+    }
+  }
 }
 
 function flushPendingTranscriptSave() {
@@ -3870,7 +3972,7 @@ function flushPendingTranscriptSave() {
   saveTimer = null;
   if (savedTranscriptRevision >= transcriptRevision) return;
 
-  const body = JSON.stringify(transcriptSavePayload());
+  const body = JSON.stringify(transcriptSaveSnapshot().payload);
   try {
     if (navigator.sendBeacon?.(
       '/api/transcript/save',
@@ -3888,13 +3990,14 @@ function flushPendingTranscriptSave() {
 
 window.addEventListener('pagehide', flushPendingTranscriptSave);
 
-function saveTranscript() {
+function saveTranscript({ includeDrafts = false } = {}) {
   clearTimeout(saveTimer);
   saveTimer = null;
   const request = saveQueue.catch(() => {}).then(async () => {
     const revision = transcriptRevision;
-    const payload = transcriptSavePayload();
+    const { payload, savedDrafts } = transcriptSaveSnapshot(includeDrafts);
     const result = await postJson('/api/transcript/save', payload);
+    if (includeDrafts) reconcileSavedTranscriptDrafts(savedDrafts);
     savedTranscriptRevision = Math.max(savedTranscriptRevision, revision);
     if (result.topic_chapters_invalidated && !chaptersDirty) await loadTopicChapters();
     return revision;
@@ -3911,10 +4014,16 @@ function saveTranscriptText(segment, text) {
     const index = segments.indexOf(segment);
     if (index < 0) throw new Error('段落已发生变化，请刷新后重试。');
     const revision = transcriptRevision;
-    const payload = transcriptSavePayload();
+    const payload = transcriptSaveSnapshot().payload;
     payload.segments[index].text = text;
     const result = await postJson('/api/transcript/save', payload);
     segment.text = text;
+    if (segment.textDraft === text) {
+      delete segment.textDraft;
+      removeTranscriptDraft(index);
+    } else if (segment.textDraft !== undefined) {
+      saveTranscriptDraft(segment);
+    }
     savedTranscriptRevision = Math.max(savedTranscriptRevision, revision);
     if (result.topic_chapters_invalidated && !chaptersDirty) await loadTopicChapters();
     return revision;
@@ -3926,7 +4035,7 @@ function saveTranscriptText(segment, text) {
 async function saveCurrentTranscript() {
   let savedRevision;
   do {
-    savedRevision = await saveTranscript();
+    savedRevision = await saveTranscript({ includeDrafts: true });
   } while (savedRevision !== transcriptRevision);
 }
 
