@@ -152,6 +152,8 @@ let quotePreview = null;
 let activePlayer = audioPlayer;
 let activePlaybackIndex = -1;
 let activePlaybackRow = null;
+let focusedTranscriptRow = null;
+let transcriptFocusTimer = null;
 let searchMatches = [];
 let allSearchMatches = [];
 let activeSearchIndex = -1;
@@ -3114,6 +3116,11 @@ function renderSearchResults(count) {
     button.dataset.resultIndex = String(index);
     const timestamp = document.createElement('time');
     timestamp.textContent = formatTimestamp(result.start);
+    if (!isValidTimestamp(result.start)) {
+      timestamp.classList.add('is-unavailable');
+      timestamp.setAttribute('aria-label', '无可用时间戳');
+      timestamp.title = result.timestamp_message || '该命中片段无法跳转播放';
+    }
     const context = document.createElement('span');
     appendContextMarkup(context, result.context || result.text || '');
     button.append(timestamp, context);
@@ -3165,7 +3172,7 @@ function focusTranscriptSegment(index) {
     speakerFilter.value = 'all';
     scheduleSearch();
   }
-  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  focusTranscriptRow(target);
   return Boolean(target);
 }
 
@@ -3188,7 +3195,20 @@ function focusTranscriptAt(time) {
     speakerFilter.value = 'all';
     scheduleSearch();
   }
-  target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  focusTranscriptRow(target);
+}
+
+function focusTranscriptRow(row) {
+  if (!row) return;
+  clearTimeout(transcriptFocusTimer);
+  focusedTranscriptRow?.classList.remove('is-targeted');
+  focusedTranscriptRow = row;
+  row.classList.add('is-targeted');
+  row.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  transcriptFocusTimer = setTimeout(() => {
+    row.classList.remove('is-targeted');
+    if (focusedTranscriptRow === row) focusedTranscriptRow = null;
+  }, 2600);
 }
 
 function clearPlaybackLocation() {
@@ -3633,6 +3653,11 @@ function renderMeetingSearchResults(count) {
     const time = document.createElement('time');
     time.className = 'meeting-search-result-time';
     time.textContent = formatTimestamp(result.start);
+    if (!isValidTimestamp(result.start)) {
+      time.classList.add('is-unavailable');
+      time.setAttribute('aria-label', '无可用时间戳');
+      time.title = result.timestamp_message || '该命中片段无法跳转播放';
+    }
     heading.append(meeting, date, time);
     const context = document.createElement('span');
     context.className = 'meeting-search-result-context';
