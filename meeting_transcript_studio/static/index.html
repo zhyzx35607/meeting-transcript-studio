@@ -351,45 +351,6 @@
           </div>
           <div class="decision-list" id="decision-list" aria-live="polite"></div>
         </section>
-        <section class="action-items-panel" aria-labelledby="action-items-title">
-          <div class="action-items-heading">
-            <div>
-              <h3 id="action-items-title">会议行动项</h3>
-              <p>从转写中划选一句后点击“添加行动项”，也可以直接添加整段。</p>
-            </div>
-            <div class="action-items-tools">
-              <button class="button button-dark" id="action-items-suggest" type="button">从转写生成候选</button>
-              <label for="action-items-filter">状态</label>
-              <select id="action-items-filter" aria-label="按完成状态筛选行动项">
-                <option value="all">全部</option>
-                <option value="open">未完成</option>
-                <option value="done">已完成</option>
-              </select>
-              <label for="action-items-assignee-filter">负责人</label>
-              <select id="action-items-assignee-filter" aria-label="按负责人筛选行动项">
-                <option value="all">全部负责人</option>
-                <option value="">未分配</option>
-              </select>
-              <label for="action-items-due-date-filter">截止日期</label>
-              <input id="action-items-due-date-filter" type="date" aria-label="按截止日期筛选行动项" />
-              <a class="button button-outline" id="action-items-export-markdown" href="/api/action-items/export?format=markdown" download>导出 Markdown</a>
-              <a class="button button-outline" id="action-items-export-csv" href="/api/action-items/export?format=csv" download>导出 CSV</a>
-              <a class="button button-outline" id="action-items-export-ics" href="/api/action-items/export?format=ics" download>导出日历 .ics</a>
-              <span id="action-items-export-status" role="status" aria-live="polite" hidden></span>
-            </div>
-          </div>
-          <div class="action-item-candidates" id="action-item-candidates" hidden>
-            <div class="action-item-candidates-heading">
-              <p id="action-item-candidates-status" aria-live="polite">请核对事项、负责人和截止日期，再添加到清单。</p>
-              <div>
-                <button class="button button-outline" id="action-item-candidates-add" type="button">添加所选</button>
-                <button class="button button-outline" id="action-item-candidates-clear" type="button">清除候选</button>
-              </div>
-            </div>
-            <div class="action-item-candidates-list" id="action-item-candidates-list"></div>
-          </div>
-          <div class="action-items-list" id="action-items-list" aria-live="polite"></div>
-        </section>
         <div class="search-results" id="search-results" aria-label="搜索结果" hidden></div>
         <section class="correction-panel" aria-labelledby="correction-title">
           <div class="correction-heading">
@@ -442,6 +403,46 @@
         <div class="empty-search" id="empty-search" hidden>没有找到匹配内容</div>
           </div>
         </div>
+      </section>
+
+      <section class="action-items-panel" aria-labelledby="action-items-title">
+        <div class="action-items-heading">
+          <div>
+            <h3 id="action-items-title">会议行动项</h3>
+            <p>从转写中划选一句后点击“添加行动项”，也可以直接添加整段。</p>
+          </div>
+          <div class="action-items-tools">
+            <button class="button button-dark" id="action-items-suggest" type="button">从转写生成候选</button>
+            <label for="action-items-filter">状态</label>
+            <select id="action-items-filter" aria-label="按完成状态筛选行动项">
+              <option value="all">全部</option>
+              <option value="open">未完成</option>
+              <option value="done">已完成</option>
+            </select>
+            <label for="action-items-assignee-filter">负责人</label>
+            <select id="action-items-assignee-filter" aria-label="按负责人筛选行动项">
+              <option value="all">全部负责人</option>
+              <option value="">未分配</option>
+            </select>
+            <label for="action-items-due-date-filter">截止日期</label>
+            <input id="action-items-due-date-filter" type="date" aria-label="按截止日期筛选行动项" />
+            <a class="button button-outline" id="action-items-export-markdown" href="/api/action-items/export?format=markdown" download>导出 Markdown</a>
+            <a class="button button-outline" id="action-items-export-csv" href="/api/action-items/export?format=csv" download>导出 CSV</a>
+            <a class="button button-outline" id="action-items-export-ics" href="/api/action-items/export?format=ics" download>导出日历 .ics</a>
+            <span id="action-items-export-status" role="status" aria-live="polite" hidden></span>
+          </div>
+        </div>
+        <div class="action-item-candidates" id="action-item-candidates" hidden>
+          <div class="action-item-candidates-heading">
+            <p id="action-item-candidates-status" aria-live="polite">请核对事项、负责人和截止日期，再添加到清单。</p>
+            <div>
+              <button class="button button-outline" id="action-item-candidates-add" type="button">添加所选</button>
+              <button class="button button-outline" id="action-item-candidates-clear" type="button">清除候选</button>
+            </div>
+          </div>
+          <div class="action-item-candidates-list" id="action-item-candidates-list"></div>
+        </div>
+        <div class="action-items-list" id="action-items-list" aria-live="polite"></div>
       </section>
 
       <div class="status" id="status" role="status" aria-live="polite"></div>
