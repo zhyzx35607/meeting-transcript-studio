@@ -1635,7 +1635,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 raise ValueError("请提供转写片段和有效的导出格式")
             export_content = (
                 {**record, "segments": segments}
-                if not speaker_export and format_name == "html"
+                if not speaker_export and format_name in {"html", "markdown"}
                 else segments
             )
             content = (

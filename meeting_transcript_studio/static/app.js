@@ -74,6 +74,7 @@ const minutesPreviewSummary = document.querySelector('#minutes-preview-summary')
 const minutesPreviewTranscriptSection = document.querySelector('#minutes-preview-transcript-section');
 const minutesPreviewSegments = document.querySelector('#minutes-preview-segments');
 const exportFormat = document.querySelector('#export-format');
+const markdownExportButton = document.querySelector('#export-markdown');
 const translationSourceLanguage = document.querySelector('#translation-source-language');
 const translationLanguage = document.querySelector('#translation-language');
 const translationSelectionCount = document.querySelector('#translation-selection-count');
@@ -3883,7 +3884,8 @@ document.querySelector('#copy-all').addEventListener('click', async () => {
   setStatus('已复制全部会议记录。');
 });
 
-document.querySelector('.export-button').addEventListener('click', exportTranscript);
+document.querySelector('.export-button').addEventListener('click', () => exportTranscript());
+markdownExportButton.addEventListener('click', () => exportTranscript('md'));
 speakerExportButton.addEventListener('click', exportSpeakerTranscript);
 
 chapterList.addEventListener('click', (event) => {
@@ -4149,7 +4151,7 @@ async function exportSpeakerTranscript() {
   }
 }
 
-async function exportTranscript() {
+async function exportTranscript(format = exportFormat.value) {
   if (!segments.length) {
     setStatus('当前没有可导出的会议记录。', true);
     return;
@@ -4159,7 +4161,7 @@ async function exportTranscript() {
     const response = await fetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ segments, format: exportFormat.value }),
+      body: JSON.stringify({ segments, format }),
     });
     if (!response.ok) {
       const result = await response.json();
@@ -4169,10 +4171,14 @@ async function exportTranscript() {
     const url = URL.createObjectURL(blob);
     const download = document.createElement('a');
     download.href = url;
-    download.download = `会议记录.${exportFormat.value}`;
+    const extension = format === 'markdown' || format === 'md' ? 'md' : format;
+    download.download = `会议记录.${extension}`;
     download.click();
     URL.revokeObjectURL(url);
-    setStatus(`已导出 ${exportFormat.options[exportFormat.selectedIndex].text}。`);
+    const formatLabel = extension === 'md'
+      ? 'Markdown'
+      : exportFormat.options[exportFormat.selectedIndex].text;
+    setStatus(`已导出 ${formatLabel}。`);
   } catch (error) {
     setStatus(error.message || '导出失败，请重试。', true);
   }

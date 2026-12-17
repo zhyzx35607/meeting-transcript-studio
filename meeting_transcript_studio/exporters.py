@@ -31,8 +31,11 @@ def _document_line(segment: Mapping[str, object]) -> str:
     return f"{speaker}：{text}"
 
 
-def _markdown(segments: Iterable[Mapping[str, object]]) -> str:
-    lines = ["# 会议转写", ""]
+def _markdown(
+    segments: Iterable[Mapping[str, object]], meeting_name: str = "会议转写"
+) -> str:
+    title = " ".join(meeting_name.split()) or "会议转写"
+    lines = [f"# {title}", ""]
     for segment in segments:
         start = _timestamp(float(segment.get("start", 0)), ":")
         end = _timestamp(float(segment.get("end", 0)), ":")
@@ -298,11 +301,16 @@ def render_export(
     """返回指定格式的 UTF-8 文本内容。"""
     if format_name == "html":
         return render_offline_html(segments)
+    meeting_name = None
     if isinstance(segments, Mapping):
+        meeting_name = segments.get("meeting_name")
         segments = segments.get("segments", [])
     segment_list = list(segments)
     if format_name == "markdown":
-        return _markdown(segment_list)
+        return _markdown(
+            segment_list,
+            meeting_name.strip() if isinstance(meeting_name, str) and meeting_name.strip() else "会议转写",
+        )
     if format_name == "txt":
         return _text(segment_list)
     if format_name == "srt":
