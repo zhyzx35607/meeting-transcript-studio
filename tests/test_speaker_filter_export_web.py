@@ -332,7 +332,7 @@ def test_markdown_export_filters_by_query_without_speaker_filter(tmp_path: Path)
         )
 
     assert content == (
-        "# 会议转写\n\n"
+        "# 产品评审\n\n"
         "**00:00:01:500–00:00:03:000** 林然：预算下周复核。\n\n"
         "**00:00:07:125–00:00:07:875** 周宁：预算仍需确认。\n"
     )
