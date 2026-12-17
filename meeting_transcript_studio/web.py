@@ -333,10 +333,16 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     record = json.loads(transcript_path.read_text(encoding="utf-8"))
                 if isinstance(record, list):
                     segments = self._searchable_segments(record)
+                    speakers: list[str] = []
                     meeting_name = "未命名会议"
                     meeting_date = date.today().isoformat()
                 elif isinstance(record, dict):
                     segments = self._searchable_segments(record.get("segments", []))
+                    saved_speakers = record.get("speakers", [])
+                    speakers = list_speakers(
+                        segments,
+                        saved_speakers if isinstance(saved_speakers, list) else [],
+                    )
                     meeting_name = record.get("meeting_name", "未命名会议")
                     meeting_date = self._record_meeting_date(record.get("meeting_date"))
                 else:
@@ -345,6 +351,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     {
                         "id": meeting_id,
                         "segments": segments,
+                        "speakers": speakers,
                         "meeting_name": meeting_name,
                         "meeting_date": meeting_date,
                     }
@@ -373,6 +380,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "id": record["id"],
                     "meeting_name": record["meeting_name"],
                     "meeting_date": record["meeting_date"],
+                    "speakers": record["speakers"],
                 }
                 for record in self._meeting_records()
             ]
@@ -403,6 +411,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             meeting_id = request.get("meeting_id")
             date_from = request.get("date_from")
             date_to = request.get("date_to")
+            speaker = request.get("speaker")
             if not isinstance(query, str):
                 raise TypeError("请提供搜索关键词")
             if meeting_id is not None and not isinstance(meeting_id, str):
@@ -411,12 +420,15 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 raise TypeError("开始日期格式无效")
             if date_to is not None and not isinstance(date_to, str):
                 raise TypeError("结束日期格式无效")
+            if speaker is not None and not isinstance(speaker, str):
+                raise TypeError("发言人筛选格式无效")
             result = search_meetings(
                 self._meeting_records(),
                 query,
                 meeting_id=meeting_id,
                 date_from=date_from,
                 date_to=date_to,
+                speaker=speaker,
             )
             self._send_json(HTTPStatus.OK, result)
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:

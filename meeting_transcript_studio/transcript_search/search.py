@@ -135,11 +135,14 @@ def search_meetings(
     date_from: str | None = None,
     date_to: str | None = None,
     meeting_id: str | None = None,
+    speaker: str | None = None,
     context_chars: int = 48,
 ) -> dict[str, object]:
     """跨会议搜索片段，并返回可直接定位的会议、片段和命中信息。"""
     if not isinstance(query, str):
         raise TypeError("搜索关键词必须是字符串")
+    if speaker is not None and not isinstance(speaker, str):
+        raise TypeError("发言人筛选必须是字符串")
     start_date = _date_filter(date_from, "开始日期")
     end_date = _date_filter(date_to, "结束日期")
     if start_date is not None and end_date is not None and start_date > end_date:
@@ -168,7 +171,10 @@ def search_meetings(
                 continue
 
         meeting_results = search_transcript(
-            meeting.get("segments", []), query, context_chars=context_chars
+            meeting.get("segments", []),
+            query,
+            context_chars=context_chars,
+            speaker=speaker,
         )["results"]
         for result in meeting_results:
             meeting_result = dict(result)

@@ -208,6 +208,26 @@ def test_cross_meeting_search_filters_by_inclusive_date_and_meeting() -> None:
     assert selected["count"] == 1
     assert selected["results"][0]["meeting_id"] == "b2"
 
+
+def test_cross_meeting_search_filters_by_speaker() -> None:
+    meetings = [
+        {
+            "id": "a1",
+            "segments": [
+                {"speaker": "林然", "text": "讨论 Aurora。"},
+                {"speaker": "周宁", "text": "确认 Aurora。"},
+            ],
+        },
+        {"id": "b2", "segments": [{"speaker": "周宁", "text": "发布 Aurora。"}]},
+    ]
+
+    result = search_meetings(meetings, "Aurora", speaker="周宁")
+
+    assert result["count"] == 2
+    assert [hit["meeting_id"] for hit in result["results"]] == ["a1", "b2"]
+    assert all(hit["speaker"] == "周宁" for hit in result["results"])
+
+
 def test_cross_meeting_search_uses_latest_segments_and_validates_date_range() -> None:
     meeting = {
         "id": "m1",

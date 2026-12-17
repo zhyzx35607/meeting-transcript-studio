@@ -195,6 +195,10 @@ def test_cross_meeting_search_includes_segments_without_valid_timestamps(tmp_pat
     with _serve_meetings(tmp_path) as (base_url, opener):
         meetings = _request_json(opener, f"{base_url}/api/meetings")
         assert [meeting["id"] for meeting in meetings["meetings"]] == list(meeting_ids)
+        assert [meeting["speakers"] for meeting in meetings["meetings"]] == [
+            ["林然"],
+            ["周宁"],
+        ]
 
         search = _request_json(opener, f"{base_url}/api/search/all", {"query": "时间"})
         assert search["count"] == 2
@@ -202,3 +206,36 @@ def test_cross_meeting_search_includes_segments_without_valid_timestamps(tmp_pat
         assert all(result["start"] is None for result in search["results"])
         assert all(result["timestamp_available"] is False for result in search["results"])
         assert all(result["timestamp_message"] for result in search["results"])
+
+
+def test_cross_meeting_search_api_filters_by_speaker(tmp_path: Path) -> None:
+    meetings = (
+        ("e" * 32, "林然", "林然讨论 Aurora。"),
+        ("f" * 32, "周宁", "周宁确认 Aurora。"),
+    )
+    for meeting_id, speaker, text in meetings:
+        meeting_dir = tmp_path / "meetings" / meeting_id
+        meeting_dir.mkdir(parents=True)
+        (meeting_dir / "transcript.json").write_text(
+            json.dumps(
+                {
+                    "segments": [{"start": 1, "end": 2, "speaker": speaker, "text": text}],
+                    "speakers": [speaker],
+                    "meeting_name": "会议",
+                    "meeting_date": "2026-04-10",
+                },
+                ensure_ascii=False,
+            ),
+            encoding="utf-8",
+        )
+
+    with _serve_meetings(tmp_path) as (base_url, opener):
+        result = _request_json(
+            opener,
+            f"{base_url}/api/search/all",
+            {"query": "Aurora", "speaker": "周宁"},
+        )
+
+    assert result["count"] == 1
+    assert result["results"][0]["meeting_id"] == meetings[1][0]
+    assert result["results"][0]["speaker"] == "周宁"
