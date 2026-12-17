@@ -121,6 +121,57 @@ def test_speaker_labels_survive_restart_and_export_corrected_text(tmp_path: Path
         assert "activePlayer.src = '/api/audio'" in app_script
 
 
+def test_saved_transcript_correction_survives_search_and_markdown_export(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    original = [
+        {"start": 5.0, "end": 7.0, "text": "待校对的原文", "speaker": "甲方"},
+        {"start": 1.0, "end": 3.0, "text": "乙方确认", "speaker": "乙方"},
+    ]
+    corrected = [
+        {**original[0], "text": "校对后的甲方发言"},
+        original[1],
+    ]
+
+    with _serve_record(transcript_path) as base_url:
+        _json_request(f"{base_url}/api/transcript/save", {"segments": original})
+        saved = _json_request(f"{base_url}/api/transcript/save", {"segments": corrected})
+        assert saved["segments"] == corrected
+
+    with _serve_record(transcript_path) as base_url:
+        restored = _json_request(f"{base_url}/api/transcript")
+        assert restored["segments"] == corrected
+
+        old_text = _json_request(f"{base_url}/api/search", {"query": "待校对的原文"})
+        corrected_text = _json_request(
+            f"{base_url}/api/search", {"query": "校对后的甲方发言"}
+        )
+        assert old_text["count"] == 0
+        assert corrected_text["results"][0] == {
+            **corrected_text["results"][0],
+            "segment_index": 0,
+            "start": 5.0,
+            "end": 7.0,
+            "speaker": "甲方",
+            "text": "校对后的甲方发言",
+        }
+
+        request = Request(
+            f"{base_url}/api/export",
+            data=json.dumps({"format": "markdown"}).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urlopen(request) as response:
+            markdown = response.read().decode("utf-8")
+        assert markdown == (
+            "# 未命名会议\n\n"
+            "**00:00:05:000–00:00:07:000** 甲方：校对后的甲方发言\n\n"
+            "**00:00:01:000–00:00:03:000** 乙方：乙方确认\n"
+        )
+
+
 def test_speaker_summaries_normalize_labels_and_filter_consistently(tmp_path: Path) -> None:
     transcript_path = tmp_path / "transcript.json"
     segments = [
