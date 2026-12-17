@@ -121,6 +121,13 @@ def test_speaker_labels_survive_restart_and_export_corrected_text(tmp_path: Path
         assert "activePlayer.src = '/api/audio'" in app_script
 
 
+def test_static_app_resources_are_not_cached(tmp_path: Path) -> None:
+    with _serve_record(tmp_path / "transcript.json") as base_url:
+        for path in ("/", "/static/app.js"):
+            with urlopen(f"{base_url}{path}") as response:
+                assert response.headers["Cache-Control"] == "no-store"
+
+
 def test_saved_transcript_correction_survives_search_and_markdown_export(
     tmp_path: Path,
 ) -> None:
