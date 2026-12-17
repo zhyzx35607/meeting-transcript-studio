@@ -222,13 +222,17 @@ def choose_search_result(
           const candidate = audio.duration * 0.5;
           const alternate = audio.duration * 0.8;
           const start = Math.abs(candidate - target) > 0.1 ? candidate : alternate;
+          window.__smokeOffsetSeeked = false;
+          audio.addEventListener('seeked', () => {
+            window.__smokeOffsetSeeked = true;
+          }, { once: true });
           audio.currentTime = start;
           return start;
         }""",
         expected_start,
     )
     page.wait_for_function(
-        "offset => Math.abs(document.querySelector('#audio-player').currentTime - offset) < 0.05",
+        "offset => window.__smokeOffsetSeeked && Math.abs(document.querySelector('#audio-player').currentTime - offset) < 0.05",
         arg=offset,
     )
     player.evaluate(
@@ -1204,6 +1208,17 @@ def verify_fixture_search_and_exports(
         timeout=30_000,
     )
     assert page.locator("#segment-count").inner_text().strip() == "1 / 2 段"
+
+    no_match_query = "不存在的搜索词"
+    no_match_results = search_results(
+        base_url, no_match_query, speaker_filter=f"speaker:{SMOKE_SPEAKER}"
+    )
+    assert not no_match_results, f"无匹配查询意外返回结果：{no_match_results}"
+    page.locator("#search-input").fill(no_match_query)
+    page.locator("#empty-search").wait_for(state="visible")
+    assert page.locator("#empty-search").inner_text().strip() == "没有找到符合条件的片段"
+    assert page.locator("#search-count").inner_text().strip() == "0 处"
+    assert page.locator("#search-results button[data-result-index]").count() == 0
 
     results = search_and_check_count(page, base_url, SMOKE_QUERY)
     assert len(results) == 1, f"发言人和关键词组合筛选应命中一个片段：{results}"
