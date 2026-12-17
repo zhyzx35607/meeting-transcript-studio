@@ -4437,6 +4437,9 @@ async function exportSpeakerTranscript() {
   const query = searchInput.value.trim();
   const speaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
   const unlabeled = filterValue === 'unlabeled';
+  const { range } = readTimeRangeFilter();
+  const timeRangeStart = timeRangeStartInput.value.trim();
+  const timeRangeEnd = timeRangeEndInput.value.trim();
   const formatName = speakerExportFormat?.value === 'markdown' ? 'markdown' : 'txt';
   const formatLabel = formatName === 'markdown' ? 'Markdown' : 'TXT';
   const canExport = Boolean(query)
@@ -4454,15 +4457,25 @@ async function exportSpeakerTranscript() {
     return;
   }
 
-  const exportContext = { filterValue, query, speaker, unlabeled };
+  const exportContext = {
+    filterValue,
+    query,
+    speaker,
+    unlabeled,
+    timeRangeStart,
+    timeRangeEnd,
+  };
   const contextLabel = [
     query ? `关键词“${query}”` : '',
     speaker ? `发言人“${speaker}”` : '',
     unlabeled ? '未标注片段' : '',
+    range ? `时间 ${range.start}–${range.end} 秒` : '',
   ].filter(Boolean).join(' · ');
   const isCurrentContext = () => (
     speakerFilter.value === exportContext.filterValue
     && searchInput.value.trim() === exportContext.query
+    && timeRangeStartInput.value.trim() === exportContext.timeRangeStart
+    && timeRangeEndInput.value.trim() === exportContext.timeRangeEnd
   );
 
   speakerExporting = true;
@@ -4475,6 +4488,10 @@ async function exportSpeakerTranscript() {
     if (query) payload.query = query;
     if (speaker) payload.speaker = speaker;
     if (unlabeled) payload.unlabeled = true;
+    if (range) {
+      payload.start = range.start;
+      payload.end = range.end;
+    }
     const response = await fetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },

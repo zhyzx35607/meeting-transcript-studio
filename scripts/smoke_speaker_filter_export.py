@@ -123,6 +123,25 @@ def verify_speaker_filter_and_export(page: Page, downloads: Path) -> None:
         f"按发言人下载的 TXT 内容不符：{actual_lines} != {expected_lines}"
     )
 
+    page.locator("#time-range-start").fill("6.5")
+    page.locator("#time-range-end").fill("7.5")
+    page.wait_for_function(
+        """() => {
+          const rows = [...document.querySelectorAll('#segment-list .segment')];
+          return rows.filter(row => !row.hidden).map(row => row.dataset.index).join(',') === '3';
+        }""",
+        timeout=30_000,
+    )
+    with page.expect_download(timeout=30_000) as download_event:
+        page.locator("#speaker-export").click()
+    range_path = downloads / "speaker-filter-time-range.txt"
+    download_event.value.save_as(range_path)
+    range_lines = range_path.read_text(encoding="utf-8").splitlines()
+    assert range_lines == [
+        f"[00:00:07:000–00:00:08:000] {TARGET_SPEAKER}：我再补充一项。"
+    ], f"筛选结果导出未遵循当前时间范围：{range_lines}"
+    page.locator("#time-range-start").fill("")
+    page.locator("#time-range-end").fill("")
 
 def run() -> None:
     if not RECORDING.is_file():
@@ -229,7 +248,7 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：发言人筛选、TXT 下载内容及无匹配筛选和导出提示均符合预期。")
+    print("通过：发言人和时间范围筛选、TXT 下载内容及无匹配提示均符合预期。")
 
 
 if __name__ == "__main__":

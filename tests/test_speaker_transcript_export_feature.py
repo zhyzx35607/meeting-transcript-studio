@@ -51,8 +51,28 @@ def test_speaker_filter_exports_selected_content_in_selected_format(tmp_path: Pa
                 "#speaker-export-status"
             ).inner_text()
 
-            page.locator("#speaker-filter").select_option("unlabeled")
             page.locator("#speaker-export-format").select_option("txt")
+            page.locator("#time-range-start").fill("0.5")
+            page.locator("#time-range-end").fill("1.5")
+            assert page.locator("#segment-list .segment[data-index=\"0\"]").is_visible()
+            assert page.locator("#segment-list .segment[data-index=\"2\"]").is_hidden()
+            with page.expect_download() as download_event:
+                export_button.click()
+            range_download = download_event.value
+            range_path = tmp_path / "speaker-time-range.txt"
+            range_download.save_as(range_path)
+            range_text = range_path.read_text(encoding="utf-8")
+            assert range_text.splitlines() == [
+                "[00:00:00:000–00:00:01:000] 甲方：确认首项安排。"
+            ]
+            assert "确认交付时间。" not in range_text
+            assert "时间 0.5–1.5 秒" in page.locator(
+                "#speaker-export-status"
+            ).inner_text()
+            page.locator("#time-range-start").fill("")
+            page.locator("#time-range-end").fill("")
+
+            page.locator("#speaker-filter").select_option("unlabeled")
             assert export_button.is_enabled()
             assert export_button.inner_text() == "导出筛选结果 TXT"
 
