@@ -160,6 +160,24 @@
           </div>
         </section>
 
+        <section class="follow-up-panel" aria-labelledby="follow-up-title">
+          <div class="follow-up-heading">
+            <div>
+              <h3 id="follow-up-title">会后跟进邮件</h3>
+              <p>根据已保存的会议纪要和行动事项生成草稿；可编辑后复制或下载为 TXT。</p>
+            </div>
+            <div class="follow-up-actions">
+              <button class="button button-dark" id="follow-up-generate" type="button">生成草稿</button>
+              <button class="button button-outline" id="follow-up-copy" type="button" disabled>复制</button>
+              <button class="button button-outline" id="follow-up-download" type="button" disabled>下载 TXT <span aria-hidden="true">↓</span></button>
+            </div>
+          </div>
+          <div class="follow-up-status" id="follow-up-status" role="status" aria-live="polite"></div>
+          <label class="follow-up-draft-field" for="follow-up-draft">跟进草稿
+            <textarea id="follow-up-draft" spellcheck="false" placeholder="点击“生成草稿”，再按需编辑。"></textarea>
+          </label>
+        </section>
+
         <div class="transcript-layout">
           <aside class="chapter-panel" aria-labelledby="chapter-title">
             <div class="chapter-heading">

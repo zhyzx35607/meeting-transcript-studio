@@ -63,6 +63,11 @@ const minutesIncludeTranscript = document.querySelector('#minutes-include-transc
 const minutesStatus = document.querySelector('#minutes-status');
 const minutesSaveButton = document.querySelector('#minutes-save');
 const minutesExportButton = document.querySelector('#minutes-export');
+const followUpGenerateButton = document.querySelector('#follow-up-generate');
+const followUpDraft = document.querySelector('#follow-up-draft');
+const followUpCopyButton = document.querySelector('#follow-up-copy');
+const followUpDownloadButton = document.querySelector('#follow-up-download');
+const followUpStatus = document.querySelector('#follow-up-status');
 const minutesPreviewName = document.querySelector('#minutes-preview-name');
 const minutesPreviewDate = document.querySelector('#minutes-preview-date');
 const minutesPreviewSummary = document.querySelector('#minutes-preview-summary');
@@ -179,6 +184,7 @@ let topicChapters = [];
 let topicChapterLoadRevision = 0;
 let chaptersDirty = false;
 let minutesLoadRevision = 0;
+let followUpDraftRequestId = 0;
 
 for (const player of [audioPlayer, videoPlayer]) {
   player.addEventListener('timeupdate', updatePlaybackLocation);
@@ -215,7 +221,12 @@ for (const input of [minutesShowSpeakers, minutesShowTimestamps, minutesIncludeT
 }
 minutesSaveButton.addEventListener('click', saveMinutes);
 minutesExportButton.addEventListener('click', exportMinutes);
+followUpGenerateButton.addEventListener('click', generateFollowUpDraft);
+followUpDraft.addEventListener('input', updateFollowUpActions);
+followUpCopyButton.addEventListener('click', copyFollowUpDraft);
+followUpDownloadButton.addEventListener('click', downloadFollowUpDraft);
 renderMinutesPreview();
+updateFollowUpActions();
 
 chooseFileButton.addEventListener('click', () => fileInput.click());
 replaceFileButton.addEventListener('click', () => fileInput.click());
@@ -258,6 +269,7 @@ async function loadFile(file) {
     return;
   }
   const revision = ++uploadRevision;
+  invalidateFollowUpDraft();
   minutesLoadRevision += 1;
   chapterLoadRevision += 1;
   topicChapterLoadRevision += 1;
@@ -1060,6 +1072,71 @@ async function exportMinutes() {
 function setMinutesStatus(message, isError = false) {
   minutesStatus.textContent = message;
   minutesStatus.classList.toggle('is-error', isError);
+}
+
+async function generateFollowUpDraft() {
+  const requestId = ++followUpDraftRequestId;
+  const selectionRequestId = meetingSelectionRequestId;
+  followUpGenerateButton.disabled = true;
+  setFollowUpStatus(meetingSelectionPending ? '正在切换会议，切换完成后生成草稿…' : '正在生成草稿…');
+  try {
+    if (meetingSelectionPending) await meetingSelectionQueue;
+    if (requestId !== followUpDraftRequestId
+      || selectionRequestId !== meetingSelectionRequestId
+      || meetingSelectionPending) return;
+    const result = await getJson('/api/follow-up-draft');
+    if (requestId !== followUpDraftRequestId
+      || selectionRequestId !== meetingSelectionRequestId
+      || meetingSelectionPending) return;
+    if (typeof result.draft !== 'string') throw new Error('服务返回了无法识别的跟进草稿。');
+    followUpDraft.value = result.draft;
+    updateFollowUpActions();
+    setFollowUpStatus('草稿已生成，可继续编辑后复制或下载。');
+  } catch (error) {
+    if (requestId !== followUpDraftRequestId || selectionRequestId !== meetingSelectionRequestId) return;
+    setFollowUpStatus(error.message || '生成跟进草稿失败，请重试。', true);
+  } finally {
+    if (requestId === followUpDraftRequestId) followUpGenerateButton.disabled = false;
+  }
+}
+
+async function copyFollowUpDraft() {
+  const draft = followUpDraft.value;
+  if (!draft.trim()) return;
+  try {
+    await copyText(draft);
+    setFollowUpStatus('当前草稿已复制。');
+  } catch (error) {
+    setFollowUpStatus(error.message || '复制草稿失败，请重试。', true);
+  }
+}
+
+function downloadFollowUpDraft() {
+  const draft = followUpDraft.value;
+  if (!draft.trim()) return;
+  const name = (minutesName.value.trim() || '会议跟进草稿').replace(/[\\/:*?"<>|]/g, '_');
+  const blob = new Blob([draft], { type: 'text/plain;charset=utf-8' });
+  downloadUrl(URL.createObjectURL(blob), `${name}.txt`, true);
+  setFollowUpStatus('当前草稿已下载为 TXT。');
+}
+
+function updateFollowUpActions() {
+  const hasDraft = Boolean(followUpDraft.value.trim());
+  followUpCopyButton.disabled = !hasDraft;
+  followUpDownloadButton.disabled = !hasDraft;
+}
+
+function invalidateFollowUpDraft() {
+  followUpDraftRequestId += 1;
+  followUpDraft.value = '';
+  followUpGenerateButton.disabled = false;
+  updateFollowUpActions();
+  setFollowUpStatus('');
+}
+
+function setFollowUpStatus(message, isError = false) {
+  followUpStatus.textContent = message;
+  followUpStatus.classList.toggle('is-error', isError);
 }
 
 function renderActionItemForm(index, draft) {
@@ -3575,6 +3652,7 @@ function renderMeetingSearchResults(count) {
 async function selectMeetingForSearch(meetingId) {
   if (!meetingId || meetingId === activeMeetingId) return;
   const selectionRequestId = ++meetingSelectionRequestId;
+  invalidateFollowUpDraft();
   meetingSelectionPending = true;
   invalidateReplacementPreview();
   mediaRevision += 1;
