@@ -3685,9 +3685,8 @@ async function refreshMeetings() {
     for (const speaker of [...speakerNames].sort((first, second) => first.localeCompare(second))) {
       meetingSearchSpeaker.add(new Option(speaker, speaker));
     }
-    const desiredId = activeMeetingId || selectedId;
     meetingSearchSelect.value = [...meetingSearchSelect.options]
-      .some((option) => option.value === desiredId) ? desiredId : '';
+      .some((option) => option.value === selectedId) ? selectedId : '';
     meetingSearchSpeaker.value = [...meetingSearchSpeaker.options]
       .some((option) => option.value === selectedSpeaker) ? selectedSpeaker : '';
   } catch (error) {
@@ -3802,7 +3801,6 @@ async function selectMeetingForSearch(meetingId) {
       refreshActionItems({ refreshAssignees: true }),
       refreshDecisions(),
     ]);
-    meetingSearchSelect.value = meetingId;
   }).finally(() => {
     if (selectionRequestId === meetingSelectionRequestId) meetingSelectionPending = false;
   });
@@ -3837,9 +3835,6 @@ async function restoreTranscript() {
     const result = await getJson('/api/transcript');
     if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
     activeMeetingId = result.meeting_id || 'legacy';
-    if ([...meetingSearchSelect.options].some((option) => option.value === activeMeetingId)) {
-      meetingSearchSelect.value = activeMeetingId;
-    }
     audioAvailable = result.audio_available === true;
     if (audioAvailable) restoreSavedPlayer(result.meeting_name);
     else clearSavedPlayer();

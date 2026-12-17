@@ -258,7 +258,18 @@ def validate_search_ui(
         ), "结果按钮的定位时间与搜索接口不一致。"
         button_text = button.inner_text()
         assert result["meeting_name"] in button_text, "搜索结果没有显示所属会议名称。"
-        assert str(result["context"]).strip(), "搜索接口没有返回命中上下文。"
+        rendered_context = button.locator(".meeting-search-result-context").inner_text()
+        expected_context = str(result["context"]).replace("⟦", "").replace("⟧", "")
+        assert rendered_context.strip() == expected_context.strip(), (
+            "搜索结果没有显示匹配片段的原文上下文。"
+        )
+        if result.get("meeting_date"):
+            assert str(result["meeting_date"]) in button_text, "搜索结果没有显示会议日期。"
+        if result.get("timestamp_available"):
+            total_seconds = math.floor(float(result["start"]))
+            expected_time = f"{total_seconds // 60:02d}:{total_seconds % 60:02d}"
+            shown_time = button.locator(".meeting-search-result-time").inner_text()
+            assert shown_time == expected_time, "搜索结果显示的时间点与命中片段不符。"
         speaker = str(result.get("speaker") or "").strip()
         if speaker:
             assert speaker in button_text, "搜索结果没有沿用转写中的发言人显示名称。"
@@ -304,24 +315,20 @@ def filter_search_and_verify(
     wait_for_search_results(page, original)
 
 
-def click_result_and_check_playback(page: Page, result: dict[str, Any]) -> None:
+def click_result_and_check_playback(
+    page: Page, result: dict[str, Any], result_index: int
+) -> None:
     expected_start = float(result["start"])
     expected_meeting_id = str(result["meeting_id"])
     expected_segment_index = int(result["segment_index"])
-    buttons = page.locator("#meeting-search-results [data-search-result]")
-    matches = [
-        buttons.nth(index)
-        for index in range(buttons.count())
-        if buttons.nth(index).get_attribute("data-meeting-id") == str(result["meeting_id"])
-        and math.isclose(
-            float(buttons.nth(index).get_attribute("data-start") or "nan"),
-            expected_start,
-            abs_tol=0.01,
-        )
-        and str(result["match"]) in buttons.nth(index).inner_text()
-    ]
-    button = matches[0] if len(matches) == 1 else page.locator("#missing-search-result")
+    button = page.locator(
+        f'#meeting-search-results [data-result-index="{result_index}"]'
+    )
     assert button.count() == 1, "无法唯一定位要回听的搜索结果。"
+    assert button.get_attribute("data-meeting-id") == expected_meeting_id
+    assert math.isclose(
+        float(button.get_attribute("data-start") or "nan"), expected_start, abs_tol=0.01
+    )
     page.evaluate(
         """() => {
           window.__crossMeetingSeeked = null;
@@ -384,19 +391,18 @@ def rename_result_speaker_and_verify_display(
         timeout=30_000,
     )
 
-    renamed = page.evaluate(
-        """async ({ renames }) => {
-          const response = await fetch('/api/speakers/rename', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ renames }),
-          });
-          if (!response.ok) throw new Error(await response.text());
-          return response.json();
+    page.locator(f'#speaker-list [data-original-speaker="{source_name}"]').fill(display_name)
+    page.locator("#apply-speaker-renames").click()
+    page.wait_for_function(
+        """async ({ meetingId, segmentIndex, speaker }) => {
+          const response = await fetch('/api/transcript');
+          const record = await response.json();
+          return record.meeting_id === meetingId
+            && record.segments?.[segmentIndex]?.speaker === speaker;
         }""",
-        {"renames": [{"from": source_name, "to": display_name}]},
+        arg={"meetingId": meeting_id, "segmentIndex": segment_index, "speaker": display_name},
+        timeout=30_000,
     )
-    assert renamed["segments"][segment_index]["speaker"] == display_name
     updated_results = all_search_results(base_url, query)
     target = next(
         item
@@ -445,7 +451,7 @@ def edit_result_and_verify_search(
     row.locator('[data-action="edit"]').click()
     editor = row.locator('.segment-editor[data-field="text"]')
     editor.fill(edited_text)
-    row.locator(".segment-save").click()
+    row.locator('[data-action="save-text"]').click()
     page.wait_for_function(
         """async ({ expected, index }) => {
           const response = await fetch('/api/transcript');
@@ -508,6 +514,23 @@ def run() -> None:
                 page = context.new_page()
                 page.set_default_timeout(30_000)
                 try:
+                    browser_errors: list[str] = []
+                    http_errors: list[str] = []
+                    page.on(
+                        "console",
+                        lambda message: browser_errors.append(message.text)
+                        if message.type == "error"
+                        else None,
+                    )
+                    page.on("pageerror", lambda error: browser_errors.append(str(error)))
+                    page.on(
+                        "response",
+                        lambda response: http_errors.append(
+                            f"{response.status} {response.url}"
+                        )
+                        if response.status >= 500
+                        else None,
+                    )
                     page.goto(base_url, wait_until="networkidle")
                     if not args.fixtures:
                         for expected_count, recording in enumerate(args.recording, start=1):
@@ -524,13 +547,27 @@ def run() -> None:
                     filter_search_and_verify(page, base_url, args.query, meetings_list, initial_results)
 
                     target = initial_results[0]
-                    click_result_and_check_playback(page, target)
+                    validated_meetings: set[str] = set()
+                    for result_index, result in enumerate(initial_results):
+                        result_meeting_id = str(result["meeting_id"])
+                        if result_meeting_id in validated_meetings:
+                            continue
+                        click_result_and_check_playback(page, result, result_index)
+                        target = result
+                        validated_meetings.add(result_meeting_id)
+                    assert validated_meetings == {
+                        str(item["id"]) for item in meetings_list
+                    }, "并非每场会议都验证了搜索结果的定位跳转。"
                     target = rename_result_speaker_and_verify_display(
                         page, base_url, args.query, target
                     )
                     edit_result_and_verify_search(
                         page, base_url, args.query, target, initial_results
                     )
+                    assert not browser_errors, (
+                        f"浏览器出现 console.error 或 pageerror：{browser_errors}"
+                    )
+                    assert not http_errors, f"网页请求返回 HTTP 5xx：{http_errors}"
                 finally:
                     context.close()
                     browser.close()

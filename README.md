@@ -463,10 +463,10 @@ uv run --locked python scripts/smoke_transcript_search.py
 uv run --locked python scripts/smoke_transcript_search.py --asr
 ```
 
-`scripts/smoke_cross_meeting_search.py --fixtures` 也可使用两份配对音频和转写验证跨会议搜索、日期与会议筛选、关键词高亮、发言人改名、原声定位播放和编辑保存后的搜索更新。它运行真实浏览器，不运行语音识别模型。
+跨会议转录搜索的端到端冒烟使用本地配对音频和转写数据，启动真实网页及 Chromium，验证两场会议的原文上下文、会议、发言人、时间点、关键词高亮、点击后的原声定位，以及编辑保存后的搜索更新。它不运行语音识别模型：
 
 ```bash
-uv run --locked python scripts/smoke_cross_meeting_search.py --fixtures
+python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
 GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上使用 `uv sync --locked` 安装锁定依赖，然后依次运行 Ruff 和 pytest；整个作业设有 6 分钟超时，并将识别测试环境设为英语 `tiny.en`。uv 下载缓存由 Actions 缓存复用。
