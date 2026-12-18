@@ -67,7 +67,10 @@ def _text(segments: Iterable[Mapping[str, object]]) -> str:
 
 
 def _subtitles(segments: Iterable[Mapping[str, object]], *, webvtt: bool) -> str:
-    return render_subtitles(segments, "vtt" if webvtt else "srt")
+    segment_list = list(segments)
+    if not segment_list:
+        return "WEBVTT\n" if webvtt else "\n"
+    return render_subtitles(segment_list, "vtt" if webvtt else "srt")
 
 
 def _html_text(value: object) -> str:
