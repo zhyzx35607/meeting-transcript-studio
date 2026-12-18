@@ -227,9 +227,9 @@ TMPDIR="${TMPDIR:-$(mktemp -d)}" bash scripts/smoke_meeting_view_recovery.sh
 
 此冒烟使用合成的甲方/乙方中文转写和 11 秒静音音频验证会议详情、转写和发言统计视图的恢复，不含真实会议录音或个人信息，不执行音频识别，也不验证识别准确率。
 
-### 手动添加章节标记
+### 会议章节书签
 
-回听长会议时，可在播放器时间轴定位到重点议题的开始位置，或从对应转写片段定位，再添加章节并填写标题，例如“预算讨论”或“发布计划”。在章节目录中可重命名章节、调整时间或删除不需要的标记；保存后章节会随当前会议记录保留。点击目录条目可同时跳转播放器和对应转写位置。使用目录的 Markdown 导出操作，可下载按时间排列的章节目录，便于分享或之后快速回听。
+回听长会议时，可在播放器的当前位置添加章节书签并填写标题，例如“预算讨论”或“发布计划”；也可从目标转写段落旁直接添加书签。你可以在章节目录中改名、调整时间或删除书签。点击章节会定位到对应转写段落，并从该时间点回听录音；没有录音的会议仍可使用章节定位转写。书签保存在本机的会议数据中，刷新页面或重启工作台后仍会保留。使用目录的 Markdown 导出操作，可下载按时间排列的章节目录，便于分享或之后快速回听。
 
 ### 自动整理议题章节
 
@@ -315,17 +315,17 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv
 
 脚本使用两段脱敏示例录音完成真实语音转写，添加两位发言人和一条行动项，再批量改名、刷新页面并检查统计、行动项、SRT 与 WebVTT。数据保存在独立临时目录，不会修改已有记录；首次运行可能需要下载 `tiny.en` 模型。
 
-### 章节标记浏览器冒烟
+### 会议章节书签浏览器冒烟
 
 安装 `browser-smoke` 依赖，并将 Playwright 指向机器上已安装的 Chromium 后，运行：
 
 ```bash
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 uv sync --locked --extra browser-smoke
-uv run --locked python scripts/smoke_chapter_markers.py
+uv run --locked python scripts/smoke_meeting_chapter_bookmarks.py
 ```
 
-该流程使用真实 Chromium、本地工作台和 `tests/fixtures/short.wav`，验证点击转写定位、章节新增/改名/调时/删除、刷新持久化、章节跳转及 Markdown 下载；它预置转写数据，不需要下载或运行语音识别模型。脚本使用并自动清理独立临时目录。
+该流程复用 `PLAYWRIGHT_BROWSERS_PATH` 中已安装的 Chromium，不会重复下载浏览器；以上命令只同步 Python 测试依赖并运行脚本，不要在每次运行前执行 `playwright install`。脚本使用独立临时数据验证章节书签流程，结束后会清理临时目录。
 
 ### 真实转写与议题章节端到端冒烟
 

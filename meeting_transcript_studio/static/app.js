@@ -189,6 +189,7 @@ let audioAvailable = false;
 let quoteRequestRevision = 0;
 let chapterMarkers = [];
 let chapterLoadRevision = 0;
+let chapterCreateTime = null;
 let topicChapters = [];
 let topicChapterLoadRevision = 0;
 let chaptersDirty = false;
@@ -279,6 +280,7 @@ async function loadFile(file) {
   }
   const revision = ++uploadRevision;
   invalidateFollowUpDraft();
+  resetChapterMarkerCreationTime();
   minutesLoadRevision += 1;
   chapterLoadRevision += 1;
   topicChapterLoadRevision += 1;
@@ -706,8 +708,15 @@ function renderChapterMarkers() {
     seekButton.type = 'button';
     seekButton.dataset.chapterAction = 'seek';
     seekButton.textContent = formatChapterTimestamp(marker.time);
-    seekButton.title = '跳转到章节起点并播放';
-    seekButton.setAttribute('aria-label', `跳转到第 ${index + 1} 个会议章节 ${formatChapterTimestamp(marker.time)}`);
+    seekButton.title = audioAvailable
+      ? '跳转到章节起点并播放'
+      : '定位到对应转写；当前会议没有可播放录音';
+    seekButton.setAttribute(
+      'aria-label',
+      audioAvailable
+        ? `跳转到第 ${index + 1} 个会议章节 ${formatChapterTimestamp(marker.time)}`
+        : `定位到第 ${index + 1} 个会议章节 ${formatChapterTimestamp(marker.time)} 的转写；当前没有可播放录音`,
+    );
     heading.append(seekButton);
     item.append(heading);
 
@@ -757,6 +766,11 @@ async function mutateChapterMarkers(operation, successMessage) {
   }
 }
 
+function resetChapterMarkerCreationTime() {
+  chapterCreateTime = null;
+  addChapterMarkerButton.textContent = '在当前播放位置添加';
+}
+
 chapterCreateForm.addEventListener('submit', async (event) => {
   event.preventDefault();
   const title = newChapterTitle.value.trim();
@@ -767,13 +781,15 @@ chapterCreateForm.addEventListener('submit', async (event) => {
     return;
   }
   const currentTime = Number(activePlayer?.currentTime ?? 0);
-  const time = Math.max(0, Number((Number.isFinite(currentTime) ? currentTime : 0).toFixed(1)));
+  const sourceTime = chapterCreateTime ?? currentTime;
+  const time = Math.max(0, Number((Number.isFinite(sourceTime) ? sourceTime : 0).toFixed(1)));
   addChapterMarkerButton.disabled = true;
   await mutateChapterMarkers(
     () => postJson('/api/chapter-markers', { title, time }),
     `已在 ${formatChapterTimestamp(time)} 添加“${title}”。`,
   );
   if (!chapterStatus.classList.contains('is-error')) {
+    resetChapterMarkerCreationTime();
     newChapterTitle.value = '';
     newChapterTitle.focus();
   }
@@ -991,6 +1007,7 @@ function renderSegments() {
     const addDecisionButton = actionButton('添加决策', 'add-decision');
     addDecisionButton.dataset.createDecision = '';
     actions.append(addDecisionButton);
+    actions.append(actionButton('添加章节', 'add-chapter-marker'));
     actions.append(actionButton('复制', 'copy'));
     meta.append(actions);
     content.append(meta);
@@ -1985,7 +2002,15 @@ segmentList.addEventListener('click', async (event) => {
   const index = Number(row.dataset.index);
   const segment = segments[index];
 
-  if (button.dataset.action === 'add-decision') {
+  if (button.dataset.action === 'add-chapter-marker') {
+    chapterCreateTime = Math.max(0, Number(Number(segment.start).toFixed(1)));
+    newChapterTitle.value = '';
+    addChapterMarkerButton.textContent = `在 ${formatChapterTimestamp(chapterCreateTime)} 添加章节`;
+    chapterStatus.classList.remove('is-error');
+    chapterStatus.textContent = `已选中 ${formatChapterTimestamp(chapterCreateTime)} 的转写段落，请输入章节标题。`;
+    chapterCreateForm.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    newChapterTitle.focus({ preventScroll: true });
+  } else if (button.dataset.action === 'add-decision') {
     const textButton = row.querySelector('.segment-text');
     const selection = window.getSelection();
     const selectedRange = selection?.rangeCount ? selection.getRangeAt(0) : null;
@@ -3372,7 +3397,7 @@ function focusTranscriptAt(time) {
   const targetTime = Number(time);
   if (!Number.isFinite(targetTime)) return;
   clearTranscriptSourceAnchor();
-  seekTo(targetTime);
+  const audioSeekStarted = seekTo(targetTime);
   if (!segments.length) return;
 
   let index = segments.findIndex((segment) => (
@@ -3390,6 +3415,10 @@ function focusTranscriptAt(time) {
     scheduleSearch();
   }
   focusTranscriptRow(target);
+  if (!audioSeekStarted) {
+    chapterStatus.classList.remove('is-error');
+    chapterStatus.textContent = '已定位到对应转写文本；当前会议没有可播放录音。';
+  }
 }
 
 function focusTranscriptSource(index, anchor) {
@@ -3501,7 +3530,7 @@ function updatePlaybackLocation() {
 
 function seekTo(seconds) {
   const target = Number(seconds);
-  if (!Number.isFinite(target) || !activePlayer.src) return;
+  if (!Number.isFinite(target) || !activePlayer.src) return false;
   const player = activePlayer;
   const revision = mediaRevision;
   const seekAndPlay = () => {
@@ -3515,6 +3544,7 @@ function seekTo(seconds) {
   };
   if (player.readyState >= 1) seekAndPlay();
   else player.addEventListener('loadedmetadata', seekAndPlay, { once: true });
+  return true;
 }
 
 previewButton.addEventListener('click', previewReplacements);
@@ -3910,6 +3940,7 @@ function renderMeetingSearchResults(count) {
 
 async function selectMeetingForSearch(meetingId) {
   if (!meetingId || meetingId === activeMeetingId) return;
+  resetChapterMarkerCreationTime();
   const selectionRequestId = ++meetingSelectionRequestId;
   invalidateFollowUpDraft();
   meetingSelectionPending = true;
