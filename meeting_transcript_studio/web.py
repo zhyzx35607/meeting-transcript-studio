@@ -1669,6 +1669,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     segments = self._validated_segments(request.get("segments", []))
             if format_name not in {"markdown", "txt", "srt", "vtt", "json", "html"}:
                 raise ValueError("请提供转写片段和有效的导出格式")
+            if format_name in {"srt", "vtt"}:
+                self._validate_subtitle_export_segments(segments)
             export_content = (
                 {**record, "segments": segments}
                 if not speaker_export and format_name in {"html", "markdown"}
@@ -1731,12 +1733,11 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
     def _export_bilingual(self) -> None:
         try:
             request = self._read_json_request()
-            segments = self._validated_segments(request.get("segments"))
+            segments = self._validated_segments(request.get("segments", []))
             format_name = request.get("format", "srt")
             if format_name not in {"srt", "vtt"}:
                 raise ValueError("双语字幕仅支持 SRT 或 VTT")
-            if not segments:
-                raise ValueError("没有可导出的片段")
+            self._validate_subtitle_export_segments(segments)
             content = render_bilingual_subtitles(segments, format_name)
             filename = f"transcript-bilingual.{format_name}"
             encoded = content.encode("utf-8")
@@ -2104,6 +2105,20 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 raise TypeError("发言人格式无效")
             segments.append(dict(segment))
         return segments
+
+    @staticmethod
+    def _validate_subtitle_export_segments(
+        segments: list[dict[str, object]],
+    ) -> None:
+        if not segments:
+            raise ValueError("没有可导出的字幕片段，请先保存或导入带时间戳的转写片段")
+        for segment in segments:
+            start = _finite_number(segment.get("start"))
+            end = _finite_number(segment.get("end"))
+            if start is None or end is None or start < 0 or end <= start:
+                raise ValueError(
+                    "字幕片段时间戳无效，请检查开始时间和结束时间（结束时间须晚于开始时间）"
+                )
 
     @staticmethod
     def _validated_speakers(value: object) -> list[str]:

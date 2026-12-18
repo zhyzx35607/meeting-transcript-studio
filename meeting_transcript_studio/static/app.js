@@ -4922,7 +4922,7 @@ async function exportSpeakerTranscript() {
 
 async function exportTranscript(format = exportFormat.value) {
   if (!segments.length) {
-    setStatus('当前没有可导出的会议记录。', true);
+    setStatus('当前会议没有可导出的转录内容。', true);
     return;
   }
   try {
