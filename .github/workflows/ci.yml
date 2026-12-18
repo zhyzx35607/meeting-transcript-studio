@@ -22,15 +22,16 @@ jobs:
       - run: uv sync --locked --extra browser-smoke
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+      - run: uv run --locked playwright install --with-deps chromium
+        env:
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
       - run: uv run --locked ruff check . && uv run --locked pytest -q
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
           MTS_MODEL_CACHE: ${{ runner.temp }}/meeting-transcript-studio/models
           MTS_LANGUAGE: en
           MTS_MODEL: tiny.en
-      - run: uv run --locked playwright install --with-deps chromium
-        env:
-          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+          MTS_REQUIRE_BROWSER_SMOKE: "1"
       - run: uv run --locked python scripts/smoke_transcript_filtered_export.py
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv

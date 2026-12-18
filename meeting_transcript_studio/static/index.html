@@ -427,6 +427,13 @@
           <p class="range-wav-summary" id="range-wav-summary" aria-live="polite">导入转写记录后选择片段范围。</p>
           <p class="range-wav-status" id="range-wav-status" aria-live="polite">当前会议没有可用的源音频，不能试听或下载连续 WAV。</p>
         </section>
+        <div class="segment-loop-tools" role="group" aria-label="片段试听与循环">
+          <button class="button button-outline" id="previous-segment" type="button" disabled>上一段</button>
+          <button class="button button-outline" id="segment-loop-toggle" type="button" aria-pressed="false" disabled>循环当前段</button>
+          <button class="button button-outline" id="next-segment" type="button" disabled>下一段</button>
+          <button class="quiet-button" id="exit-segment-loop" type="button" disabled>退出循环</button>
+          <span class="segment-loop-status" id="segment-loop-status" role="status" aria-live="polite">段落循环已关闭</span>
+        </div>
         <div class="segment-list" id="segment-list" aria-live="polite"></div>
         <div class="empty-search" id="empty-search" hidden>没有找到匹配内容</div>
           </div>

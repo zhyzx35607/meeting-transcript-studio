@@ -15,6 +15,11 @@ const fileSize = document.querySelector('#file-size');
 const transcriptCard = document.querySelector('#transcript-card');
 const segmentList = document.querySelector('#segment-list');
 const segmentCount = document.querySelector('#segment-count');
+const previousSegmentButton = document.querySelector('#previous-segment');
+const segmentLoopToggle = document.querySelector('#segment-loop-toggle');
+const nextSegmentButton = document.querySelector('#next-segment');
+const exitSegmentLoopButton = document.querySelector('#exit-segment-loop');
+const segmentLoopStatus = document.querySelector('#segment-loop-status');
 const chapterList = document.querySelector('#chapter-list');
 const chapterEmpty = document.querySelector('#chapter-empty');
 const chapterStatus = document.querySelector('#chapter-status');
@@ -172,6 +177,7 @@ let rangeWavMeetingLoading = false;
 let activePlayer = audioPlayer;
 let activePlaybackIndex = -1;
 let activePlaybackRow = null;
+let segmentLoopIndex = -1;
 let focusedTranscriptRow = null;
 let transcriptFocusTimer = null;
 let transcriptSourceAnchor = null;
@@ -211,9 +217,21 @@ let minutesLoadRevision = 0;
 let followUpDraftRequestId = 0;
 
 for (const player of [audioPlayer, videoPlayer]) {
-  player.addEventListener('timeupdate', updatePlaybackLocation);
-  player.addEventListener('seeked', updatePlaybackLocation);
+  player.addEventListener('timeupdate', () => handlePlayerTimeUpdate(player));
+  player.addEventListener('seeked', () => {
+    updatePlaybackLocation();
+    updateSegmentLoopControls();
+  });
 }
+
+previousSegmentButton.addEventListener('click', () => navigateSegment(-1));
+segmentLoopToggle.addEventListener('click', () => {
+  const index = currentSegmentIndex();
+  if (segmentLoopIndex >= 0) stopSegmentLoop();
+  else if (index >= 0) startSegmentLoop(index);
+});
+nextSegmentButton.addEventListener('click', () => navigateSegment(1));
+exitSegmentLoopButton.addEventListener('click', stopSegmentLoop);
 
 restoreTranscript();
 refreshActionItems({ refreshAssignees: true });
@@ -292,6 +310,7 @@ async function loadFile(file) {
     setStatus('文件超过 2 GB 上传限制。', true);
     return;
   }
+  stopSegmentLoop();
   const revision = ++uploadRevision;
   invalidateFollowUpDraft();
   resetChapterMarkerCreationTime();
@@ -1023,6 +1042,11 @@ function renderSegments() {
     addDecisionButton.dataset.createDecision = '';
     actions.append(addDecisionButton);
     actions.append(actionButton('添加章节', 'add-chapter-marker'));
+    const loopButton = actionButton('循环本段', 'loop');
+    loopButton.disabled = !audioAvailable;
+    loopButton.setAttribute('aria-pressed', String(segmentLoopIndex === index));
+    loopButton.title = audioAvailable ? '从本段起点播放并在本段结束时循环' : '当前会议没有可播放的录音';
+    actions.append(loopButton);
     actions.append(actionButton('复制', 'copy'));
     meta.append(actions);
     content.append(meta);
@@ -1038,6 +1062,7 @@ function renderSegments() {
   updateRangeWavUI();
   updateTranslationSelectionUI();
   updateTimeRangeControls();
+  updateSegmentLoopControls();
   updateSearchVisibility();
   renderMinutesPreview();
 }
@@ -2154,6 +2179,9 @@ segmentList.addEventListener('click', async (event) => {
     }
   } else if (button.dataset.action === 'seek') {
     seekTo(segment.start);
+  } else if (button.dataset.action === 'loop') {
+    if (segmentLoopIndex === index) stopSegmentLoop();
+    else startSegmentLoop(index);
   } else if (button.dataset.action === 'edit') {
     if (segment.textDraft === undefined) segment.textDraft = segment.text;
     delete segment.textSaveError;
@@ -3774,6 +3802,79 @@ function updatePlaybackLocation() {
   playbackLocationText.textContent = segment.text;
 }
 
+function currentSegmentIndex() {
+  if (segmentLoopIndex >= 0 && segmentLoopIndex < segments.length) return segmentLoopIndex;
+  if (activePlaybackIndex >= 0 && activePlaybackIndex < segments.length) return activePlaybackIndex;
+  const time = Number(activePlayer?.currentTime);
+  if (!Number.isFinite(time)) return -1;
+  for (let index = 0; index < segments.length; index += 1) {
+    if (time >= Number(segments[index].start) && time <= Number(segments[index].end)) return index;
+  }
+  return -1;
+}
+
+function updateSegmentLoopControls() {
+  const hasPlayableSegments = audioAvailable && Boolean(activePlayer?.src) && segments.length > 0;
+  const index = currentSegmentIndex();
+  previousSegmentButton.disabled = !hasPlayableSegments || index <= 0;
+  nextSegmentButton.disabled = !hasPlayableSegments || index >= segments.length - 1;
+  segmentLoopToggle.disabled = !hasPlayableSegments;
+  exitSegmentLoopButton.disabled = !hasPlayableSegments || segmentLoopIndex < 0;
+  segmentLoopToggle.setAttribute('aria-pressed', String(segmentLoopIndex >= 0));
+  for (const [segmentIndex, button] of segmentList.querySelectorAll('[data-action="loop"]').entries()) {
+    button.disabled = !hasPlayableSegments;
+    button.setAttribute('aria-pressed', String(segmentLoopIndex === segmentIndex));
+  }
+  if (!hasPlayableSegments) {
+    segmentLoopStatus.textContent = segments.length
+      ? '当前会议没有可播放的录音，无法使用段落循环。'
+      : '导入带有时间戳的转写片段后即可循环试听。';
+  } else if (segmentLoopIndex >= 0 && segments[segmentLoopIndex]) {
+    segmentLoopStatus.textContent = `段落循环：第 ${segmentLoopIndex + 1} 段（${formatTimestamp(segments[segmentLoopIndex].start)}–${formatTimestamp(segments[segmentLoopIndex].end)}）`;
+  } else {
+    segmentLoopStatus.textContent = '段落循环已关闭';
+  }
+}
+
+function handlePlayerTimeUpdate(player) {
+  if (player !== activePlayer) return;
+  updatePlaybackLocation();
+  if (segmentLoopIndex >= 0) {
+    const segment = segments[segmentLoopIndex];
+    if (!audioAvailable || !segment || !player.src) {
+      stopSegmentLoop();
+      return;
+    }
+    if (Number(player.currentTime) >= Number(segment.end)) {
+      player.currentTime = Number(segment.start);
+      player.play().catch(() => {});
+    }
+  }
+  updateSegmentLoopControls();
+}
+
+function startSegmentLoop(index) {
+  const segment = segments[index];
+  if (!audioAvailable || !activePlayer?.src || !segment) return;
+  segmentLoopIndex = index;
+  updateSegmentLoopControls();
+  seekTo(segment.start);
+}
+
+function stopSegmentLoop() {
+  segmentLoopIndex = -1;
+  updateSegmentLoopControls();
+}
+
+function navigateSegment(offset) {
+  if (!audioAvailable || !segments.length) return;
+  const currentIndex = currentSegmentIndex();
+  const targetIndex = Math.max(0, Math.min(segments.length - 1, currentIndex + offset));
+  if (targetIndex === currentIndex) return;
+  if (segmentLoopIndex >= 0) startSegmentLoop(targetIndex);
+  else seekTo(segments[targetIndex].start);
+}
+
 function seekTo(seconds) {
   const target = Number(seconds);
   if (!Number.isFinite(target) || !activePlayer.src) return false;
@@ -4191,6 +4292,7 @@ function renderMeetingSearchResults(count) {
 
 async function selectMeetingForSearch(meetingId) {
   if (!meetingId || meetingId === activeMeetingId) return;
+  stopSegmentLoop();
   resetChapterMarkerCreationTime();
   const selectionRequestId = ++meetingSelectionRequestId;
   invalidateFollowUpDraft();
