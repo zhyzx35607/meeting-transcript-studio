@@ -52,6 +52,7 @@ const previewBox = document.querySelector('#correction-preview');
 const previewStatus = document.querySelector('#replacement-status');
 const correctionActions = document.querySelector('#correction-actions');
 const applyButton = document.querySelector('#apply-corrections');
+const cancelPreviewButton = document.querySelector('#cancel-replacement-preview');
 const undoButton = document.querySelector('#undo-correction');
 const statusBox = document.querySelector('#status');
 const minutesName = document.querySelector('#minutes-name');
@@ -3549,6 +3550,11 @@ function seekTo(seconds) {
 
 previewButton.addEventListener('click', previewReplacements);
 applyButton.addEventListener('click', applyReplacements);
+cancelPreviewButton.addEventListener('click', () => {
+  if (applyButton.disabled) return;
+  invalidateReplacementPreview();
+  previewStatus.textContent = '已取消预览，未应用任何更正。';
+});
 undoButton.addEventListener('click', undoReplacements);
 
 async function previewReplacements() {
@@ -3572,15 +3578,11 @@ async function previewReplacements() {
     return;
   }
   try {
-    await saveCurrentTranscript();
-    if (
-      !isReplacementPreviewRequestCurrent(requestId, meetingId, selectionRequestId)
-      || findInput.value !== find
-      || replacementInput.value !== replacement
-    ) return;
+    const segmentsSnapshot = transcriptSaveSnapshot(true).payload.segments;
     const result = await postJson('/api/replace/preview', {
       find,
       replacement,
+      segments: segmentsSnapshot,
     });
     if (
       !isReplacementPreviewRequestCurrent(requestId, meetingId, selectionRequestId)
@@ -3699,6 +3701,7 @@ async function applyReplacements() {
     return;
   }
   applyButton.disabled = true;
+  cancelPreviewButton.disabled = true;
   try {
     await saveCurrentTranscript();
     if (!isMeetingSelectionCurrent(meetingId, selectionRequestId)) return;
@@ -3739,6 +3742,7 @@ async function applyReplacements() {
     setStatus(error.message || '修正失败，请重试。', true);
   } finally {
     applyButton.disabled = false;
+    cancelPreviewButton.disabled = false;
   }
 }
 
@@ -3771,6 +3775,7 @@ function replaceCurrentSegments(receivedSegments, { restoreDrafts = false } = {}
   selectedTranslationSegments.clear();
   if (!restoreDrafts) writeTranscriptDrafts([]);
   segments.splice(0, segments.length, ...receivedSegments.map((segment) => ({
+    id: segment.id,
     start: Number(segment.start ?? 0),
     end: Number(segment.end ?? segment.start ?? 0),
     text: String(segment.text ?? ''),
@@ -4136,6 +4141,7 @@ function transcriptSaveSnapshot(includeDrafts = false) {
       savedDrafts.push({ segment, index, text });
     }
     return {
+      id: segment.id,
       start: segment.start,
       end: segment.end,
       text,

@@ -1441,8 +1441,13 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         try:
             request = self._read_json_request()
             find_text, replacement_text = self._replacement_terms(request)
+            segments = (
+                self._validated_segments(request["segments"])
+                if "segments" in request
+                else self._load_record()["segments"]
+            )
             result = preview_replacements(
-                self._load_record()["segments"], find_text, replacement_text
+                segments, find_text, replacement_text
             )
             self._send_json(HTTPStatus.OK, result)
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:

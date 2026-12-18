@@ -67,13 +67,40 @@ def _request(url: str, payload: dict[str, object] | None = None) -> dict[str, ob
 def test_batch_correction_survives_restart_exports_and_undoes(tmp_path: Path) -> None:
     transcript_path = tmp_path / "transcript.json"
     original = [
-        {"start": 0.0, "end": 1.2, "text": "Orion 将于周五上线。", "speaker": "林青"},
-        {"start": 1.3, "end": 3.0, "text": "Orion 已获 Orion 团队确认。", "speaker": "周宁"},
+        {
+            "id": "segment-1",
+            "start": 0.0,
+            "end": 1.2,
+            "text": "Orion 将于周五上线。",
+            "speaker": "林青",
+        },
+        {
+            "id": "segment-2",
+            "start": 1.3,
+            "end": 3.0,
+            "text": "Orion 已获 Orion 团队确认。",
+            "speaker": "周宁",
+        },
     ]
     save_request = {"segments": original, "speakers": ["林青", "周宁"]}
 
     with _serve_record(transcript_path) as base_url:
         _request(f"{base_url}/api/transcript/save", save_request)
+        created_marker = _request(
+            f"{base_url}/api/chapter-markers",
+            {"title": "上线计划", "time": 0.5},
+        )["marker"]
+        saved_before_preview = transcript_path.read_bytes()
+        draft_segments = [dict(segment) for segment in original]
+        draft_segments[0]["text"] = "编辑中的 Orion 草稿。"
+        draft_preview = _request(
+            f"{base_url}/api/replace/preview",
+            {"find": "Orion", "replacement": "天枢", "segments": draft_segments},
+        )
+        assert draft_preview["count"] == 3
+        assert draft_preview["matches"][0]["before"] == "编辑中的 Orion 草稿。"
+        assert transcript_path.read_bytes() == saved_before_preview
+
         preview = _request(
             f"{base_url}/api/replace/preview",
             {"find": "Orion", "replacement": "天枢"},
@@ -90,6 +117,15 @@ def test_batch_correction_survives_restart_exports_and_undoes(tmp_path: Path) ->
             "天枢 已获 Orion 团队确认。",
             "Orion 已获 天枢 团队确认。",
         ]
+        assert transcript_path.read_bytes() == saved_before_preview
+
+        no_selection = _request(
+            f"{base_url}/api/replace/apply",
+            {"find": "Orion", "replacement": "天枢", "selected": []},
+        )
+        assert no_selection["replaced"] == 0
+        assert no_selection["segments"] == original
+        assert transcript_path.read_bytes() == saved_before_preview
 
         selected_ids = [match["id"] for match in matches[:-1]]
         applied = _request(
@@ -105,11 +141,14 @@ def test_batch_correction_survives_restart_exports_and_undoes(tmp_path: Path) ->
         assert [(segment["start"], segment["end"], segment["speaker"]) for segment in updated] == [
             (segment["start"], segment["end"], segment["speaker"]) for segment in original
         ]
+        assert [segment["id"] for segment in updated] == [segment["id"] for segment in original]
 
     with _serve_record(transcript_path) as base_url:
         restored = _request(f"{base_url}/api/transcript")
         assert restored["segments"] == updated
         assert restored["can_undo"] is True
+        markers = _request(f"{base_url}/api/chapter-markers")["markers"]
+        assert markers == [created_marker]
 
         request = Request(
             f"{base_url}/api/export",
