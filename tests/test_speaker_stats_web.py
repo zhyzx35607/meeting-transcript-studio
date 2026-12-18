@@ -298,36 +298,43 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
             third_loop = page.locator(
                 '#segment-list .segment[data-index="2"] [data-action="loop"]'
             )
+
+            def loop_state() -> dict[str, object]:
+                return page.evaluate(
+                    """() => ({
+                        buttons: [...document.querySelectorAll('#segment-list [data-action="loop"]')]
+                            .map(button => button.getAttribute('aria-pressed')),
+                        toggle: document.querySelector('#segment-loop-toggle').getAttribute('aria-pressed'),
+                        status: document.querySelector('#segment-loop-status').innerText,
+                        currentTime: document.querySelector('#audio-player').currentTime,
+                    })"""
+                )
+
             first_loop.click()
             assert first_loop.get_attribute("aria-pressed") == "true"
 
             third_loop.click()
-            assert first_loop.get_attribute("aria-pressed") == "false"
-            assert third_loop.get_attribute("aria-pressed") == "true"
-            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "true"
-            third_loop_status = page.locator("#segment-loop-status").inner_text()
-            assert page.locator("#audio-player").evaluate("player => player.currentTime") == pytest.approx(
-                4.0, abs=0.25
-            )
+            state = loop_state()
+            assert state["buttons"][0] == "false"
+            assert state["buttons"][2] == "true"
+            assert state["toggle"] == "true"
+            third_loop_status = state["status"]
+            assert state["currentTime"] == pytest.approx(4.0, abs=0.25)
 
             page.locator("#previous-segment").click()
-            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "true"
-            assert third_loop.get_attribute("aria-pressed") == "false"
-            assert page.locator(
-                '#segment-list .segment[data-index="1"] [data-action="loop"]'
-            ).get_attribute("aria-pressed") == "true"
-            assert page.locator("#segment-loop-status").inner_text() != third_loop_status
-            assert page.locator("#audio-player").evaluate("player => player.currentTime") == pytest.approx(
-                1.0, abs=0.25
-            )
+            state = loop_state()
+            assert state["toggle"] == "true"
+            assert state["buttons"][2] == "false"
+            assert state["buttons"][1] == "true"
+            assert state["status"] != third_loop_status
+            assert state["currentTime"] == pytest.approx(1.0, abs=0.25)
 
             page.locator("#next-segment").click()
-            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "true"
-            assert third_loop.get_attribute("aria-pressed") == "true"
-            assert page.locator("#segment-loop-status").inner_text() == third_loop_status
-            assert page.locator("#audio-player").evaluate("player => player.currentTime") == pytest.approx(
-                4.0, abs=0.25
-            )
+            state = loop_state()
+            assert state["toggle"] == "true"
+            assert state["buttons"][2] == "true"
+            assert state["status"] == third_loop_status
+            assert state["currentTime"] == pytest.approx(4.0, abs=0.25)
 
             page.locator("#exit-segment-loop").click()
             assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "false"
