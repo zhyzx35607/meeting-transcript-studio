@@ -3476,6 +3476,7 @@ function codePointOffsetToUtf16(value, offset) {
 searchInput.addEventListener('input', () => {
   updateSpeakerExportControls();
   updateTimeRangeControls(true);
+  segments.forEach((_, index) => renderTranscriptSegmentText(index));
   updateSearchVisibility();
   scheduleSearch();
 });
@@ -3649,7 +3650,7 @@ function focusSearchResult(index) {
   }
   focusTranscriptSegment(result.segment_index);
   searchResultsBox.children[index]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  if (isValidTimestamp(result.start)) seekTo(result.start);
+  if (isValidTimestamp(result.start)) seekTo(result.start, { autoplay: false });
 }
 
 function focusTranscriptSegment(index) {
@@ -3875,7 +3876,7 @@ function navigateSegment(offset) {
   else seekTo(segments[targetIndex].start);
 }
 
-function seekTo(seconds) {
+function seekTo(seconds, { autoplay = true } = {}) {
   const target = Number(seconds);
   if (!Number.isFinite(target) || !activePlayer.src) return false;
   const player = activePlayer;
@@ -3884,7 +3885,7 @@ function seekTo(seconds) {
     if (revision !== mediaRevision || player !== activePlayer || !player.src) return;
     try {
       player.currentTime = target;
-      player.play().catch(() => {});
+      if (autoplay) player.play().catch(() => {});
     } catch {
       setStatus('录音尚未准备好，请稍后再试。', true);
     }
@@ -4593,10 +4594,15 @@ function saveTranscriptText(segment, text) {
 }
 
 async function saveCurrentTranscript() {
+  const hasUnsavedDraft = () => segments.some((segment) => (
+    segment.textDraft !== undefined && segment.textDraft !== segment.text
+  ));
+  if (savedTranscriptRevision >= transcriptRevision && !hasUnsavedDraft()) return;
+
   let savedRevision;
   do {
     savedRevision = await saveTranscript({ includeDrafts: true });
-  } while (savedRevision !== transcriptRevision);
+  } while (savedRevision !== transcriptRevision || hasUnsavedDraft());
 }
 
 searchPrevious.addEventListener('click', () => moveSearchResult(-1));

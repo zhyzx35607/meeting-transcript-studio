@@ -222,6 +222,94 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             browser.close()
 
 
+def test_clicking_current_meeting_search_result_seeks_to_match(tmp_path: Path) -> None:
+    playwright = _load_playwright()
+    segments = [
+        {"start": 0.0, "end": 2.0, "text": "预算讨论", "speaker": "甲方"},
+        {"start": 4.0, "end": 6.0, "text": "关于预算讨论，发布计划已经确认", "speaker": "乙方"},
+    ]
+    with (
+        _run_real_app(tmp_path / "meeting-data", segments) as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+            original_segments = page.evaluate("""async () => {
+                const response = await fetch('/api/transcript');
+                return (await response.json()).segments;
+            }""")
+            page.wait_for_function(
+                "document.querySelector('#audio-player').readyState >= 1 "
+                "&& document.querySelector('#audio-player').duration > 5"
+            )
+            page.locator("#audio-player").evaluate(
+                "player => { player.pause(); player.currentTime = 1; }"
+            )
+            page.wait_for_function(
+                "Math.abs(document.querySelector('#audio-player').currentTime - 1) < 0.1"
+            )
+            page.locator("#search-input").fill("不存在的关键词")
+            page.wait_for_function(
+                "!document.querySelector('#empty-search').hidden "
+                "&& document.querySelector('#search-count').textContent === '0 处'"
+            )
+            assert page.locator("#empty-search").inner_text() == "没有找到符合条件的片段"
+
+            page.locator("#search-input").fill("发布")
+            results = page.locator("#search-results .search-result")
+            results.first.wait_for()
+            assert results.count() == 1
+            assert page.locator("#search-count").inner_text() == "1 处"
+            page.evaluate("""() => {
+                const player = document.querySelector('#audio-player');
+                player.addEventListener('seeked', () => {
+                    window.transcriptSearchSeekTime = player.currentTime;
+                }, { once: true });
+            }""")
+
+            results.first.click()
+
+            page.wait_for_function("window.transcriptSearchSeekTime !== undefined")
+            assert page.evaluate("window.transcriptSearchSeekTime") == pytest.approx(4.0, abs=0.25)
+            assert page.locator('#segment-list .segment[data-index="1"]').is_visible()
+            assert "is-targeted" in page.locator(
+                '#segment-list .segment[data-index="1"]'
+            ).get_attribute("class")
+            assert (
+                page.locator(
+                    '#segment-list .segment[data-index="1"] .transcript-search-highlight'
+                ).inner_text()
+                == "发布"
+            )
+            assert page.locator("#audio-player").evaluate("player => player.paused") is True
+            updated_segments = page.evaluate("""async () => {
+                const response = await fetch('/api/transcript');
+                return (await response.json()).segments;
+            }""")
+            assert updated_segments == original_segments
+        finally:
+            browser.close()
+
+
+def test_empty_meeting_explains_transcript_is_unavailable(tmp_path: Path) -> None:
+    playwright = _load_playwright()
+    with (
+        _run_real_app(tmp_path / "meeting-data", [], audio_available=False) as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#empty-search").wait_for(state="visible")
+            assert page.locator("#empty-search").inner_text() == "当前还没有转写片段"
+        finally:
+            browser.close()
+
+
 def test_segment_loop_wraps_at_boundary_and_resets_after_refresh(tmp_path: Path) -> None:
     playwright = _load_playwright()
     with (
