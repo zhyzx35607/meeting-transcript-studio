@@ -400,6 +400,33 @@
             <ol id="quote-range-list"></ol>
           </div>
         </section>
+        <section class="range-wav-panel" id="range-wav-panel" aria-labelledby="range-wav-title">
+          <div class="range-wav-heading">
+            <div>
+              <h3 id="range-wav-title">导出连续片段 WAV</h3>
+              <p>选择起止转写片段，导出两者之间完整、连续的原声。</p>
+            </div>
+          </div>
+          <div class="range-wav-tools">
+            <label class="range-wav-select-field" for="range-wav-start">起始片段
+              <select id="range-wav-start" aria-label="连续 WAV 起始片段" disabled></select>
+            </label>
+            <label class="range-wav-select-field" for="range-wav-end">结束片段
+              <select id="range-wav-end" aria-label="连续 WAV 结束片段" disabled></select>
+            </label>
+            <label class="quote-padding-field" for="range-wav-before">起点留白
+              <input id="range-wav-before" type="number" min="0" max="5" step="0.1" value="0" disabled /> 秒
+            </label>
+            <label class="quote-padding-field" for="range-wav-after">终点留白
+              <input id="range-wav-after" type="number" min="0" max="5" step="0.1" value="0" disabled /> 秒
+            </label>
+            <button class="button button-outline" id="preview-range-wav" type="button" disabled>生成连续 WAV</button>
+            <button class="button button-dark" id="download-range-wav" type="button" hidden disabled>下载 WAV</button>
+            <audio class="range-wav-preview" id="range-wav-preview-audio" controls preload="metadata" hidden></audio>
+          </div>
+          <p class="range-wav-summary" id="range-wav-summary" aria-live="polite">导入转写记录后选择片段范围。</p>
+          <p class="range-wav-status" id="range-wav-status" aria-live="polite">当前会议没有可用的源音频，不能试听或下载连续 WAV。</p>
+        </section>
         <div class="segment-list" id="segment-list" aria-live="polite"></div>
         <div class="empty-search" id="empty-search" hidden>没有找到匹配内容</div>
           </div>

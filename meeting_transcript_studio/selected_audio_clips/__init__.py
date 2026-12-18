@@ -149,6 +149,58 @@ def render_selected_audio(
         raise SelectedAudioClipError("FFmpeg 未生成有效的 M4A 音频摘录。")
 
 
+def render_audio_interval_wav(
+    source_path: Path,
+    start: float,
+    end: float,
+    output_path: Path,
+) -> None:
+    """从源录音中裁切一个连续区间并编码为 PCM WAV。"""
+    if not source_path.is_file():
+        raise SelectedAudioClipError("找不到会议原始录音。")
+    start = _finite_number(start, "摘录开始时间")
+    end = _finite_number(end, "摘录结束时间")
+    if start < 0 or end <= start:
+        raise SelectedAudioClipError("摘录时间范围无效。")
+
+    output_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        subprocess.run(
+            [
+                "ffmpeg",
+                "-nostdin",
+                "-hide_banner",
+                "-loglevel",
+                "error",
+                "-y",
+                "-i",
+                str(source_path),
+                "-ss",
+                f"{start:.6f}",
+                "-t",
+                f"{end - start:.6f}",
+                "-map",
+                "0:a:0",
+                "-vn",
+                "-c:a",
+                "pcm_s16le",
+                "-f",
+                "wav",
+                str(output_path),
+            ],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=300,
+        )
+    except (OSError, subprocess.SubprocessError) as error:
+        raise SelectedAudioClipError(
+            "无法生成 WAV 音频摘录，请确认录音包含可用音轨并已安装 FFmpeg。"
+        ) from error
+    if not output_path.is_file() or output_path.stat().st_size == 0:
+        raise SelectedAudioClipError("FFmpeg 未生成有效的 WAV 音频摘录。")
+
+
 def render_selected_note(meeting_name: str, clips: Sequence[SelectedClip]) -> str:
     """生成带会议名、原始时间范围、实际边界和逐段文字的 Markdown 摘录。"""
     if not clips:

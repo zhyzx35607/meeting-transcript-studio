@@ -19,7 +19,7 @@
 - 在会议详情从转写生成待审行动项候选，逐条编辑负责人、事项和可选截止日期后保存；每条保留原文及时间位置，可跳回播放器核对，并支持手动新增、完成、删除和导出 Markdown、CSV 或 `.ics` 日历文件。
 - 在会议详情生成会议后续跟进邮件草稿；可编辑草稿、复制或下载，行动项负责人和转录来源时间戳沿用已保存行动项及其关联片段。
 - 在会议详情把已选转写片段整理为独立决策记录。每条保留决策内容、时间戳、发言人和原始片段，支持编辑、删除，点击来源可跳回播放器核对原声。
-- 在转写中选中多段关键发言，按所选顺序拼成一条原声精华；可调整每段前后留白、试听并命名，下载 M4A 音频和包含原会议名称、原始时间范围及文字摘录的 Markdown。
+- 在转写中选中连续或不连续的多段关键发言，按所选顺序拼成一条原声精华；可调整每段前后留白、试听并命名，下载 M4A 音频和包含原会议名称、原始时间范围及文字摘录的 Markdown。
 - 批量修正反复识别错误的姓名、产品名或缩写。先预览匹配，再选择应用；支持撤销最近一次修正。
 - 导出 Markdown、TXT、SRT、VTT、JSON 或单文件 HTML；Markdown 和纯文本记录包含发言人、起止时间及校对后的正文。
 - 在会议详情页打开“会议纪要”，可预览带会议名称、日期、发言人和段落时间戳的打印版纪要；摘要可直接编辑，段落显示选项会随预览同步更新，并可导出 PDF 归档或发送给参会者。
@@ -45,7 +45,14 @@ uv sync --locked && uv run --locked meeting-transcript-studio --host 127.0.0.1 -
 
 字幕导入会直接读取字幕片段，启动后即可使用。首次导入音视频并开始语音转写时会下载默认的多语言 `tiny` 模型，下载完成后可在本机离线转写。`$TMPDIR` 中的虚拟环境和缓存可重新创建，长期保存的会议默认位于启动目录的 `.meeting-transcript-studio/`。
 
-要试听和导出选段音频，还需安装 FFmpeg（包含 `ffmpeg` 和 `ffprobe`）。例如 Debian 或 Ubuntu 可运行 `sudo apt install ffmpeg`，macOS 可运行 `brew install ffmpeg`。
+要试听和导出选段音频，还需在运行工作台的本机安装 FFmpeg（包含 `ffmpeg` 和 `ffprobe`）。例如 Debian 或 Ubuntu 可运行 `sudo apt install ffmpeg`，macOS 可运行 `brew install ffmpeg`。安装后在终端确认两个命令都可用：
+
+```bash
+ffmpeg -version
+ffprobe -version
+```
+
+如果命令不存在，请先完成安装并确保它们位于工作台进程的 `PATH` 中，再重新启动工作台。
 
 需要更换端口时可运行以下命令。
 
@@ -422,9 +429,36 @@ MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
 
 ### 选中发言剪出原声
 
-在转写编辑器中选中需要分享的发言，点击“剪出这段原声”打开试听面板。可选取不连续的多个片段；片段会按你的选择顺序拼接。每段都可设置标题和前后留白，面板会显示按原片段时间及留白计算出的实际截取边界。生成试听后，可播放并调整边界，确认后下载一条 M4A 精华音频，同时下载 Markdown 摘录。摘录会列出会议名称、每段原始时间范围和对应转写文字，方便收听者查找上下文。留白最多 5 秒，超出录音边界的部分会截到录音起止处。
+在转写编辑器中选中需要分享的发言，点击“剪出这段原声”打开试听面板。连续片段和不连续片段都可以选；多个片段会按勾选顺序拼接，不要求按录音时间排序。每段都可设置标题和 0 至 5 秒的前后留白，面板会显示按原片段时间及留白计算出的实际截取边界；留白超出录音边界时会截到录音起止处。生成试听后，可播放并调整边界，确认后下载一条 M4A 精华音频，同时下载 Markdown 摘录。摘录会列出会议名称、每段原始时间范围和对应转写文字，方便收听者查找上下文。
 
-剪辑和导出使用本机 FFmpeg（需提供 `ffmpeg` 和 `ffprobe` 命令）。首次导入时，网页会将源录音保存在工作台数据目录，以便稍后按转写时间生成和试听摘录。
+剪辑和导出使用本机 FFmpeg（需提供 `ffmpeg` 和 `ffprobe` 命令）。首次导入时，网页会将源录音保存在工作台数据目录，以便稍后按转写时间生成和试听摘录。摘录需要会议包含源音视频；独立字幕会议无法生成原声。
+
+### 连续转录片段导出 WAV
+
+在会议详情页的“会议记录”下方打开“导出连续片段 WAV”，分别选择起始和结束转录段落。页面会显示包含两端段落及其间原声的时间范围和预计时长；点击“生成连续 WAV”即可试听，确认后点击“下载 WAV”。导出只包含这一段连续音频，不会修改原录音、转录正文或章节书签。下载文件名包含会议名称、段落序号和精确时间范围。没有源录音（例如独立字幕会议）时，页面会显示中文说明，不会提供虚假的下载成功提示。
+
+裁切、试听和下载使用运行工作台的本机 FFmpeg。请按“安装与启动”一节安装 FFmpeg，并确认 `ffmpeg -version` 和 `ffprobe -version` 均可运行。Debian 或 Ubuntu 可用 `sudo apt install ffmpeg`，macOS 可用 `brew install ffmpeg`；安装后重启工作台以确保进程的 `PATH` 已更新。
+
+#### 自动化真实浏览器冒烟
+
+以下脚本生成带有已知分段音调的本地 WAV，通过正式音频导入入口创建会议，并用本机固定转写结果避免下载/运行 ASR 模型。真实 Chromium 页面会选择连续段落、生成并播放试听、下载 WAV，再用 `ffprobe` 和源音频首尾波形核验文件格式、时长及裁切边界；同时导入无音频字幕会议检查中文提示。脚本检查浏览器控制台错误、页面异常和 HTTP 5xx。安装锁定依赖后运行（复用本机已有的 Chromium，不需要重新下载浏览器）：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-audio-excerpt-venv"
+export UV_CACHE_DIR="$TMPDIR/meeting-audio-excerpt-uv-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_meeting_audio_excerpt.py
+```
+
+冒烟会将临时会议数据、选择/试听/无音频状态截图、下载 WAV、`ffprobe` 输出和核验 JSON 保存在 `$TMPDIR/meeting-audio-excerpt-smoke-*/`，并在退出时停止本地服务。
+
+还可单独运行无浏览器的真实音频与 HTTP 导出测试：
+
+```bash
+uv run --locked pytest -q tests/test_selected_audio_clips.py tests/test_selected_audio_clips_audio.py tests/test_selected_audio_clips_web.py
+```
 
 ## 命令行转写
 

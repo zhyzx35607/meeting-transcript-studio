@@ -13,7 +13,9 @@ import pytest
 
 from meeting_transcript_studio.audio_quotes import probe_duration
 from meeting_transcript_studio.selected_audio_clips import (
+    SelectedAudioClipError,
     map_selected_segments,
+    render_audio_interval_wav,
     render_selected_audio,
 )
 
@@ -71,3 +73,28 @@ def test_two_noncontiguous_real_audio_clips_export_in_user_order(tmp_path: Path)
     assert _correlation(first, source_end) > 0.8
     assert _correlation(second, source_start) > 0.8
     assert _correlation(first, source_end) > _correlation(first, source_start) + 0.3
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="真实音频导出测试需要 FFmpeg 和 ffprobe",
+)
+def test_contiguous_interval_exports_only_the_requested_wav_audio(tmp_path: Path) -> None:
+    with wave.open(str(FIXTURE), "rb") as source_file:
+        source_samples = array.array("h", source_file.readframes(source_file.getnframes()))
+    output = tmp_path / "nested" / "连续摘录.wav"
+    render_audio_interval_wav(FIXTURE, 4.0, 6.0, output)
+
+    assert probe_duration(output) == pytest.approx(2.0, abs=0.03)
+    assert output.stat().st_size < FIXTURE.stat().st_size
+    actual = _decode_mono(output)
+    window = int(0.6 * SAMPLE_RATE)
+    actual_window = actual[int(0.3 * SAMPLE_RATE) : int(0.3 * SAMPLE_RATE) + window]
+    expected_window = source_samples[4 * SAMPLE_RATE + int(0.3 * SAMPLE_RATE) :][:window]
+
+    assert _correlation(actual_window, expected_window) > 0.99
+
+
+def test_contiguous_interval_reports_missing_source_in_chinese(tmp_path: Path) -> None:
+    with pytest.raises(SelectedAudioClipError, match="找不到会议原始录音"):
+        render_audio_interval_wav(tmp_path / "missing.wav", 1.0, 2.0, tmp_path / "excerpt.wav")
