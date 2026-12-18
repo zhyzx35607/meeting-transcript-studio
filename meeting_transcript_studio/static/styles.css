@@ -417,6 +417,18 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .quote-status:empty { display: none; }
 .quote-preview { flex: 1 1 230px; min-width: 180px; height: 32px; }
 .audio-quote-tools button:disabled { opacity: .55; cursor: not-allowed; }
+.range-wav-panel { margin: 0 24px 12px; padding: 14px 15px; border: 1px solid #e5e9e0; border-radius: 9px; background: #f7f9f5; }
+.range-wav-heading h3 { margin: 0; color: #3e4938; font-size: 12px; font-weight: 600; }
+.range-wav-heading p { margin: 4px 0 0; color: #85897f; font-size: 10px; }
+.range-wav-tools { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; margin-top: 11px; }
+.range-wav-select-field { display: inline-flex; align-items: center; gap: 5px; color: #767c70; font-size: 10px; white-space: nowrap; }
+.range-wav-select-field select { max-width: 220px; height: 30px; border: 1px solid #e3e6dd; border-radius: 5px; padding: 0 7px; background: #fffefa; color: #4c5148; font-size: 10px; }
+.range-wav-tools .button { min-height: 30px; padding: 0 10px; font-size: 10px; }
+.range-wav-tools button:disabled { opacity: .55; cursor: not-allowed; }
+.range-wav-preview { flex: 1 1 230px; min-width: 180px; height: 32px; }
+.range-wav-summary, .range-wav-status { margin: 8px 0 0; color: #7c8276; font-size: 9px; }
+.range-wav-status { min-height: 12px; }
+.range-wav-status:empty { display: none; }
 .empty-search { padding: 30px; border-top: 1px solid var(--line); text-align: center; color: var(--muted); font-size: 12px; }
 .status { min-height: 22px; text-align: center; padding-top: 12px; color: #5d7551; font-size: 11px; }
 .status.error { color: #a54f40; }
@@ -489,6 +501,10 @@ footer { padding-top: 14px; text-align: center; color: #a0a197; font-size: 10px;
   .audio-quote-panel { margin: 0 16px 12px; padding: 12px; }
   .audio-quote-heading { flex-direction: column; gap: 5px; }
   .audio-quote-tools { gap: 7px; }
+  .range-wav-panel { margin: 0 16px 12px; padding: 12px; }
+  .range-wav-tools { gap: 7px; }
+  .range-wav-select-field { flex: 1 1 100%; justify-content: space-between; }
+  .range-wav-select-field select { flex: 1; max-width: none; }
   .speaker-panel-heading { flex-direction: column; }
   .speaker-filter { width: 100%; }
   .speaker-filter select { flex: 1; }

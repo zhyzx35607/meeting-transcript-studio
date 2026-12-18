@@ -71,6 +71,7 @@ from .selected_audio_clips import (
     SelectedAudioClipError,
     SelectedClip,
     map_selected_segments,
+    render_audio_interval_wav,
     render_selected_audio,
     render_selected_note,
 )
@@ -570,6 +571,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._export_bilingual()
         elif path == "/api/audio-quote":
             self._audio_quote()
+        elif path == "/api/audio-quote/range-wav":
+            self._audio_quote_range_wav()
         elif path == "/api/action-items":
             self._create_action_item()
         elif path == "/api/decisions":
@@ -1875,6 +1878,80 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"音频摘录导出失败：{error}")
+
+    def _audio_quote_range_wav(self) -> None:
+        try:
+            request = self._read_json_request()
+            start_index = request.get("start_index")
+            end_index = request.get("end_index")
+            if (
+                not isinstance(start_index, int)
+                or isinstance(start_index, bool)
+                or not isinstance(end_index, int)
+                or isinstance(end_index, bool)
+            ):
+                raise TypeError("请选择有效的连续转写范围。")
+            before = self._quote_padding(request.get("before_seconds", 0), "起点")
+            after = self._quote_padding(request.get("after_seconds", 0), "终点")
+
+            transcript_dir = self.server.transcript_path.parent
+            transcript_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                prefix="meeting-audio-range-", dir=transcript_dir
+            ) as directory:
+                output_path = Path(directory) / "range.wav"
+                with self.server.transcript_lock:
+                    record = self._load_record()
+                    source_path = self._audio_source_path(record)
+                    if source_path is None:
+                        raise ValueError("当前会议没有可用的源音频，无法生成连续 WAV。")
+                    if not source_path.is_file():
+                        raise ValueError("当前会议的源音频文件不存在，无法生成连续 WAV。")
+                    quote_start, quote_end = map_segments_to_range(
+                        record["segments"],
+                        start_index,
+                        end_index,
+                        record["audio_duration"],
+                        before,
+                        after,
+                    )
+                    snapshot_path = Path(directory) / source_path.name
+                    os.link(source_path, snapshot_path)
+                    meeting_name = str(record.get("meeting_name") or "未命名会议")
+
+                render_audio_interval_wav(snapshot_path, quote_start, quote_end, output_path)
+                meeting_stem = Path(meeting_name.replace("\\", "/")).stem
+                meeting_stem = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]+', "-", meeting_stem)
+                meeting_stem = meeting_stem.strip(" .-")[:80] or "未命名会议"
+                filename = (
+                    f"{meeting_stem}-第{start_index + 1:03d}至{end_index + 1:03d}段-"
+                    f"{quote_start:.3f}s至{quote_end:.3f}s.wav"
+                )
+                fallback_filename = f"meeting-range-{start_index + 1:03d}-{end_index + 1:03d}.wav"
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{fallback_filename}"; '
+                    f"filename*=UTF-8''{quote(filename.encode('utf-8'), safe='')}",
+                )
+                self.send_header("Content-Length", str(output_path.stat().st_size))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "private, no-store")
+                self.end_headers()
+                with output_path.open("rb") as audio_file:
+                    shutil.copyfileobj(audio_file, self.wfile, length=READ_CHUNK_SIZE)
+        except (
+            SelectedAudioClipError,
+            AudioQuoteError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            ValueError,
+            TypeError,
+        ) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, str(error))
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"连续 WAV 摘录导出失败：{error}")
 
     def _send_quote_range_headers(self, clips: list[SelectedClip]) -> None:
         boundaries = [
