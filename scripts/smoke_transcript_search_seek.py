@@ -147,7 +147,9 @@ def write_record(
     record = {
         "segments": segments,
         "chapter_markers": [],
-        "topic_chapters": None,
+        # Prevent the page's normal topic-chapter initialization from generating
+        # and persisting unrelated metadata during this read-only search check.
+        "topic_chapters": [],
         "topic_chapters_generated": False,
         "speakers": list(
             dict.fromkeys(
