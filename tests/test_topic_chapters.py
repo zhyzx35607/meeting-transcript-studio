@@ -39,3 +39,21 @@ def test_generation_omits_zero_duration_segments_and_rejects_bad_order() -> None
             {"start": 5, "end": 6, "text": "后面的片段。"},
             {"start": 1, "end": 2, "text": "前面的片段。"},
         ])
+
+
+def test_generation_does_not_split_overlapping_transcript_segments() -> None:
+    segments = [
+        {"start": 0, "end": 110, "text": "alpha launch quartz orbit"},
+        {"start": 5, "end": 20, "text": "alpha launch quartz satellite"},
+        {"start": 15, "end": 30, "text": "alpha launch orbit telescope"},
+        {"start": 25, "end": 40, "text": "alpha launch quartz comet"},
+        {"start": 35, "end": 50, "text": "alpha launch orbit asteroid"},
+        {"start": 45, "end": 100, "text": "alpha launch quartz nebula"},
+        {"start": 55, "end": 65, "text": "budget finance ledger invoice"},
+        {"start": 120, "end": 130, "text": "budget finance ledger payroll"},
+        {"start": 135, "end": 145, "text": "budget finance ledger audit"},
+    ]
+
+    chapters = generate_chapters(segments)
+
+    assert [(chapter["start"], chapter["end"]) for chapter in chapters] == [(0.0, 145.0)]

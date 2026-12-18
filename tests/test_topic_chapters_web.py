@@ -84,6 +84,29 @@ def test_generated_chapters_persist_and_refresh_after_transcript_edit(tmp_path: 
         assert refreshed[0]["end"] == generated[0]["end"]
 
 
+def test_generated_chapters_accept_overlapping_transcript_segments(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    segments = [
+        {"start": 0.0, "end": 110.0, "text": "alpha launch quartz orbit"},
+        {"start": 5.0, "end": 20.0, "text": "alpha launch quartz satellite"},
+        {"start": 15.0, "end": 30.0, "text": "alpha launch orbit telescope"},
+        {"start": 25.0, "end": 40.0, "text": "alpha launch quartz comet"},
+        {"start": 35.0, "end": 50.0, "text": "alpha launch orbit asteroid"},
+        {"start": 45.0, "end": 100.0, "text": "alpha launch quartz nebula"},
+        {"start": 55.0, "end": 65.0, "text": "budget finance ledger invoice"},
+        {"start": 120.0, "end": 130.0, "text": "budget finance ledger payroll"},
+        {"start": 135.0, "end": 145.0, "text": "budget finance ledger audit"},
+    ]
+    transcript_path.write_text(
+        json.dumps({"segments": segments, "audio_duration": 180.0}), encoding="utf-8"
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        chapters = _json_request(f"{base_url}/api/topic-chapters")["chapters"]
+
+    assert [(chapter["start"], chapter["end"]) for chapter in chapters] == [(0.0, 145.0)]
+
+
 def test_manual_chapters_survive_transcript_edits_and_reject_overlap(tmp_path: Path) -> None:
     transcript_path = tmp_path / "transcript.json"
     segments = [

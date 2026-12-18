@@ -37,22 +37,33 @@ def generate_chapters(
 
     boundaries: list[int] = []
     chapter_start = 0
+    chapter_end = rows[0]["end"]
+    remaining_ends = [0.0] * len(rows)
+    remaining_end = 0.0
+    for index in range(len(rows) - 1, -1, -1):
+        remaining_end = max(remaining_end, rows[index]["end"])
+        remaining_ends[index] = remaining_end
+
     for index in range(1, len(rows)):
-        gap = rows[index]["start"] - rows[index - 1]["end"]
-        duration = rows[index - 1]["end"] - rows[chapter_start]["start"]
-        remaining = rows[-1]["end"] - rows[index]["start"]
+        gap = rows[index]["start"] - chapter_end
+        duration = chapter_end - rows[chapter_start]["start"]
+        remaining = remaining_ends[index] - rows[index]["start"]
         split_for_gap = gap >= 45
         split_for_topic = (
-            duration >= 90
+            gap >= 0
+            and duration >= 90
             and remaining >= 60
             and index - chapter_start >= 3
             and len(rows) - index >= 3
             and _topic_similarity(rows[max(chapter_start, index - 3):index], rows[index:index + 3]) <= 0.06
         )
-        split_for_length = duration >= 600
+        split_for_length = gap >= 0 and duration >= 600
         if split_for_gap or split_for_topic or split_for_length:
             boundaries.append(index)
             chapter_start = index
+            chapter_end = rows[index]["end"]
+        else:
+            chapter_end = max(chapter_end, rows[index]["end"])
 
     groups: list[tuple[int, int]] = []
     first = 0
@@ -65,7 +76,7 @@ def generate_chapters(
         {
             "title": _chapter_title(rows[start_index:end_index]),
             "start": rows[start_index]["start"],
-            "end": rows[end_index - 1]["end"],
+            "end": max(row["end"] for row in rows[start_index:end_index]),
         }
         for start_index, end_index in groups
     ]

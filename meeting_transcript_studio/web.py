@@ -2046,7 +2046,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     chunk = source.read(min(READ_CHUNK_SIZE, remaining))
                     if not chunk:
                         break
-                    self.wfile.write(chunk)
+                    try:
+                        self.wfile.write(chunk)
+                    except (BrokenPipeError, ConnectionResetError):
+                        return
                     remaining -= len(chunk)
         except FileNotFoundError:
             self._send_error(HTTPStatus.NOT_FOUND, "源录音文件不存在")
