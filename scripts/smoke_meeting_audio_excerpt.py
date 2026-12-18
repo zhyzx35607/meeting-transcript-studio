@@ -58,12 +58,15 @@ def create_recording(path: Path) -> None:
 def create_transcription_injection(directory: Path, marker: Path) -> None:
     source = f'''import json
 import os
+from pathlib import Path
+
 import meeting_transcript_studio.transcription as _transcription
+
 
 def _smoke_transcribe_audio(audio_path):
     marker = os.environ["MTS_SMOKE_TRANSCRIPTION_MARKER"]
     with open(marker, "w", encoding="utf-8") as output:
-        json.dump({{"uploaded_audio": str(audio_path), "segments": 3}}, output)
+        json.dump({{"uploaded_audio": Path(audio_path).name, "segments": 3}}, output)
     return {EXPECTED_SEGMENTS!r}
 
 _transcription.transcribe_audio = _smoke_transcribe_audio
@@ -275,7 +278,7 @@ def verify_preserved_meeting_state(
             "sha256_after_disk": content_hash(current_bookmarks),
         },
         "source_audio": {
-            "path": str(source_audio_path),
+            "path": source_audio_path.name,
             "sha256_before": expected_audio_hash,
             "sha256_after": current_audio_hash,
         },
@@ -347,8 +350,8 @@ def save_audio_boundary_report(
         "audio_stream": ffprobe["streams"][0],
     }
     report = {
-        "source_file": str(source_path),
-        "excerpt_file": str(excerpt_path),
+        "source_file": source_path.name,
+        "excerpt_file": excerpt_path.relative_to(report_path.parent).as_posix(),
         "boundary_validation": boundary_checks,
     }
     report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -582,12 +585,24 @@ def run(evidence_dir: Path | None = None) -> Path:
                 timeout=30,
             )
             (evidence_dir / "ffprobe.json").write_text(
-                ffprobe_result.stdout, encoding="utf-8"
+                json.dumps(
+                    {
+                        **json.loads(ffprobe_result.stdout),
+                        "format": {
+                            **json.loads(ffprobe_result.stdout)["format"],
+                            "filename": download_path.relative_to(evidence_dir).as_posix(),
+                        },
+                    },
+                    ensure_ascii=False,
+                    indent=2,
+                ),
+                encoding="utf-8",
             )
+            sanitized_ffprobe = (evidence_dir / "ffprobe.json").read_text(encoding="utf-8")
             boundary_checks = save_audio_boundary_report(
                 source_path,
                 download_path,
-                ffprobe_result.stdout,
+                sanitized_ffprobe,
                 evidence_dir / "audio-boundary-report.json",
             )
             failed_checks = [name for name, passed in boundary_checks["checks"].items() if not passed]
@@ -664,7 +679,7 @@ def run(evidence_dir: Path | None = None) -> Path:
                 json.dumps(
                     {
                         "upload": {
-                            "recording": str(source_path),
+                            "recording": source_path.name,
                             "audio_available": upload_result["audio_available"],
                             "transcript_segments": len(upload_result["segments"]),
                             "transcription_stub_used": marker_path.is_file(),
@@ -675,12 +690,17 @@ def run(evidence_dir: Path | None = None) -> Path:
                             "duration_seconds": preview_duration,
                         },
                         "selected_range_summary": range_summary,
-                        "download": str(download_path),
+                        "download": download_path.relative_to(evidence_dir).as_posix(),
                         "audio_boundary_checks": boundary_checks["checks"],
                         "meeting_preservation": preservation,
                         "no_audio_status": no_audio_status,
                         "no_audio_checks": no_audio_checks,
-                        "evidence": {"files": [str(path) for path in required_evidence]},
+                        "evidence": {
+                            "files": [
+                                path.relative_to(evidence_dir).as_posix()
+                                for path in required_evidence
+                            ]
+                        },
                         "browser_errors": browser_errors,
                     },
                     ensure_ascii=False,

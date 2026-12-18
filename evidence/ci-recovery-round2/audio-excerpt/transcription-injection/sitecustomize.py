@@ -1,6 +1,8 @@
 import json
 import os
+
 import meeting_transcript_studio.transcription as _transcription
+
 
 def _smoke_transcribe_audio(audio_path):
     marker = os.environ["MTS_SMOKE_TRANSCRIPTION_MARKER"]
