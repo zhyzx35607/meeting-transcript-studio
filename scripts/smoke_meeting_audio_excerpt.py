@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import argparse
 import array
+import hashlib
 import json
 import math
 import os
@@ -38,6 +39,7 @@ EXPECTED_SEGMENTS = [
     {"start": 6.0, "end": 6.8, "text": "下周同步最终结果。", "speaker": "丙"},
 ]
 SEGMENT_FREQUENCIES = [220, 220, 440, 440, 660, 660, 880, 880, 1100, 1100]
+TRANSCRIPT_BODY_FIELDS = ("start", "end", "text", "speaker")
 
 
 def create_recording(path: Path) -> None:
@@ -129,6 +131,157 @@ def estimated_frequency(samples: array.array[int], sample_rate: int) -> float:
     return crossings / (2 * duration) if duration else 0.0
 
 
+def content_hash(value: object) -> str:
+    serialized = json.dumps(
+        value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
+    ).encode("utf-8")
+    return hashlib.sha256(serialized).hexdigest()
+
+
+def file_hash(path: Path) -> str:
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def transcript_body(segments: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [
+        {field: segment.get(field) for field in TRANSCRIPT_BODY_FIELDS}
+        for segment in segments
+    ]
+
+
+def chapter_bookmarks(markers: list[dict[str, object]]) -> list[dict[str, object]]:
+    return [
+        {"id": marker["id"], "title": marker["title"], "time": float(marker["time"])}
+        for marker in markers
+    ]
+
+
+def browser_json(page: Page, path: str) -> dict[str, object]:
+    result = page.evaluate(
+        """async (path) => {
+          const response = await fetch(path);
+          return { status: response.status, body: await response.json() };
+        }""",
+        path,
+    )
+    if result["status"] != 200:
+        raise AssertionError(f"读取会议接口失败：{path}，HTTP {result['status']}")
+    return result["body"]
+
+
+def add_existing_chapter_bookmark(page: Page) -> list[dict[str, object]]:
+    result = page.evaluate(
+        """async () => {
+          const response = await fetch('/api/chapter-markers', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ title: '导出前已有章节书签', time: 4.0 }),
+          });
+          return { status: response.status, body: await response.json() };
+        }"""
+    )
+    if result["status"] != 201:
+        raise AssertionError(f"创建已有章节书签失败：HTTP {result['status']}")
+    return result["body"]["markers"]
+
+
+def capture_meeting_state(
+    page: Page,
+    transcript_path: Path,
+    source_audio_path: Path,
+    uploaded_audio_hash: str,
+    expected_segments: list[dict[str, object]],
+    expected_markers: list[dict[str, object]],
+) -> dict[str, object]:
+    api_transcript = browser_json(page, "/api/transcript")
+    api_markers = browser_json(page, "/api/chapter-markers")
+    record = json.loads(transcript_path.read_text(encoding="utf-8"))
+    source_audio_hash = file_hash(source_audio_path)
+    api_body = transcript_body(api_transcript["segments"])
+    disk_body = transcript_body(record["segments"])
+    expected_body = transcript_body(expected_segments)
+    api_bookmarks = chapter_bookmarks(api_markers["markers"])
+    disk_bookmarks = chapter_bookmarks(record["chapter_markers"])
+    expected_bookmarks = chapter_bookmarks(expected_markers)
+    checks = {
+        "transcript_body_matches_imported_segments": api_body == expected_body,
+        "transcript_body_matches_disk": disk_body == api_body,
+        "chapter_bookmarks_match_expected": api_bookmarks == expected_bookmarks,
+        "chapter_bookmarks_match_disk": disk_bookmarks == api_bookmarks,
+        "source_audio_matches_uploaded_recording": source_audio_hash == uploaded_audio_hash,
+        "source_audio_reference_matches_file": record["audio_source"]
+        == source_audio_path.name,
+    }
+    failed_checks = [name for name, passed in checks.items() if not passed]
+    if failed_checks:
+        raise AssertionError(f"导出前会议状态不符合预期：{failed_checks}")
+    return {
+        "segments": api_body,
+        "markers": api_bookmarks,
+        "source_audio_reference": record["audio_source"],
+        "source_audio_sha256": source_audio_hash,
+        "transcript_body_sha256": content_hash(api_body),
+        "chapter_bookmarks_sha256": content_hash(api_bookmarks),
+        "checks": checks,
+    }
+
+
+def verify_preserved_meeting_state(
+    page: Page,
+    transcript_path: Path,
+    source_audio_path: Path,
+    baseline: dict[str, object],
+) -> dict[str, object]:
+    api_transcript = browser_json(page, "/api/transcript")
+    api_markers = browser_json(page, "/api/chapter-markers")
+    record = json.loads(transcript_path.read_text(encoding="utf-8"))
+    api_body = transcript_body(api_transcript["segments"])
+    current_body = transcript_body(record["segments"])
+    api_bookmarks = chapter_bookmarks(api_markers["markers"])
+    current_bookmarks = chapter_bookmarks(record["chapter_markers"])
+    current_audio_hash = file_hash(source_audio_path)
+    expected_segments = baseline["segments"]
+    expected_markers = baseline["markers"]
+    expected_audio_hash = baseline["source_audio_sha256"]
+
+    checks = {
+        "transcript_body_unchanged_in_api": api_body == expected_segments,
+        "transcript_body_unchanged_on_disk": current_body == expected_segments,
+        "chapter_bookmarks_unchanged_in_api": api_bookmarks == expected_markers,
+        "chapter_bookmarks_unchanged_on_disk": current_bookmarks == expected_markers,
+        "source_audio_sha256_unchanged": current_audio_hash == expected_audio_hash,
+        "source_audio_reference_unchanged": record["audio_source"]
+        == baseline["source_audio_reference"],
+    }
+    failed_checks = [name for name, passed in checks.items() if not passed]
+    if failed_checks:
+        raise AssertionError(f"导出改写了原会议内容：{failed_checks}")
+    return {
+        "checks": checks,
+        "transcript_body": {
+            "comparison_fields": list(TRANSCRIPT_BODY_FIELDS),
+            "segment_count": len(current_body),
+            "sha256_before": baseline["transcript_body_sha256"],
+            "sha256_after_api": content_hash(api_body),
+            "sha256_after_disk": content_hash(current_body),
+        },
+        "chapter_bookmarks": {
+            "count": len(current_bookmarks),
+            "before": expected_markers,
+            "after_api": api_bookmarks,
+            "after_disk": current_bookmarks,
+            "sha256_before": baseline["chapter_bookmarks_sha256"],
+            "sha256_after_api": content_hash(api_bookmarks),
+            "sha256_after_disk": content_hash(current_bookmarks),
+        },
+        "source_audio": {
+            "path": str(source_audio_path),
+            "sha256_before": expected_audio_hash,
+            "sha256_after": current_audio_hash,
+        },
+    }
+
+
 def save_audio_boundary_report(
     source_path: Path, excerpt_path: Path, ffprobe_output: str, report_path: Path
 ) -> dict[str, object]:
@@ -154,10 +307,13 @@ def save_audio_boundary_report(
         "expected_start_seconds": EXPECTED_START,
         "expected_end_seconds": EXPECTED_END,
         "expected_duration_seconds": EXPECTED_END - EXPECTED_START,
+        "source_duration_seconds": len(source_samples) / source_rate,
         "actual_duration_seconds": duration,
         "ffprobe_duration_seconds": format_duration,
+        "source_sample_count": len(source_samples),
         "expected_sample_count": len(expected_samples),
         "actual_sample_count": len(excerpt_samples),
+        "excerpt_to_source_sample_ratio": len(excerpt_samples) / len(source_samples),
         "first_300ms": {
             "expected_source_position_seconds": EXPECTED_START,
             "expected_frequency_hz": 440,
@@ -172,10 +328,17 @@ def save_audio_boundary_report(
         },
         "checks": {
             "sample_rate_matches_source": excerpt_rate == source_rate,
-            "duration_matches_selected_range": abs(duration - (EXPECTED_END - EXPECTED_START)) <= 0.05,
+            "sample_count_matches_selected_range": len(excerpt_samples)
+            == len(expected_samples),
+            "audio_samples_match_exact_source_slice": excerpt_samples == expected_samples,
+            "excerpt_is_shorter_than_full_recording": 0 < len(excerpt_samples)
+            < len(source_samples),
+            "duration_matches_selected_range": abs(
+                duration - (EXPECTED_END - EXPECTED_START)
+            ) <= 1 / excerpt_rate,
             "ffprobe_duration_matches_selected_range": abs(
                 format_duration - (EXPECTED_END - EXPECTED_START)
-            ) <= 0.05,
+            ) <= 1 / excerpt_rate,
             "first_boundary_matches_source": first_correlation >= 0.9
             and abs(first_frequency - 440) <= 8,
             "last_boundary_matches_source": last_correlation >= 0.9
@@ -269,6 +432,13 @@ def run(evidence_dir: Path | None = None) -> Path:
     port = unused_port()
     base_url = f"http://127.0.0.1:{port}"
     log_path = evidence_dir / "server.log"
+    run_log_path = evidence_dir / "run.log"
+    run_log_path.write_text("会议音频片段烟测开始。\n", encoding="utf-8")
+
+    def log_run(message: str) -> None:
+        with run_log_path.open("a", encoding="utf-8") as output:
+            output.write(f"{datetime.now(timezone.utc).isoformat()} {message}\n")
+
     browser_errors: list[str] = []
     app = None
     failure: BaseException | None = None
@@ -293,6 +463,33 @@ def run(evidence_dir: Path | None = None) -> Path:
                 raise AssertionError("未调用临时转写桩，无法确认浏览器通过正式音频导入流程。")
             if len(upload_result["segments"]) != 3:
                 raise AssertionError("上传 WAV 后未得到预期的三段转写。")
+            meeting_id = upload_result.get("meeting_id")
+            if not isinstance(meeting_id, str) or not meeting_id:
+                raise AssertionError("正式导入接口没有返回会议编号。")
+            transcript_path = data_dir / "meetings" / meeting_id / "transcript.json"
+            if not transcript_path.is_file():
+                raise AssertionError(f"正式导入未建立会议记录：{transcript_path}")
+            imported_record = json.loads(transcript_path.read_text(encoding="utf-8"))
+            source_audio_name = imported_record.get("audio_source")
+            if not isinstance(source_audio_name, str):
+                raise TypeError("正式导入后会议没有有效的源录音引用。")
+            source_audio_path = transcript_path.parent / source_audio_name
+            if not source_audio_path.is_file():
+                raise AssertionError(f"正式导入后找不到会议源录音：{source_audio_path}")
+            log_run(f"正式音频导入成功：meeting_id={meeting_id}，3 段转录。")
+
+            expected_markers = add_existing_chapter_bookmark(page)
+            if len(expected_markers) != 1:
+                raise AssertionError(f"导出前章节书签数量错误：{len(expected_markers)}")
+            baseline = capture_meeting_state(
+                page,
+                transcript_path,
+                source_audio_path,
+                file_hash(source_path),
+                EXPECTED_SEGMENTS,
+                expected_markers,
+            )
+            log_run("已建立章节书签并记录转录正文、书签和原录音基线哈希。")
 
             page.wait_for_function(
                 """() => {
@@ -316,6 +513,7 @@ def run(evidence_dir: Path | None = None) -> Path:
             page.locator("#range-wav-panel").screenshot(
                 path=str(evidence_dir / "range-wav-selected-range.png")
             )
+            log_run(f"已选择连续区间：{EXPECTED_START:.3f}–{EXPECTED_END:.3f} 秒。")
 
             with page.expect_response(
                 lambda response: response.request.method == "POST"
@@ -345,6 +543,7 @@ def run(evidence_dir: Path | None = None) -> Path:
             )
             if abs(preview_duration - (EXPECTED_END - EXPECTED_START)) > 0.05:
                 raise AssertionError(f"预听 WAV 时长错误：{preview_duration:.3f} 秒")
+            log_run(f"试听 WAV 生成成功：时长 {preview_duration:.3f} 秒。")
             page.locator("#range-wav-preview-audio").evaluate("audio => audio.play()")
             page.wait_for_function(
                 """() => {
@@ -394,6 +593,10 @@ def run(evidence_dir: Path | None = None) -> Path:
             failed_checks = [name for name, passed in boundary_checks["checks"].items() if not passed]
             if failed_checks:
                 raise AssertionError(f"下载 WAV 音频边界核验失败：{failed_checks}")
+            preservation = verify_preserved_meeting_state(
+                page, transcript_path, source_audio_path, baseline
+            )
+            log_run("下载 WAV 与源录音选区逐样本一致；会议正文、章节书签和原录音均未改变。")
 
             no_audio_upload = upload_and_check(page, subtitles_path, expect_audio=False)
             if no_audio_upload.get("segments") is None:
@@ -404,9 +607,36 @@ def run(evidence_dir: Path | None = None) -> Path:
                 timeout=30_000,
             )
             no_audio_status = page.locator("#range-wav-status").inner_text().strip()
+            expected_no_audio_status = "当前会议没有可用的源音频，不能试听或下载连续 WAV。"
+            no_audio_controls = page.evaluate(
+                """() => {
+                  const download = document.querySelector('#download-range-wav');
+                  const preview = document.querySelector('#preview-range-wav');
+                  return {
+                    download_hidden: download.hidden,
+                    download_disabled: download.disabled,
+                    preview_disabled: preview.disabled,
+                  };
+                }"""
+            )
+            no_audio_checks = {
+                "status_is_explicit_chinese_message": no_audio_status
+                == expected_no_audio_status,
+                "download_button_hidden": no_audio_controls["download_hidden"],
+                "download_button_disabled": no_audio_controls["download_disabled"],
+                "preview_button_disabled": no_audio_controls["preview_disabled"],
+                "no_false_download_success_message": "已下载当前连续 WAV。"
+                not in no_audio_status,
+            }
+            failed_no_audio_checks = [
+                name for name, passed in no_audio_checks.items() if not passed
+            ]
+            if failed_no_audio_checks:
+                raise AssertionError(f"无源音频状态核验失败：{failed_no_audio_checks}")
             page.locator("#range-wav-panel").screenshot(
                 path=str(evidence_dir / "range-wav-no-source-audio.png")
             )
+            log_run("无源音频会议显示明确中文提示，试听/下载不可用且未报告下载成功。")
 
             if browser_errors:
                 raise AssertionError(
@@ -416,6 +646,20 @@ def run(evidence_dir: Path | None = None) -> Path:
             (evidence_dir / "browser-errors.json").write_text(
                 json.dumps(browser_errors, ensure_ascii=False, indent=2), encoding="utf-8"
             )
+            required_evidence = [
+                log_path,
+                run_log_path,
+                evidence_dir / "range-wav-selected-range.png",
+                evidence_dir / "range-wav-preview-ready.png",
+                evidence_dir / "range-wav-no-source-audio.png",
+                download_path,
+                evidence_dir / "ffprobe.json",
+                evidence_dir / "audio-boundary-report.json",
+                evidence_dir / "browser-errors.json",
+            ]
+            missing_evidence = [str(path) for path in required_evidence if not path.is_file()]
+            if missing_evidence:
+                raise AssertionError(f"评审证据缺失：{missing_evidence}")
             (evidence_dir / "run-report.json").write_text(
                 json.dumps(
                     {
@@ -424,6 +668,7 @@ def run(evidence_dir: Path | None = None) -> Path:
                             "audio_available": upload_result["audio_available"],
                             "transcript_segments": len(upload_result["segments"]),
                             "transcription_stub_used": marker_path.is_file(),
+                            "meeting_id": meeting_id,
                         },
                         "preview": {
                             "content_type": preview_content_type,
@@ -432,7 +677,10 @@ def run(evidence_dir: Path | None = None) -> Path:
                         "selected_range_summary": range_summary,
                         "download": str(download_path),
                         "audio_boundary_checks": boundary_checks["checks"],
+                        "meeting_preservation": preservation,
                         "no_audio_status": no_audio_status,
+                        "no_audio_checks": no_audio_checks,
+                        "evidence": {"files": [str(path) for path in required_evidence]},
                         "browser_errors": browser_errors,
                     },
                     ensure_ascii=False,
