@@ -310,6 +310,7 @@ async function loadFile(file) {
     setStatus('文件超过 2 GB 上传限制。', true);
     return;
   }
+  stopSegmentLoop();
   const revision = ++uploadRevision;
   invalidateFollowUpDraft();
   resetChapterMarkerCreationTime();
@@ -4291,6 +4292,7 @@ function renderMeetingSearchResults(count) {
 
 async function selectMeetingForSearch(meetingId) {
   if (!meetingId || meetingId === activeMeetingId) return;
+  stopSegmentLoop();
   resetChapterMarkerCreationTime();
   const selectionRequestId = ++meetingSelectionRequestId;
   invalidateFollowUpDraft();
