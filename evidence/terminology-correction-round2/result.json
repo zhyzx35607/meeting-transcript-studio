@@ -1,0 +1,109 @@
+{
+  "scenario": "隔离合成会议：预览、取消、无匹配、部分确认、刷新、重启和导出",
+  "synthetic_data_only": true,
+  "asr_invoked": false,
+  "meeting_name": "合成术语纠错示例",
+  "original_segments": [
+    {
+      "id": "synthetic-segment-1",
+      "start": 0.0,
+      "end": 1.8,
+      "speaker": "合成发言人甲",
+      "text": "Orion 项目由合成团队甲介绍，Orion 计划下周上线。"
+    },
+    {
+      "id": "synthetic-segment-2",
+      "start": 1.8,
+      "end": 4.16,
+      "speaker": "合成发言人乙",
+      "text": "合成发言人乙确认，Orion 客户试点将按期启动。"
+    }
+  ],
+  "preview_count": 3,
+  "cancel_status": "已取消预览，未应用任何更正。",
+  "cancelled_without_changes": true,
+  "no_match_status": "找到 0 处匹配。",
+  "no_match_count": 0,
+  "no_match_without_changes": true,
+  "selected_count": 2,
+  "selected_match_ids": [
+    "0:0:5",
+    "1:9:14"
+  ],
+  "excluded_match_id": "0:17:22",
+  "applied_count": 2,
+  "saved_segments": [
+    {
+      "id": "synthetic-segment-1",
+      "start": 0,
+      "end": 1.8,
+      "speaker": "合成发言人甲",
+      "text": "天枢 项目由合成团队甲介绍，Orion 计划下周上线。"
+    },
+    {
+      "id": "synthetic-segment-2",
+      "start": 1.8,
+      "end": 4.16,
+      "speaker": "合成发言人乙",
+      "text": "合成发言人乙确认，天枢 客户试点将按期启动。"
+    }
+  ],
+  "chapter_markers": [
+    {
+      "id": "synthetic-chapter-launch",
+      "title": "上线计划",
+      "time": 1.8
+    }
+  ],
+  "refresh_persistence_verified": true,
+  "exports": {
+    "srt": {
+      "path": "exports/transcript.srt",
+      "verified_cue_count": 2
+    },
+    "vtt": {
+      "path": "exports/transcript.vtt",
+      "verified_cue_count": 2
+    }
+  },
+  "restart": {
+    "segments": [
+      {
+        "id": "synthetic-segment-1",
+        "start": 0,
+        "end": 1.8,
+        "speaker": "合成发言人甲",
+        "text": "天枢 项目由合成团队甲介绍，Orion 计划下周上线。"
+      },
+      {
+        "id": "synthetic-segment-2",
+        "start": 1.8,
+        "end": 4.16,
+        "speaker": "合成发言人乙",
+        "text": "合成发言人乙确认，天枢 客户试点将按期启动。"
+      }
+    ],
+    "chapter_markers": [
+      {
+        "id": "synthetic-chapter-launch",
+        "title": "上线计划",
+        "time": 1.8
+      }
+    ],
+    "can_undo": true,
+    "persistence_after_service_restart_verified": true,
+    "chapter_marker_associated_segment_id": "synthetic-segment-2"
+  },
+  "browser_errors": [],
+  "screenshots": [
+    "01-预览-三处命中.png",
+    "02-取消预览-未应用.png",
+    "03-无匹配-零处命中.png",
+    "04-确认前-选择两处.png",
+    "05-确认-实际修正两处.png",
+    "06-刷新后-正文与书签.png",
+    "07-导出-SRT.png",
+    "08-导出-WebVTT.png",
+    "09-服务重启后-正文与书签.png"
+  ]
+}

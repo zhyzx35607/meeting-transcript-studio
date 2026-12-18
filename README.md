@@ -251,9 +251,9 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 
 ### 批量纠正人名、产品名与专业词
 
-在有转写结果的会议编辑器中打开“批量修正术语”，在“查找文字”输入识别错误的写法，在“替换为”输入正确写法，然后点击“预览匹配”。面板会显示命中数量，以及每一处所在片段的时间、修改前后文本。取消勾选需要保留原文的命中，再点击“修正所选内容”应用。预览前会先保存编辑器中的当前内容；应用结果会保存到当前会议，沿用原有时间戳和发言人，不需要重新转写。
+在有转写结果的会议编辑器中打开“批量修正术语”，在“查找文字”输入识别错误的写法，在“替换为”输入正确写法，然后点击“预览匹配”。查找词按字面内容匹配，不作为正则表达式处理（英文字母大小写不敏感）；预览读取当前编辑器内容但不保存，随后显示命中总数，以及每处所在片段的时间和替换前后文本。查找词为空时会提示输入文字；没有命中时会显示“找到 0 处匹配”，不会应用更正。取消或离开预览不会保存本次预览或应用批量更正；取消勾选的命中也会保留原文。
 
-如需撤回最近一次批量纠词，点击“撤销上次修正”。撤销只针对最近一次批量操作。刷新页面或重新打开同一会议，可确认已选中的修正和排除项都已保存。在“跨会议搜索”中重新搜索修正后的文字，可确认结果上下文已更新并仍指向正确会议和片段。后续导出 Markdown、TXT、SRT、WebVTT 或 JSON 时会读取修正后的文字稿。
+确认点击“修正所选内容”后，仅修改所选片段的正文，保留原有段落标识、起止时间戳、发言人和会议章节书签，不需要重新转写。修改会保存到当前会议，刷新页面或重启服务后仍保留。如需撤回最近一次批量纠词，点击“撤销上次修正”；撤销只针对最近一次批量操作。在“跨会议搜索”中重新搜索修正后的文字，可确认结果上下文已更新并仍指向正确会议和片段。后续导出 Markdown、TXT、SRT、WebVTT 或 JSON 时会读取修正后的文字稿。
 
 ### 导出 SRT 或 WebVTT 字幕
 
@@ -283,14 +283,26 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 
 1. 启动工作台并打开一场已转写、录音仍可播放的会议，记下将要修正片段的起止时间。
 2. 在“批量修正术语”中输入反复出现的错词和正确写法，点击“预览匹配”，核对命中数量及每段修改前后的文字。
-3. 取消勾选一处命中，点击“修正所选内容”。刷新页面或关闭并重新打开同一会议，确认已选中的命中已修正、排除的命中仍保留原文。
+3. 取消勾选一处命中，点击“修正所选内容”。刷新页面或重启服务后重新打开同一会议，确认已选中的命中已修正、排除的命中仍保留原文。
 4. 在“跨会议搜索”中重新搜索修正后的文字，确认命中上下文显示更新后的内容，并能打开正确会议和片段。
 5. 点击已修正片段的文字或时间，确认播放器跳到对应位置并能播放原声；核对该片段的发言人和起止时间与修正前一致。
 6. 从格式菜单分别导出 SRT 和 WebVTT，打开实际下载的文件核对字幕正文：已选中的条目使用修正后的文字，排除项仍为原文，发言人信息不变，两个文件中的片段时间戳都与修正前一致。
 
 ### 批量纠词浏览器冒烟
 
-安装浏览器测试依赖，并将 Playwright 指向机器上已安装的 Chromium 后，在项目根目录运行：
+在项目根目录同步锁定依赖后运行真实服务与 Chromium 浏览器冒烟。Playwright 会复用本机已有浏览器，不需要重新下载 Chromium：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-venv"
+export UV_CACHE_DIR="$TMPDIR/uv-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_terminology_correction.py \
+  --evidence-dir evidence/terminology-correction-round2
+```
+
+脚本使用隔离的合成会议与脱敏 WAV，通过会议详情页实际操作预览、取消、无匹配和部分确认（命中 3 处、实际修正 2 处），验证刷新及服务重启后的持久性，并从页面导出 SRT/WebVTT 核对正文、时间戳、发言人和章节书签。过程不调用语音识别或在线转录服务；截图、服务日志、导出字幕和 `result.json` 保存在指定证据目录。若需额外验证旧版字幕交付流程，可再运行：
 
 ```bash
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
@@ -515,7 +527,7 @@ uv run --locked python scripts/smoke_transcript_search.py --asr
 python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
-GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上使用 `uv sync --locked` 安装锁定依赖，然后依次运行 Ruff 和 pytest；整个作业设有 6 分钟超时，并将识别测试环境设为英语 `tiny.en`。uv 下载缓存由 Actions 缓存复用。
+GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上执行 `uv sync --locked --extra browser-smoke`、Ruff 和 pytest，然后安装 Chromium 系统依赖并运行 `scripts/smoke_transcript_filtered_export.py`；作业超时为 10 分钟，识别测试环境设为英语 `tiny.en`。uv 下载缓存由 Actions 缓存复用。
 
 要从干净的临时环境冷启动并复制 CI 检查，可在项目根目录用 Bash 执行：
 
@@ -528,9 +540,11 @@ export UV_HTTP_RETRIES=10
 export MTS_MODEL_CACHE="$CI_TMPDIR/models"
 export MTS_LANGUAGE=en
 export MTS_MODEL=tiny.en
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 
-uv sync --locked
+uv sync --locked --extra browser-smoke
 uv run --locked ruff check . && uv run --locked pytest -q
+uv run --locked python scripts/smoke_transcript_filtered_export.py
 ```
 
 如遇裸 `pytest -q` 因系统 Python 启动器失效而无法启动，请不要改动或跳过测试，改用上方锁定环境中的 `uv run --locked pytest -q`。恢复后可复制运行完整 CI 检查：
