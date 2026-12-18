@@ -204,6 +204,7 @@ let saveQueue = Promise.resolve();
 let savedTranscriptRevision = 0;
 let uploadRevision = 0;
 let mediaRevision = 0;
+let playbackSeekRevision = 0;
 let transcriptionAbort = null;
 let audioAvailable = false;
 let quoteRequestRevision = 0;
@@ -3880,12 +3881,41 @@ function seekTo(seconds) {
   if (!Number.isFinite(target) || !activePlayer.src) return false;
   const player = activePlayer;
   const revision = mediaRevision;
+  const seekRevision = ++playbackSeekRevision;
   const seekAndPlay = () => {
-    if (revision !== mediaRevision || player !== activePlayer || !player.src) return;
-    try {
-      player.currentTime = target;
+    if (
+      revision !== mediaRevision
+      || seekRevision !== playbackSeekRevision
+      || player !== activePlayer
+      || !player.src
+    ) return;
+    const playAfterSeek = () => {
+      if (
+        revision !== mediaRevision
+        || seekRevision !== playbackSeekRevision
+        || player !== activePlayer
+        || !player.src
+      ) return;
       player.play().catch(() => {});
+    };
+    const handleSeeked = () => {
+      player.removeEventListener('seeked', handleSeeked);
+      playAfterSeek();
+    };
+    try {
+      if (!player.seeking && player.currentTime === target) {
+        playAfterSeek();
+        return;
+      }
+      player.pause();
+      player.addEventListener('seeked', handleSeeked, { once: true });
+      player.currentTime = target;
+      if (!player.seeking) {
+        player.removeEventListener('seeked', handleSeeked);
+        playAfterSeek();
+      }
     } catch {
+      player.removeEventListener('seeked', handleSeeked);
       setStatus('录音尚未准备好，请稍后再试。', true);
     }
   };

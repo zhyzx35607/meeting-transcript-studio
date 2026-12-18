@@ -26,7 +26,7 @@
 
 ## 安装与启动
 
-先安装 Python 3.10 或更新版本及 uv。在仓库根目录执行以下命令，从锁文件安装依赖并启动工作台。本说明中的虚拟环境、依赖缓存、模型缓存和临时示例文件均放在 `$TMPDIR` 中。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
+先安装 Python 3.10 或更新版本及 uv。在仓库根目录执行以下命令，从锁文件安装依赖并启动工作台。`uv sync --locked` 会按 `uv.lock` 安装项目依赖及开发组工具；若锁文件与 `pyproject.toml` 不一致，先核对并更新锁文件，不要移除 `--locked` 来绕过检查。本说明中的虚拟环境、依赖缓存、模型缓存和临时示例文件均放在 `$TMPDIR` 中。[uv 安装说明](https://docs.astral.sh/uv/getting-started/installation/)
 
 ### 一键启动
 
@@ -45,14 +45,14 @@ uv sync --locked && uv run --locked meeting-transcript-studio --host 127.0.0.1 -
 
 字幕导入会直接读取字幕片段，启动后即可使用。首次导入音视频并开始语音转写时会下载默认的多语言 `tiny` 模型，下载完成后可在本机离线转写。`$TMPDIR` 中的虚拟环境和缓存可重新创建，长期保存的会议默认位于启动目录的 `.meeting-transcript-studio/`。
 
-要试听和导出选段音频，还需在运行工作台的本机安装 FFmpeg（包含 `ffmpeg` 和 `ffprobe`）。例如 Debian 或 Ubuntu 可运行 `sudo apt install ffmpeg`，macOS 可运行 `brew install ffmpeg`。安装后在终端确认两个命令都可用：
+要试听、裁切和导出音频，还需在运行工作台的本机安装 FFmpeg（同时提供 `ffmpeg` 和 `ffprobe`）。例如 Debian 或 Ubuntu 可运行 `sudo apt install ffmpeg`，macOS 可运行 `brew install ffmpeg`。安装后在终端确认两个命令都可用：
 
 ```bash
 ffmpeg -version
 ffprobe -version
 ```
 
-如果命令不存在，请先完成安装并确保它们位于工作台进程的 `PATH` 中，再重新启动工作台。
+如果命令不存在，请先完成安装并确保它们位于工作台进程的 `PATH` 中，再重新启动工作台；仅在另一个终端安装不一定会更新已运行服务的环境。
 
 需要更换端口时可运行以下命令。
 
@@ -458,7 +458,7 @@ MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
 
 #### 自动化真实浏览器冒烟
 
-以下脚本生成带有已知分段音调的本地 WAV，通过正式音频导入入口创建会议，并用本机固定转写结果避免下载/运行 ASR 模型。真实 Chromium 页面会选择连续段落、生成并播放试听、下载 WAV，再用 `ffprobe` 和源音频首尾波形核验文件格式、时长及裁切边界；同时导入无音频字幕会议检查中文提示。脚本检查浏览器控制台错误、页面异常和 HTTP 5xx。安装锁定依赖后运行（复用本机已有的 Chromium，不需要重新下载浏览器）：
+以下脚本生成带有已知分段音调的本地 WAV，通过正式音频导入入口创建会议，并注入固定转写结果，不会下载或运行 ASR 模型。真实 Chromium 页面会选择连续段落、生成并播放试听、下载 WAV，再用 `ffprobe` 和源音频波形核验文件格式、时长及裁切边界；同时导入无音频字幕会议检查提示。脚本检查浏览器控制台错误、页面异常和 HTTP 5xx。它验证的是本地工作台的导入、音频处理和浏览器交互，不代表真实会议录音或语音识别准确率。脚本需要可用的 Chromium、`ffmpeg` 和 `ffprobe`；安装锁定依赖后运行（复用本机已有的 Chromium，不需要重新下载浏览器）：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -469,7 +469,7 @@ uv sync --locked --extra browser-smoke
 uv run --locked python scripts/smoke_meeting_audio_excerpt.py
 ```
 
-冒烟会将临时会议数据、选择/试听/无音频状态截图、下载 WAV、`ffprobe` 输出和核验 JSON 保存在 `$TMPDIR/meeting-audio-excerpt-smoke-*/`，并在退出时停止本地服务。
+冒烟会将合成录音、临时会议数据、选择/试听/无音频状态截图、下载 WAV、`ffprobe` 输出、服务日志和核验 JSON 保存在 `$TMPDIR/meeting-audio-excerpt-smoke-*/`，并在退出时停止本地服务。证据目录会保留供检查；也可通过 `--evidence-dir <目录>` 指定位置。验证真实录音时，请在工作台另行导入有源音频和可信转写的会议，试听导出的片段，核对开头、结尾及原文摘录是否与录音相符，再决定是否分享。
 
 还可单独运行无浏览器的真实音频与 HTTP 导出测试：
 
@@ -578,7 +578,7 @@ uv run --locked python scripts/smoke_transcript_search.py --asr
 python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
-GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上执行 `uv sync --locked --extra browser-smoke`、Ruff 和 pytest，然后安装 Chromium 系统依赖并运行 `scripts/smoke_transcript_filtered_export.py`；作业超时为 10 分钟，识别测试环境设为英语 `tiny.en`。uv 下载缓存由 Actions 缓存复用。
+GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上依次同步 `uv sync --locked --extra browser-smoke`、安装 Chromium 及其系统依赖、运行 Ruff 和 pytest，最后运行 `scripts/smoke_transcript_filtered_export.py`；该冒烟失败会使作业失败。pytest 的识别测试环境设为英语 `tiny.en`，并要求浏览器冒烟；作业超时为 10 分钟，uv 下载缓存由 Actions 缓存复用。
 
 要从干净的临时环境冷启动并复制 CI 检查，可在项目根目录用 Bash 执行：
 
@@ -591,20 +591,27 @@ export UV_HTTP_RETRIES=10
 export MTS_MODEL_CACHE="$CI_TMPDIR/models"
 export MTS_LANGUAGE=en
 export MTS_MODEL=tiny.en
+export MTS_REQUIRE_BROWSER_SMOKE=1
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 
 uv sync --locked --extra browser-smoke
+uv run --locked playwright install --with-deps chromium
 uv run --locked ruff check . && uv run --locked pytest -q
 uv run --locked python scripts/smoke_transcript_filtered_export.py
 ```
 
-如遇裸 `pytest -q` 因系统 Python 启动器失效而无法启动，请不要改动或跳过测试，改用上方锁定环境中的 `uv run --locked pytest -q`。恢复后可复制运行完整 CI 检查：
+本地缺少 Chromium 时，Linux 可用 CI 相同的 `playwright install --with-deps chromium` 安装浏览器及系统依赖；其他环境可运行 `uv run --locked playwright install chromium`，并按 Playwright 提示补齐系统依赖。若裸 `pytest -q` 调用了错误的系统 Python 或提示依赖缺失，请不要改动或跳过测试，使用锁定环境中的 `uv run --locked pytest -q`。若 CI 检查中断，可在上述环境变量仍有效时从同步依赖步骤重新执行，恢复后的完整 CI 顺序是：
 
 ```bash
-uv sync --locked && uv run --locked ruff check . && uv run --locked pytest -q
+uv sync --locked --extra browser-smoke
+uv run --locked playwright install --with-deps chromium
+uv run --locked ruff check . && uv run --locked pytest -q
+uv run --locked python scripts/smoke_transcript_filtered_export.py
 ```
 
-如需验证离线转写数据的浏览器持久化恢复，可单独运行恢复冒烟。它复用已安装的 Chromium，使用脱敏预置转写，不下载或运行语音识别模型，也不会改动现有会议数据。证据包（差异、服务日志、截图、错误检查结果和 Markdown 导出）保存在 `$TMPDIR`：
+常见问题可按以下方式排查：锁文件检查失败时先核对 `pyproject.toml` 与 `uv.lock`；Playwright 报找不到浏览器时安装 Chromium 后重试；音频试听或导出失败时确认 `ffmpeg -version` 和 `ffprobe -version` 均成功，并重启工作台；首次语音转写因模型下载失败时检查网络、`MTS_MODEL_CACHE` 目录的写入权限和可用磁盘空间，再重试。使用 `uv run --locked ...` 可确保命令在项目锁定环境中运行。
+
+如需验证离线转写数据的浏览器持久化恢复，可单独运行恢复冒烟。这是可选的本地检查，不是 CI 工作流步骤。它复用已安装的 Chromium，使用脱敏预置转写，不下载或运行语音识别模型；会议数据使用临时目录，不改动现有会议记录。证据包会保存在 `$TMPDIR`：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -615,7 +622,7 @@ uv sync --locked --extra browser-smoke
 uv run --locked python scripts/smoke_ci_transcript_recovery.py
 ```
 
-其中恢复冒烟会先在跨会议搜索框输入脱敏转写内容，再点击搜索结果打开已保存会议；随后通过真实浏览器检查行动项生成与编辑、状态更新、服务重启后的数据恢复、来源音频定位及 Markdown 导出，并断言没有浏览器错误或 HTTP 5xx。脚本输出的证据目录包含页面操作与核验记录、当前分支可用基线的完整差异、截图、服务日志和导出文件；运行前后还需保存下方 CI 检查命令的终端日志，并单独核对该完整提交 SHA 的 GitHub Actions 状态。若要检查会议详情、转写与发言统计入口的恢复，可使用前文的 `scripts/smoke_meeting_view_recovery.sh` 命令。
+其中恢复冒烟会先在跨会议搜索框输入脱敏转写内容，再点击搜索结果打开已保存会议；随后通过真实浏览器检查行动项生成与编辑、状态更新、服务重启后的数据恢复、来源音频定位及 Markdown 导出，并断言没有浏览器错误或 HTTP 5xx。脚本输出的证据目录包含页面操作与核验记录、当前分支相对可用基线的差异（包括工作区内已跟踪及未跟踪文件）、截图、服务日志和导出文件；检查并妥善保管 `changes.diff`，避免意外分享敏感的本地改动。metadata 会明确标记本地未验证 GitHub Actions 状态，因此本地冒烟通过不等于 CI 通过；仍需核对同一提交 SHA 的 Actions 运行结果。运行前后还应保存上方 CI 检查命令的终端日志。若要检查会议详情、转写与发言统计入口的恢复，可使用前文的 `scripts/smoke_meeting_view_recovery.sh` 命令。
 
 以上检查也可在已安装项目依赖的环境中分别运行：
 
