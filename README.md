@@ -109,6 +109,23 @@ VTT
 
 在“会议记录”中找到要修正的片段，点击“校对”，直接修改文字，再点击“保存”；点击“取消”会丢弃本次未保存的文字。保存成功后页面立即显示新文本，并写入当前会议；刷新或重新打开会议后仍会保留。校对只更新该段文字，不重新转写，也不改变片段顺序、时间戳或已有发言人。若保存失败，页面会保留编辑内容并显示错误，不会提示保存成功；检查会议数据目录的写入权限和可用空间后，可再次点击“保存”。
 
+### 循环试听片段并校对
+
+可导入仓库中的演示录音 `tests/fixtures/search-and-correction.wav` 体验完整流程。首次导入音频需要等待本地转写完成，并确保 `ffprobe` 可从终端运行。打开该会议后，在播放器的片段控制中点击“上一段”或“下一段”定位并播放相邻片段，再点击“循环当前段”让当前片段从起点播放，并在片段结束时回到起点。循环开启时，点击“上一段”或“下一段”会切换到相邻片段并继续循环该段；点击“退出循环”会在当前位置继续播放。每个转写片段旁也有“循环本段”按钮。
+
+点击片段的“校对”，修改示例文字并点击“保存”，再循环试听该片段核对。刷新会议后，已保存的文字仍会保留。字幕导入创建的会议没有源录音，仍可校对文字，但无法试听或循环播放。
+
+运行真实浏览器冒烟可验证音频导入、片段循环、上一段/下一段切换、校对保存和刷新恢复。脚本通过文件选择上传 `tests/fixtures/short.wav` 并执行真实本地转写，再保存固定的短片段以便验证循环与校对。首次运行可能需要下载默认的 `tiny` 模型，且 `ffprobe` 必须位于 `PATH` 中。临时会议数据、服务日志、截图和 JSON 结果会保留在 `$TMPDIR/segment-loop-proofreading-*` 下。运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-loop-smoke-venv"
+export MTS_MODEL_CACHE="${MTS_MODEL_CACHE:-$TMPDIR/models}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_segment_loop_proofreading.py
+```
+
 搜索修正内容时，在会议详情的“搜索会议原话”中输入新关键词；也可使用“跨会议搜索”查找已保存的文字。下载整场 Markdown 时，在“会议记录”区域点击“下载 Markdown”，或在格式菜单中选择“Markdown”后点击“导出”。搜索和导出读取已保存的片段文字。
 
 ### 跨会议搜索与回听

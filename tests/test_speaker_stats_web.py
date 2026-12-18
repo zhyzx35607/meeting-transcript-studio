@@ -57,20 +57,23 @@ def _launch_browser(playwright, runtime):
 
 @contextmanager
 def _run_real_app(
-    data_dir: Path, segments: list[dict[str, object]] | None = None
+    data_dir: Path,
+    segments: list[dict[str, object]] | None = None,
+    audio_available: bool = True,
 ) -> Iterator[str]:
-    """通过正式 CLI 启动工作台，并用示例 WAV 恢复一场可回听的会议。"""
+    """通过正式 CLI 启动工作台，并恢复一场带转写数据的会议。"""
     data_dir.mkdir(parents=True, exist_ok=True)
     audio_name = "audio-0123456789abcdef0123456789abcdef.wav"
-    _write_silent_audio(data_dir / audio_name)
+    if audio_available:
+        _write_silent_audio(data_dir / audio_name)
     (data_dir / "transcript.json").write_text(
         json.dumps(
             {
                 "segments": SEGMENTS if segments is None else segments,
                 "speakers": ["甲方", "乙方"],
                 "speaker_colors": {},
-                "audio_source": audio_name,
-                "audio_duration": 11.0,
+                "audio_source": audio_name if audio_available else None,
+                "audio_duration": 11.0 if audio_available else None,
                 "meeting_name": "脱敏示例会议.wav",
             },
             ensure_ascii=False,
@@ -215,6 +218,229 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
                 "screenshot": screenshot_path,
             }
             print("SMOKE_EVIDENCE " + json.dumps(evidence, ensure_ascii=False, sort_keys=True))
+        finally:
+            browser.close()
+
+
+def test_segment_loop_wraps_at_boundary_and_resets_after_refresh(tmp_path: Path) -> None:
+    playwright = _load_playwright()
+    with (
+        _run_real_app(tmp_path / "meeting-data") as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+            page.wait_for_function(
+                "document.querySelector('#audio-player').readyState >= 1 "
+                "&& document.querySelector('#audio-player').duration > 5"
+            )
+
+            loop_button = page.locator(
+                '#segment-list .segment[data-index="1"] [data-action="loop"]'
+            )
+            loop_button.click()
+            page.wait_for_function(
+                "document.querySelector('#segment-loop-toggle').getAttribute('aria-pressed') "
+                "=== 'true'"
+            )
+            assert loop_button.get_attribute("aria-pressed") == "true"
+            assert "段落循环：" in page.locator("#segment-loop-status").inner_text()
+            page.wait_for_function(
+                "document.querySelector('#audio-player').currentTime >= 1 "
+                "&& document.querySelector('#audio-player').currentTime < 1.5 "
+                "&& !document.querySelector('#audio-player').paused"
+            )
+            page.wait_for_function(
+                "document.querySelector('#audio-player').currentTime >= 3.5"
+            )
+            page.wait_for_function(
+                "document.querySelector('#audio-player').currentTime >= 1 "
+                "&& document.querySelector('#audio-player').currentTime < 1.5"
+            )
+            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "true"
+
+            transcript = page.request.get(f"{base_url}/api/transcript").json()
+            assert transcript["segments"] == SEGMENTS
+
+            page.reload()
+            page.locator("#segment-list .segment").first.wait_for()
+            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "false"
+            assert page.locator("#segment-loop-status").inner_text() == "段落循环已关闭"
+            assert page.locator(
+                '#segment-list .segment[data-index="1"] [data-action="loop"]'
+            ).get_attribute("aria-pressed") == "false"
+        finally:
+            browser.close()
+
+
+def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None:
+    playwright = _load_playwright()
+    with (
+        _run_real_app(tmp_path / "meeting-data") as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+            page.wait_for_function(
+                "document.querySelector('#audio-player').readyState >= 1 "
+                "&& document.querySelector('#audio-player').duration > 5"
+            )
+
+            first_loop = page.locator(
+                '#segment-list .segment[data-index="0"] [data-action="loop"]'
+            )
+            third_loop = page.locator(
+                '#segment-list .segment[data-index="2"] [data-action="loop"]'
+            )
+            first_loop.click()
+            assert first_loop.get_attribute("aria-pressed") == "true"
+
+            third_loop.click()
+            assert first_loop.get_attribute("aria-pressed") == "false"
+            assert third_loop.get_attribute("aria-pressed") == "true"
+            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "true"
+            third_loop_status = page.locator("#segment-loop-status").inner_text()
+            assert page.locator("#audio-player").evaluate("player => player.currentTime") == pytest.approx(
+                4.0, abs=0.25
+            )
+
+            page.locator("#previous-segment").click()
+            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "true"
+            assert third_loop.get_attribute("aria-pressed") == "false"
+            assert page.locator(
+                '#segment-list .segment[data-index="1"] [data-action="loop"]'
+            ).get_attribute("aria-pressed") == "true"
+            assert page.locator("#segment-loop-status").inner_text() != third_loop_status
+            assert page.locator("#audio-player").evaluate("player => player.currentTime") == pytest.approx(
+                1.0, abs=0.25
+            )
+
+            page.locator("#next-segment").click()
+            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "true"
+            assert third_loop.get_attribute("aria-pressed") == "true"
+            assert page.locator("#segment-loop-status").inner_text() == third_loop_status
+            assert page.locator("#audio-player").evaluate("player => player.currentTime") == pytest.approx(
+                4.0, abs=0.25
+            )
+
+            page.locator("#exit-segment-loop").click()
+            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "false"
+            assert third_loop.get_attribute("aria-pressed") == "false"
+            assert page.locator("#segment-loop-status").inner_text() == "段落循环已关闭"
+        finally:
+            browser.close()
+
+
+def test_segment_loop_controls_are_disabled_without_meeting_audio(tmp_path: Path) -> None:
+    playwright = _load_playwright()
+    with (
+        _run_real_app(tmp_path / "meeting-data", audio_available=False) as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+
+            assert page.locator("#previous-segment").is_disabled()
+            assert page.locator("#segment-loop-toggle").is_disabled()
+            assert page.locator("#next-segment").is_disabled()
+            assert page.locator(
+                '#segment-list .segment[data-index="0"] [data-action="loop"]'
+            ).is_disabled()
+            assert "没有可播放的录音" in page.locator("#segment-loop-status").inner_text()
+            assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "false"
+        finally:
+            browser.close()
+
+
+def test_segment_loop_clears_when_switching_to_meeting_without_audio(
+    tmp_path: Path,
+) -> None:
+    playwright = _load_playwright()
+    data_dir = tmp_path / "meeting-data"
+    no_audio_meeting_id = "b" * 32
+    no_audio_meeting_dir = data_dir / "meetings" / no_audio_meeting_id
+    no_audio_meeting_dir.mkdir(parents=True)
+    (no_audio_meeting_dir / "transcript.json").write_text(
+        json.dumps(
+            {
+                "segments": [
+                    {
+                        "start": 0.0,
+                        "end": 1.0,
+                        "text": "NoAudioLoopMarker 会议记录。",
+                        "speaker": "周宁",
+                    }
+                ],
+                "speakers": ["周宁"],
+                "speaker_colors": {},
+                "meeting_name": "无录音循环会议",
+                "meeting_date": "2026-04-11",
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with (
+        _run_real_app(data_dir) as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+            page.wait_for_function(
+                "document.querySelector('#audio-player').readyState >= 1 "
+                "&& document.querySelector('#audio-player').duration > 5"
+            )
+            page.locator("#meeting-search-meeting option").filter(
+                has_text="无录音循环会议"
+            ).wait_for(state="attached")
+
+            loop_button = page.locator(
+                '#segment-list .segment[data-index="1"] [data-action="loop"]'
+            )
+            loop_button.click()
+            page.wait_for_function(
+                "document.querySelector('#segment-loop-toggle').getAttribute('aria-pressed') "
+                "=== 'true'"
+            )
+
+            page.locator("#meeting-search-meeting").select_option(no_audio_meeting_id)
+            page.locator("#meeting-search-query").fill("NoAudioLoopMarker")
+            page.wait_for_function(
+                "document.querySelector('#meeting-search-results').textContent.includes("
+                "'NoAudioLoopMarker')"
+            )
+            page.locator("#meeting-search-results .meeting-search-result").first.click()
+            page.wait_for_function(
+                "document.querySelector('#meeting-search-status').textContent.includes("
+                "'没有可播放的录音')"
+            )
+            page.wait_for_function(
+                "document.querySelector('#segment-loop-toggle').disabled "
+                "&& document.querySelector('#segment-loop-toggle').getAttribute('aria-pressed') === 'false' "
+                "&& document.querySelector('#segment-loop-status').textContent.includes('没有可播放的录音')"
+            )
+
+            assert page.locator("#previous-segment").is_disabled()
+            assert page.locator("#next-segment").is_disabled()
+            assert page.locator(
+                '#segment-list .segment[data-index="0"] [data-action="loop"]'
+            ).is_disabled()
+            assert "NoAudioLoopMarker" in page.locator(
+                '#segment-list .segment[data-index="0"]'
+            ).inner_text()
         finally:
             browser.close()
 

@@ -15,6 +15,11 @@ const fileSize = document.querySelector('#file-size');
 const transcriptCard = document.querySelector('#transcript-card');
 const segmentList = document.querySelector('#segment-list');
 const segmentCount = document.querySelector('#segment-count');
+const previousSegmentButton = document.querySelector('#previous-segment');
+const segmentLoopToggle = document.querySelector('#segment-loop-toggle');
+const nextSegmentButton = document.querySelector('#next-segment');
+const exitSegmentLoopButton = document.querySelector('#exit-segment-loop');
+const segmentLoopStatus = document.querySelector('#segment-loop-status');
 const chapterList = document.querySelector('#chapter-list');
 const chapterEmpty = document.querySelector('#chapter-empty');
 const chapterStatus = document.querySelector('#chapter-status');
@@ -172,6 +177,7 @@ let rangeWavMeetingLoading = false;
 let activePlayer = audioPlayer;
 let activePlaybackIndex = -1;
 let activePlaybackRow = null;
+let segmentLoopIndex = -1;
 let focusedTranscriptRow = null;
 let transcriptFocusTimer = null;
 let transcriptSourceAnchor = null;
@@ -211,8 +217,11 @@ let minutesLoadRevision = 0;
 let followUpDraftRequestId = 0;
 
 for (const player of [audioPlayer, videoPlayer]) {
-  player.addEventListener('timeupdate', updatePlaybackLocation);
-  player.addEventListener('seeked', updatePlaybackLocation);
+  player.addEventListener('timeupdate', () => handlePlayerTimeUpdate(player));
+  player.addEventListener('seeked', () => {
+    updatePlaybackLocation();
+    updateSegmentLoopControls();
+  });
 }
 
 restoreTranscript();
