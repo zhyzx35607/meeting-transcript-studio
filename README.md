@@ -290,7 +290,7 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 
 ### 批量纠词浏览器冒烟
 
-在项目根目录同步锁定依赖，激活隔离虚拟环境后运行真实服务与 Chromium 浏览器冒烟。Playwright 会复用本机已有浏览器，不需要重新下载 Chromium：
+在项目根目录同步锁定依赖后运行真实服务与 Chromium 浏览器冒烟。Playwright 会复用本机已有浏览器，不需要重新下载 Chromium：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -298,11 +298,11 @@ export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-venv"
 export UV_CACHE_DIR="$TMPDIR/uv-cache"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 uv sync --locked --extra browser-smoke
-source "$UV_PROJECT_ENVIRONMENT/bin/activate"
-python scripts/smoke_transcript_term_correction.py
+uv run --locked python scripts/smoke_terminology_correction.py \
+  --evidence-dir evidence/terminology-correction-round2
 ```
 
-脚本使用隔离的示例会议，通过会议详情页实际操作预览、取消和确认更正，验证刷新及服务重启后的持久性，并从页面导出转录稿核对正文、时间戳、发言人和章节书签。过程不调用在线转录服务，关键界面截图写入 `$TMPDIR`。若需额外验证旧版字幕交付流程，可再运行：
+脚本使用隔离的合成会议与脱敏 WAV，通过会议详情页实际操作预览、取消、无匹配和部分确认（命中 3 处、实际修正 2 处），验证刷新及服务重启后的持久性，并从页面导出 SRT/WebVTT 核对正文、时间戳、发言人和章节书签。过程不调用语音识别或在线转录服务；截图、服务日志、导出字幕和 `result.json` 保存在指定证据目录。若需额外验证旧版字幕交付流程，可再运行：
 
 ```bash
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
