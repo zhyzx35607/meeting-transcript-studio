@@ -258,13 +258,18 @@ def test_clicking_current_meeting_search_result_seeks_to_match(tmp_path: Path) -
             )
             assert page.locator("#empty-search").inner_text() == "没有找到符合条件的片段"
 
-            page.locator("#search-input").fill("发布")
+            page.locator("#search-input").fill("发布计划")
             results = page.locator("#search-results .search-result")
             results.first.wait_for()
             assert results.count() == 1
             assert page.locator("#search-count").inner_text() == "1 处"
             page.evaluate("""() => {
                 const player = document.querySelector('#audio-player');
+                window.transcriptSearchPlayCalls = 0;
+                player.play = () => {
+                    window.transcriptSearchPlayCalls += 1;
+                    return Promise.resolve();
+                };
                 player.addEventListener('seeked', () => {
                     window.transcriptSearchSeekTime = player.currentTime;
                 }, { once: true });
@@ -282,9 +287,10 @@ def test_clicking_current_meeting_search_result_seeks_to_match(tmp_path: Path) -
                 page.locator(
                     '#segment-list .segment[data-index="1"] .transcript-search-highlight'
                 ).inner_text()
-                == "发布"
+                == "发布计划"
             )
             assert page.locator("#audio-player").evaluate("player => player.paused") is True
+            assert page.evaluate("window.transcriptSearchPlayCalls") == 0
             updated_segments = page.evaluate("""async () => {
                 const response = await fetch('/api/transcript');
                 return (await response.json()).segments;

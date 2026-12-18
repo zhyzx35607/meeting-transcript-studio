@@ -72,3 +72,30 @@ def test_search_api_filters_by_speaker_and_unlabeled_segments(tmp_path: Path) ->
     assert [hit["segment_index"] for hit in unlabeled["results"]] == [2, 3]
     assert no_match["count"] == 0
     assert no_match["message"] == "没有找到匹配内容。"
+
+
+def test_search_api_matches_chinese_without_mutating_saved_transcript(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    original = json.dumps(
+        {
+            "segments": [
+                {
+                    "start": 12.5,
+                    "end": 15.0,
+                    "speaker": "林然",
+                    "text": "周五发布第一版。会后复核发布时间。",
+                }
+            ]
+        },
+        ensure_ascii=False,
+        indent=2,
+    )
+    transcript_path.write_text(original, encoding="utf-8")
+
+    with _serve_record(transcript_path) as base_url:
+        result = _search(f"{base_url}/api/search", {"query": "发布时间"})
+
+    assert result["count"] == 1
+    assert result["results"][0]["match"] == "发布时间"
+    assert result["results"][0]["context"] == "周五发布第一版。会后复核⟦发布时间⟧。"
+    assert transcript_path.read_text(encoding="utf-8") == original

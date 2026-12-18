@@ -139,10 +139,11 @@ def write_record(
     segments: list[dict[str, object]],
     duration: float,
     meeting_name: str,
-) -> None:
+) -> Path:
     data_dir.mkdir(parents=True)
     audio_name = f"audio-{uuid.uuid4().hex}{audio_copy.suffix.lower()}"
-    shutil.copyfile(audio_copy, data_dir / audio_name)
+    stored_audio_path = data_dir / audio_name
+    shutil.copyfile(audio_copy, stored_audio_path)
     record = {
         "segments": segments,
         "chapter_markers": [],
@@ -166,6 +167,7 @@ def write_record(
     (data_dir / "transcript.json").write_text(
         json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
     )
+    return stored_audio_path
 
 
 def run_acceptance(
@@ -197,6 +199,9 @@ def run_acceptance(
     actual_player_time: float | None = None
     transcript_hash_before = ""
     transcript_hash_after = ""
+    stored_audio_hash_before = ""
+    stored_audio_hash_after = ""
+    transcript_record_hash_after = ""
     playback_verified = False
 
     with tempfile.TemporaryDirectory(
@@ -209,7 +214,12 @@ def run_acceptance(
         shutil.copyfile(audio_path, copied_audio)
         if sha256_file(copied_audio) != original_hashes["audio_sha256"]:
             raise RuntimeError("录音临时副本校验失败，尚未启动浏览器验收。")
-        write_record(data_dir, copied_audio, segments, duration, args.meeting_name or audio_path.stem)
+        stored_audio_path = write_record(
+            data_dir, copied_audio, segments, duration, args.meeting_name or audio_path.stem
+        )
+        stored_audio_hash_before = sha256_file(stored_audio_path)
+        if stored_audio_hash_before != original_hashes["audio_sha256"]:
+            raise RuntimeError("会议数据中的音频副本与输入录音不一致。")
         record_path = data_dir / "transcript.json"
         original_record_hash = sha256_file(record_path)
 
@@ -317,6 +327,10 @@ def run_acceptance(
                     raise AssertionError("搜索或定位改变了会议原转录内容。")
                 if sha256_file(record_path) != original_record_hash:
                     raise AssertionError("搜索或定位改变了保存的会议原转录文件。")
+                transcript_record_hash_after = sha256_file(record_path)
+                stored_audio_hash_after = sha256_file(stored_audio_path)
+                if stored_audio_hash_after != stored_audio_hash_before:
+                    raise AssertionError("搜索或定位改变了会议数据中的源录音文件。")
                 screenshot_path = evidence_dir / "search-result-seek-and-play.png"
                 page.screenshot(path=str(screenshot_path), full_page=True)
                 if browser_errors:
@@ -362,6 +376,12 @@ def run_acceptance(
         "audio_duration_seconds": duration,
         "segment_count": len(segments),
         "inputs_unchanged": True,
+        "input_audio_sha256_after": unchanged_hashes["audio_sha256"],
+        "input_subtitles_sha256_after": unchanged_hashes["subtitles_sha256"],
+        "stored_audio_sha256_before": stored_audio_hash_before,
+        "stored_audio_sha256_after": stored_audio_hash_after,
+        "transcript_record_sha256_before": original_record_hash,
+        "transcript_record_sha256_after": transcript_record_hash_after,
         "transcript_sha256_before": transcript_hash_before,
         "transcript_sha256_after": transcript_hash_after,
         "transcript_unchanged": transcript_hash_before == transcript_hash_after,
