@@ -69,6 +69,8 @@ def map_selected_segments(
         source_end = _finite_number(segment.get("end"), "片段结束时间")
         if source_start < 0 or source_end <= source_start:
             raise SelectedAudioClipError("所选片段的时间范围无效。")
+        if source_start >= duration:
+            raise SelectedAudioClipError("所选片段超出源音频范围。")
         clipped_start = max(0.0, source_start - before)
         clipped_end = min(duration, source_end + after)
         if clipped_start >= duration or clipped_end <= clipped_start:

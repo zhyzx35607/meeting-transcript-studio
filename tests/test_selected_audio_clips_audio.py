@@ -98,3 +98,14 @@ def test_contiguous_interval_exports_only_the_requested_wav_audio(tmp_path: Path
 def test_contiguous_interval_reports_missing_source_in_chinese(tmp_path: Path) -> None:
     with pytest.raises(SelectedAudioClipError, match="找不到会议原始录音"):
         render_audio_interval_wav(tmp_path / "missing.wav", 1.0, 2.0, tmp_path / "excerpt.wav")
+
+
+def test_selected_audio_reports_missing_ffmpeg_in_chinese(tmp_path: Path, monkeypatch) -> None:
+    def missing_ffmpeg(*_args, **_kwargs):
+        raise FileNotFoundError("ffmpeg")
+
+    monkeypatch.setattr(subprocess, "run", missing_ffmpeg)
+    clips = map_selected_segments([{"start": 1.0, "end": 2.0}], [0], duration=10.0)
+
+    with pytest.raises(SelectedAudioClipError, match="安装 FFmpeg"):
+        render_selected_audio(FIXTURE, clips, tmp_path / "excerpt.m4a")

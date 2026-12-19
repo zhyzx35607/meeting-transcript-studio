@@ -2904,6 +2904,42 @@ function rangeWavSelection() {
   return { startIndex, endIndex };
 }
 
+function rangeWavIsReversed() {
+  const startIndex = Number(rangeWavStart.value);
+  const endIndex = Number(rangeWavEnd.value);
+  return Number.isInteger(startIndex) && Number.isInteger(endIndex)
+    && startIndex >= 0 && endIndex >= 0 && endIndex < startIndex;
+}
+
+function rangeWavSegmentHasValidTimes(segment) {
+  return Boolean(segment)
+    && isValidTimestamp(segment.start)
+    && isValidTimestamp(segment.end)
+    && segment.end > segment.start;
+}
+
+function rangeWavSelectedTimes(selection) {
+  const selectedSegments = segments.slice(selection.startIndex, selection.endIndex + 1);
+  if (!selectedSegments.length || selectedSegments.some((segment, index) => (
+    !rangeWavSegmentHasValidTimes(segment)
+    || (index > 0 && segment.start < selectedSegments[index - 1].start)
+  ))) {
+    return null;
+  }
+  return {
+    start: Math.min(...selectedSegments.map((segment) => segment.start)),
+    end: Math.max(...selectedSegments.map((segment) => segment.end)),
+  };
+}
+
+function rangeWavClippedTimes(times) {
+  const mediaDuration = Number(activePlayer.duration);
+  const hasMediaDuration = Number.isFinite(mediaDuration) && mediaDuration > 0;
+  const start = Math.max(0, hasMediaDuration ? Math.min(mediaDuration, times.start) : times.start);
+  const end = Math.max(0, hasMediaDuration ? Math.min(mediaDuration, times.end) : times.end);
+  return end > start ? { start, end, mediaDuration: hasMediaDuration ? mediaDuration : null } : null;
+}
+
 function rangeWavSignature(selection = rangeWavSelection()) {
   if (!selection) return '';
   return JSON.stringify({
@@ -2948,7 +2984,9 @@ function updateRangeWavUI() {
   rangeWavEnd.replaceChildren();
   segments.forEach((segment, index) => {
     const text = String(segment.text || '').replace(/\s+/g, ' ').trim();
-    const label = `第 ${index + 1} 段 · ${formatQuoteTime(segment.start)}–${formatQuoteTime(segment.end)}${text ? ` · ${text.slice(0, 36)}` : ''}`;
+    const startLabel = isValidTimestamp(segment.start) ? formatQuoteTime(segment.start) : '无效时间戳';
+    const endLabel = isValidTimestamp(segment.end) ? formatQuoteTime(segment.end) : '无效时间戳';
+    const label = `第 ${index + 1} 段 · ${startLabel}–${endLabel}${text ? ` · ${text.slice(0, 36)}` : ''}`;
     for (const select of [rangeWavStart, rangeWavEnd]) {
       const option = document.createElement('option');
       option.value = String(index);
@@ -2960,9 +2998,6 @@ function updateRangeWavUI() {
   if (segments.length) {
     rangeWavStart.value = String(Math.min(Math.max(startValue, 0), segments.length - 1));
     rangeWavEnd.value = String(Math.min(Math.max(endValue, 0), segments.length - 1));
-    if (Number(rangeWavEnd.value) < Number(rangeWavStart.value)) {
-      rangeWavEnd.value = rangeWavStart.value;
-    }
   }
 
   const hasAudio = audioAvailable && segments.length > 0 && !rangeWavMeetingLoading;
@@ -2978,6 +3013,8 @@ function updateRangeWavUI() {
     && rangeWavAfterInput.value.trim() !== ''
     && Number.isFinite(before) && Number.isFinite(after)
     && before >= 0 && after >= 0 && before <= 5 && after <= 5;
+  const selectedTimes = selection ? rangeWavSelectedTimes(selection) : null;
+  const clippedTimes = selectedTimes ? rangeWavClippedTimes(selectedTimes) : null;
   if (!audioAvailable || rangeWavMeetingLoading) {
     rangeWavSummary.textContent = rangeWavMeetingLoading
       ? '正在读取当前会议的转写与音频信息。'
@@ -2988,18 +3025,23 @@ function updateRangeWavUI() {
   } else if (!segments.length) {
     rangeWavSummary.textContent = '当前会议没有可导出的转写片段。';
     rangeWavStatus.textContent = '当前会议没有可用的转写片段。';
+  } else if (!segments.some(rangeWavSegmentHasValidTimes)) {
+    rangeWavSummary.textContent = '当前会议没有带有效时间戳的转写片段。';
+    rangeWavStatus.textContent = '片段缺少有效起止时间，无法计算连续 WAV 的导出范围。';
+  } else if (rangeWavIsReversed()) {
+    rangeWavSummary.textContent = '起始片段不能晚于结束片段。';
+    rangeWavStatus.textContent = '请调整起止片段顺序后再生成连续 WAV。';
+  } else if (selection && !selectedTimes) {
+    rangeWavSummary.textContent = '所选片段包含无效或顺序错乱的时间戳。';
+    rangeWavStatus.textContent = '请修正所选片段的起止时间，并确保片段时间顺序正确。';
+  } else if (selection && !clippedTimes) {
+    rangeWavSummary.textContent = '所选片段超出可用音频范围，无法生成有效的连续片段。';
+    rangeWavStatus.textContent = '所选片段与当前录音没有重叠的有效时间范围。';
   } else if (selection) {
-    const selectedSegments = segments.slice(selection.startIndex, selection.endIndex + 1);
-    const sourceStart = Math.min(...selectedSegments.map((segment) => Number(segment.start)));
-    const sourceEnd = Math.max(...selectedSegments.map((segment) => Number(segment.end)));
-    const mediaDuration = Number(activePlayer.duration);
-    const hasMediaDuration = Number.isFinite(mediaDuration) && mediaDuration > 0;
-    const boundedStart = Math.max(0, hasMediaDuration ? Math.min(mediaDuration, sourceStart) : sourceStart);
-    const boundedEnd = Math.max(0, hasMediaDuration ? Math.min(mediaDuration, sourceEnd) : sourceEnd);
-    const estimatedStart = Math.max(0, boundedStart - (validPadding ? before : 0));
-    const estimatedEnd = hasMediaDuration
-      ? Math.min(mediaDuration, boundedEnd + (validPadding ? after : 0))
-      : boundedEnd + (validPadding ? after : 0);
+    const estimatedStart = Math.max(0, clippedTimes.start - (validPadding ? before : 0));
+    const estimatedEnd = clippedTimes.mediaDuration
+      ? Math.min(clippedTimes.mediaDuration, clippedTimes.end + (validPadding ? after : 0))
+      : clippedTimes.end + (validPadding ? after : 0);
     const estimatedDuration = Math.max(0, estimatedEnd - estimatedStart);
     rangeWavSummary.textContent = `连续范围：第 ${selection.startIndex + 1} 段至第 ${selection.endIndex + 1} 段（包含中间全部原声）；预计截取 ${formatQuoteTime(estimatedStart)}–${formatQuoteTime(estimatedEnd)}，预计时长 ${validPadding ? `${estimatedDuration.toFixed(1)} 秒` : '—'}；起点留白 ${validPadding ? before.toFixed(1) : '—'} 秒，终点留白 ${validPadding ? after.toFixed(1) : '—'} 秒。`;
     if (!validPadding) {
@@ -3011,17 +3053,14 @@ function updateRangeWavUI() {
     rangeWavSummary.textContent = '请选择有效的连续片段范围。';
   }
 
-  rangeWavPreviewButton.disabled = !hasAudio || !selection || !validPadding || rangeWavGenerating;
+  rangeWavPreviewButton.disabled = !hasAudio || !selection || !selectedTimes || !clippedTimes
+    || !validPadding || rangeWavGenerating;
   const hasCurrentPreview = isCurrentRangeWavPreview();
   rangeWavDownloadButton.hidden = !hasCurrentPreview;
   rangeWavDownloadButton.disabled = !hasCurrentPreview;
 }
 
 function rangeWavChanged() {
-  if (Number(rangeWavEnd.value) < Number(rangeWavStart.value)) {
-    if (document.activeElement === rangeWavStart) rangeWavEnd.value = rangeWavStart.value;
-    else rangeWavStart.value = rangeWavEnd.value;
-  }
   invalidateRangeWavPreview();
   updateRangeWavUI();
 }
@@ -3062,11 +3101,28 @@ async function createRangeWavPreview() {
     rangeWavStatus.textContent = '当前会议没有可用的源音频，不能试听或下载连续 WAV。';
     return;
   }
+  if (rangeWavMeetingLoading || !segments.length) {
+    rangeWavStatus.textContent = rangeWavMeetingLoading
+      ? '正在读取当前会议，请稍后再试。'
+      : '当前会议没有可用的转写片段。';
+    return;
+  }
   const selection = rangeWavSelection();
   const before = Number(rangeWavBeforeInput.value);
   const after = Number(rangeWavAfterInput.value);
   if (!selection) {
-    rangeWavStatus.textContent = '请选择有效的连续片段范围。';
+    rangeWavStatus.textContent = rangeWavIsReversed()
+      ? '起始片段不能晚于结束片段，请调整范围后重试。'
+      : '请选择有效的连续片段范围。';
+    return;
+  }
+  const selectedTimes = rangeWavSelectedTimes(selection);
+  if (!selectedTimes) {
+    rangeWavStatus.textContent = '所选片段包含无效或顺序错乱的时间戳，请修正后再生成。';
+    return;
+  }
+  if (!rangeWavClippedTimes(selectedTimes)) {
+    rangeWavStatus.textContent = '所选片段与当前录音没有重叠的有效时间范围。';
     return;
   }
   if (!rangeWavBeforeInput.value.trim() || !rangeWavAfterInput.value.trim()

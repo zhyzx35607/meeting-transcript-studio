@@ -453,15 +453,19 @@ MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
 
 剪辑和导出使用本机 FFmpeg（需提供 `ffmpeg` 和 `ffprobe` 命令）。首次导入时，网页会将源录音保存在工作台数据目录，以便稍后按转写时间生成和试听摘录。摘录需要会议包含源音视频；独立字幕会议无法生成原声。
 
+仓库中的真实音频导出测试使用 `tests/fixtures/short.wav`：它是从 OpenAI Whisper 仓库的 `tests/jfk.flac` 转换而来的约 11 秒单声道样例，内容取自约翰·肯尼迪 1961 年就职演说；上游仓库采用 MIT 许可证，演说文本属于美国政府作品。它是测试素材，不是本应用提供的会议录音。
+
+分享前请你确认分享对象和范围：逐段试听最终 M4A，核对所选发言、顺序、标题、前后留白和实际截取边界，并检查 Markdown 中的文字及原始时间范围。确认发言人、内容和保留的上下文适合外传且已取得必要授权；音频和文字摘录不会自动脱敏，也不会替你判断是否可以分享。
+
 ### 连续转录片段导出 WAV
 
 在会议详情页的“会议记录”下方打开“导出连续片段 WAV”，分别选择起始和结束转录段落。页面会显示包含两端段落及其间原声的时间范围和预计时长；点击“生成连续 WAV”即可试听，确认后点击“下载 WAV”。导出只包含这一段连续音频，不会修改原录音、转录正文或章节书签。下载文件名包含会议名称、段落序号和精确时间范围。没有源录音（例如独立字幕会议）时，页面会显示中文说明，不会提供虚假的下载成功提示。
 
 裁切、试听和下载使用运行工作台的本机 FFmpeg。请按“安装与启动”一节安装 FFmpeg，并确认 `ffmpeg -version` 和 `ffprobe -version` 均可运行。Debian 或 Ubuntu 可用 `sudo apt install ffmpeg`，macOS 可用 `brew install ffmpeg`；安装后重启工作台以确保进程的 `PATH` 已更新。
 
-#### 自动化真实浏览器冒烟
+#### 连续 WAV 自动化真实浏览器冒烟
 
-以下脚本生成带有已知分段音调的本地 WAV，通过正式音频导入入口创建会议，并用本机固定转写结果避免下载/运行 ASR 模型。真实 Chromium 页面会选择连续段落、生成并播放试听、下载 WAV，再用 `ffprobe` 和源音频首尾波形核验文件格式、时长及裁切边界；同时导入无音频字幕会议检查中文提示。脚本检查浏览器控制台错误、页面异常和 HTTP 5xx。安装锁定依赖后运行（复用本机已有的 Chromium，不需要重新下载浏览器）：
+以下脚本复制仓库中的真实语音录音 `tests/fixtures/short.wav`，读取对应人工转录时间戳 `tests/fixtures/short-transcript.json`，通过正式音频导入入口创建会议，并用本机固定转写结果避免下载/运行 ASR 模型。真实 Chromium 页面会选择连续段落、生成并播放试听、下载 WAV，再用 `ffprobe` 和源音频逐样本切片核验文件格式、时长及裁切边界；同时导入无音频字幕会议检查中文提示。该脚本验收的是连续 WAV 导出，不是上文选中发言生成 M4A 的功能。脚本检查浏览器控制台错误、页面异常和 HTTP 5xx。安装锁定依赖后运行（复用本机已有的 Chromium，不需要重新下载浏览器）：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -474,7 +478,7 @@ uv run --locked python scripts/smoke_meeting_audio_excerpt.py
 
 冒烟会将临时会议数据、选择/试听/无音频状态截图、下载 WAV、`ffprobe` 输出和核验 JSON 保存在 `$TMPDIR/meeting-audio-excerpt-smoke-*/`，并在退出时停止本地服务。
 
-还可单独运行无浏览器的真实音频与 HTTP 导出测试：
+选中发言生成 M4A 的音频内容及 HTTP 下载，可用以下测试验收。测试使用上文所述的 `tests/fixtures/short.wav`；需要本机 `ffmpeg` 和 `ffprobe`，运行前可先按“安装与启动”一节安装并确认命令可用：
 
 ```bash
 uv run --locked pytest -q tests/test_selected_audio_clips.py tests/test_selected_audio_clips_audio.py tests/test_selected_audio_clips_web.py

@@ -221,3 +221,39 @@ def test_contiguous_wav_endpoint_explains_missing_meeting_audio_in_chinese(
         server.shutdown()
         server.server_close()
         thread.join()
+
+
+def test_selected_audio_endpoint_rejects_untrusted_source_path(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "data" / "transcript.json"
+    transcript_path.parent.mkdir(parents=True)
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "路径校验",
+                "segments": [{"start": 0.0, "end": 1.0, "text": "片段", "speaker": None}],
+                "audio_source": "../../outside.wav",
+                "audio_duration": 10.0,
+            }
+        ),
+        encoding="utf-8",
+    )
+    server = ThreadingHTTPServer(("127.0.0.1", 0), web.TranscriptRequestHandler)
+    server.transcript_path = transcript_path
+    server.transcript_lock = threading.RLock()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
+    request = Request(
+        f"http://127.0.0.1:{server.server_port}/api/audio-quote",
+        data=json.dumps({"selected_indices": [0]}).encode(),
+        headers={"Content-Type": "application/json"},
+    )
+    try:
+        with pytest.raises(HTTPError) as error:
+            urlopen(request)
+        assert error.value.code == 400
+        assert "源音频映射格式无效" in error.value.read().decode("utf-8")
+        assert "Content-Disposition" not in error.value.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
