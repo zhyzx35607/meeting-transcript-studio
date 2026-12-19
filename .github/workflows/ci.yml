@@ -38,7 +38,21 @@ jobs:
       - run: uv run --locked python scripts/smoke_meeting_action_items.py
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
-      - run: ffmpeg -version && ffprobe -version
+      - name: 安装 FFmpeg
+        run: |
+          set -euo pipefail
+          sudo apt-get update
+          sudo apt-get install --no-install-recommends -y ffmpeg
+      - name: 检查 FFmpeg 和 FFprobe
+        run: |
+          set -euo pipefail
+          command -v ffmpeg
+          command -v ffprobe
+          test -x "$(command -v ffmpeg)"
+          test -x "$(command -v ffprobe)"
+          ffmpeg -version && ffprobe -version
+          ffmpeg -version | grep -Eq '^ffmpeg version [0-9]+(\.[0-9]+)*([-.][^ ]+)? '
+          ffprobe -version | grep -Eq '^ffprobe version [0-9]+(\.[0-9]+)*([-.][^ ]+)? '
       - run: uv run --locked python scripts/smoke_meeting_audio_excerpt.py
         env:
           TMPDIR: ${{ runner.temp }}
