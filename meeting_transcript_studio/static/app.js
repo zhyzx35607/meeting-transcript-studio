@@ -204,6 +204,7 @@ let saveQueue = Promise.resolve();
 let savedTranscriptRevision = 0;
 let uploadRevision = 0;
 let mediaRevision = 0;
+let seekRequestId = 0;
 let transcriptionAbort = null;
 let audioAvailable = false;
 let quoteRequestRevision = 0;
@@ -3888,11 +3889,26 @@ function seekTo(seconds) {
   if (!Number.isFinite(target) || !activePlayer.src) return false;
   const player = activePlayer;
   const revision = mediaRevision;
+  const requestId = ++seekRequestId;
   const seekAndPlay = () => {
-    if (revision !== mediaRevision || player !== activePlayer || !player.src) return;
+    if (
+      requestId !== seekRequestId
+      || revision !== mediaRevision
+      || player !== activePlayer
+      || !player.src
+    ) return;
     try {
+      player.pause();
       player.currentTime = target;
-      player.play().catch(() => {});
+      window.setTimeout(() => {
+        if (
+          requestId !== seekRequestId
+          || revision !== mediaRevision
+          || player !== activePlayer
+          || !player.src
+        ) return;
+        player.play().catch(() => {});
+      }, 200);
     } catch {
       setStatus('录音尚未准备好，请稍后再试。', true);
     }
