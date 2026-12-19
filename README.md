@@ -20,6 +20,7 @@
 - 在会议详情生成会议后续跟进邮件草稿；可编辑草稿、复制或下载，行动项负责人和转录来源时间戳沿用已保存行动项及其关联片段。
 - 在会议详情把已选转写片段整理为独立决策记录。每条保留决策内容、时间戳、发言人和原始片段，支持编辑、删除，点击来源可跳回播放器核对原声。
 - 在转写中选中连续或不连续的多段关键发言，按所选顺序拼成一条原声精华；可调整每段前后留白、试听并命名，下载 M4A 音频和包含原会议名称、原始时间范围及文字摘录的 Markdown。
+- 在会议详情选择起始和结束转写片段，试听并下载包含两端及其间完整原声的连续 WAV。
 - 批量修正反复识别错误的姓名、产品名或缩写。先预览匹配，再选择应用；支持撤销最近一次修正。
 - 导出 Markdown、TXT、SRT、VTT、JSON 或单文件 HTML；会议详情页可将已保存的转写导出为 SRT 或 WebVTT，文件保留片段时间戳、发言人和校对后的正文；没有转写时会显示提示，不会下载空字幕。
 - 在会议详情页打开“会议纪要”，可预览带会议名称、日期、发言人和段落时间戳的打印版纪要；摘要可直接编辑，段落显示选项会随预览同步更新，并可导出 PDF 归档或发送给参会者。
@@ -453,36 +454,46 @@ MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
 
 剪辑和导出使用本机 FFmpeg（需提供 `ffmpeg` 和 `ffprobe` 命令）。首次导入时，网页会将源录音保存在工作台数据目录，以便稍后按转写时间生成和试听摘录。摘录需要会议包含源音视频；独立字幕会议无法生成原声。
 
-仓库中的真实音频导出测试使用 `tests/fixtures/short.wav`：它是从 OpenAI Whisper 仓库的 `tests/jfk.flac` 转换而来的约 11 秒单声道样例，内容取自约翰·肯尼迪 1961 年就职演说；上游仓库采用 MIT 许可证，演说文本属于美国政府作品。它是测试素材，不是本应用提供的会议录音。
-
 分享前请你确认分享对象和范围：逐段试听最终 M4A，核对所选发言、顺序、标题、前后留白和实际截取边界，并检查 Markdown 中的文字及原始时间范围。确认发言人、内容和保留的上下文适合外传且已取得必要授权；音频和文字摘录不会自动脱敏，也不会替你判断是否可以分享。
+
+以下测试使用仓库的短语音样例 `tests/fixtures/short.wav` 和本机 FFmpeg 验证摘录音频内容及 HTTP 下载。
+
+```bash
+uv run --locked pytest -q tests/test_selected_audio_clips.py tests/test_selected_audio_clips_audio.py tests/test_selected_audio_clips_web.py
+```
 
 ### 连续转录片段导出 WAV
 
-在会议详情页的“会议记录”下方打开“导出连续片段 WAV”，分别选择起始和结束转录段落。页面会显示包含两端段落及其间原声的时间范围和预计时长；点击“生成连续 WAV”即可试听，确认后点击“下载 WAV”。导出只包含这一段连续音频，不会修改原录音、转录正文或章节书签。下载文件名包含会议名称、段落序号和精确时间范围。没有源录音（例如独立字幕会议）时，页面会显示中文说明，不会提供虚假的下载成功提示。
+在运行工作台的本机安装 `ffmpeg` 和 `ffprobe`，再启动工作台。以默认端口启动后，在浏览器打开 <http://127.0.0.1:8000>。[安装与启动](#安装与启动)
 
-裁切、试听和下载使用运行工作台的本机 FFmpeg。请按“安装与启动”一节安装 FFmpeg，并确认 `ffmpeg -version` 和 `ffprobe -version` 均可运行。Debian 或 Ubuntu 可用 `sudo apt install ffmpeg`，macOS 可用 `brew install ffmpeg`；安装后重启工作台以确保进程的 `PATH` 已更新。
+1. 导入录音或打开已有源录音的会议，在“会议记录”中找到“导出连续片段 WAV”。
+2. 选择“起始片段”和“结束片段”。可以选同一片段，或将结束片段选在起始片段之后。预计范围和时长包含两端片段及其间的原声。可分别设置 0 至 5 秒“起点留白”和“终点留白”，实际截取范围以录音边界为限。
+3. 点击“生成连续 WAV”，用面板中的播放器试听。调整后重新生成，确认后点击“下载 WAV”。下载文件名包含会议名称、起止段落序号和截取时间。
 
-#### 连续 WAV 自动化真实浏览器冒烟
+遇到起止顺序颠倒、时间戳无效或会议缺少源录音时，页面会显示对应的中文提示。下载按钮在当前范围的试听生成成功后启用。
 
-以下脚本复制仓库中的真实语音录音 `tests/fixtures/short.wav`，读取对应人工转录时间戳 `tests/fixtures/short-transcript.json`，通过正式音频导入入口创建会议，并用本机固定转写结果避免下载/运行 ASR 模型。真实 Chromium 页面会选择连续段落、生成并播放试听、下载 WAV，再用 `ffprobe` 和源音频逐样本切片核验文件格式、时长及裁切边界；同时导入无音频字幕会议检查中文提示。该脚本验收的是连续 WAV 导出，不是上文选中发言生成 M4A 的功能。脚本检查浏览器控制台错误、页面异常和 HTTP 5xx。安装锁定依赖后运行（复用本机已有的 Chromium，不需要重新下载浏览器）：
+分享前请试听完整 WAV，核对截取首尾、留白和两端之间的全部发言，再按接收对象和授权范围分享。
+
+#### 连续 WAV 浏览器验收
+
+脚本会临时生成一份 10 秒的单声道 WAV 测试录音，不依赖仓库中的音频样例。它通过临时转写桩固定返回三段中文转写，并通过正式音频上传入口导入录音。页面选择第 1 至 3 段时，截取范围为 2.000 至 6.800 秒，时长为 4.800 秒。
+
+脚本生成并播放试听，下载 WAV，用 `ffprobe` 检查音轨和时长，并逐样本核对下载文件与源录音中的对应片段。它还会对照导出前后的源录音、转写正文和章节书签，导入纯字幕会议检查中文提示及按钮状态，并记录浏览器控制台错误、页面异常和 HTTP 5xx。
+
+确认本机可运行 `ffmpeg` 和 `ffprobe`，并已安装 Playwright Chromium，然后在仓库根目录运行以下命令。若 Chromium 位于自定义缓存目录，通过 `PLAYWRIGHT_BROWSERS_PATH` 指定。首次运行时若缓存中没有模型，faster-whisper 会下载 `tiny.en`。
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
 export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-audio-excerpt-venv"
 export UV_CACHE_DIR="$TMPDIR/meeting-audio-excerpt-uv-cache"
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+export MTS_MODEL_CACHE="${MTS_MODEL_CACHE:-$TMPDIR/meeting-audio-excerpt-models}"
+export MTS_MODEL=tiny.en
+export MTS_LANGUAGE=en
 uv sync --locked --extra browser-smoke
 uv run --locked python scripts/smoke_meeting_audio_excerpt.py
 ```
 
-冒烟会将临时会议数据、选择/试听/无音频状态截图、下载 WAV、`ffprobe` 输出和核验 JSON 保存在 `$TMPDIR/meeting-audio-excerpt-smoke-*/`，并在退出时停止本地服务。
-
-选中发言生成 M4A 的音频内容及 HTTP 下载，可用以下测试验收。测试使用上文所述的 `tests/fixtures/short.wav`；需要本机 `ffmpeg` 和 `ffprobe`，运行前可先按“安装与启动”一节安装并确认命令可用：
-
-```bash
-uv run --locked pytest -q tests/test_selected_audio_clips.py tests/test_selected_audio_clips_audio.py tests/test_selected_audio_clips_web.py
-```
+脚本会启动并在退出时停止验收用的本地工作台。默认在 `$TMPDIR/meeting-audio-excerpt-smoke-*/` 保留日志、会议数据、截图、下载的 WAV、转写和保存结果、`ffprobe` 输出及逐样本核验结果，`run-report.json` 汇总各项检查。可用 `--evidence-dir` 指定输出目录。
 
 ## 命令行转写
 

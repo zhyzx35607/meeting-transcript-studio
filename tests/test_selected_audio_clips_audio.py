@@ -109,3 +109,36 @@ def test_selected_audio_reports_missing_ffmpeg_in_chinese(tmp_path: Path, monkey
 
     with pytest.raises(SelectedAudioClipError, match="安装 FFmpeg"):
         render_selected_audio(FIXTURE, clips, tmp_path / "excerpt.m4a")
+
+
+@pytest.mark.parametrize("export_format", ["wav", "m4a"])
+@pytest.mark.parametrize("output_kind", ["same_path", "hard_link", "symbolic_link"])
+def test_audio_export_preserves_source_when_output_aliases_it(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    export_format: str,
+    output_kind: str,
+) -> None:
+    source = tmp_path / "meeting.wav"
+    original_audio = b"original meeting audio"
+    source.write_bytes(original_audio)
+    output = source
+    if output_kind == "hard_link":
+        output = tmp_path / f"excerpt.{export_format}"
+        output.hardlink_to(source)
+    elif output_kind == "symbolic_link":
+        output = tmp_path / f"excerpt.{export_format}"
+        output.symlink_to(source)
+
+    def unexpected_ffmpeg(*_args, **_kwargs):
+        pytest.fail("输出路径与源录音相同时应在调用 FFmpeg 前报错")
+
+    monkeypatch.setattr(subprocess, "run", unexpected_ffmpeg)
+    with pytest.raises(SelectedAudioClipError, match="同一文件"):
+        if export_format == "wav":
+            render_audio_interval_wav(source, 1.0, 2.0, output)
+        else:
+            clips = map_selected_segments([{"start": 1.0, "end": 2.0}], [0], duration=10.0)
+            render_selected_audio(source, clips, output)
+
+    assert source.read_bytes() == original_audio

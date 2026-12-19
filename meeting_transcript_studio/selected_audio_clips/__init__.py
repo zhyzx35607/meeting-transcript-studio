@@ -100,6 +100,8 @@ def render_selected_audio(
         raise SelectedAudioClipError("没有可导出的音频片段。")
     if not source_path.is_file():
         raise SelectedAudioClipError("找不到会议原始录音。")
+    if output_path.exists() and output_path.samefile(source_path):
+        raise SelectedAudioClipError("音频摘录输出路径与源录音指向同一文件。")
 
     filters: list[str] = []
     for index, clip in enumerate(clips):
@@ -160,6 +162,8 @@ def render_audio_interval_wav(
     """从源录音中裁切一个连续区间并编码为 PCM WAV。"""
     if not source_path.is_file():
         raise SelectedAudioClipError("找不到会议原始录音。")
+    if output_path.exists() and output_path.samefile(source_path):
+        raise SelectedAudioClipError("音频摘录输出路径与源录音指向同一文件。")
     start = _finite_number(start, "摘录开始时间")
     end = _finite_number(end, "摘录结束时间")
     if start < 0 or end <= start:

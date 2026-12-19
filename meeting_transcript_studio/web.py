@@ -1827,7 +1827,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                             else None
                         )
                     if format_name == "m4a":
-                        snapshot_path = Path(directory) / source_path.name
+                        source_directory = Path(directory) / "source"
+                        source_directory.mkdir()
+                        snapshot_path = source_directory / source_path.name
                         os.link(source_path, snapshot_path)
 
                 if format_name == "note":
@@ -1901,6 +1903,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 prefix="meeting-audio-range-", dir=transcript_dir
             ) as directory:
                 output_path = Path(directory) / "range.wav"
+                source_directory = Path(directory) / "source"
+                source_directory.mkdir()
                 with self.server.transcript_lock:
                     record = self._load_record()
                     source_path = self._audio_source_path(record)
@@ -1916,7 +1920,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                         before,
                         after,
                     )
-                    snapshot_path = Path(directory) / source_path.name
+                    snapshot_path = source_directory / source_path.name
                     os.link(source_path, snapshot_path)
                     meeting_name = str(record.get("meeting_name") or "未命名会议")
 

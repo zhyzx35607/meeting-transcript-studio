@@ -100,6 +100,8 @@ def test_running_web_app_exports_two_selected_real_audio_clips(tmp_path: Path, m
         )
         with urlopen(upload) as response:
             assert json.loads(response.read())["audio_available"] is True
+        saved_transcript = transcript_path.read_bytes()
+        source_path = transcript_path.parent / json.loads(saved_transcript)["audio_source"]
 
         payload = {
             "selected_indices": [2, 0],
@@ -151,55 +153,114 @@ def test_running_web_app_exports_two_selected_real_audio_clips(tmp_path: Path, m
         assert "原始时间范围：00:00:00.000–00:00:02.000" in note
         assert "And so, my fellow Americans," in note
 
-        range_request = Request(
-            f"{base_url}/api/audio-quote/range-wav",
-            data=json.dumps({"start_index": 1, "end_index": 2}).encode(),
-            headers={"Content-Type": "application/json"},
-        )
-        with urlopen(range_request) as response:
-            assert response.headers["Content-Type"] == "audio/wav"
-            disposition = response.headers["Content-Disposition"]
-            filename = unquote(disposition.partition("filename*=UTF-8''")[2])
-            range_audio = response.read()
-        assert filename == "肯尼迪演说-第002至003段-3.000s至11.000s.wav"
-        range_path = tmp_path / filename
-        range_path.write_bytes(range_audio)
-        assert probe_duration(range_path) == pytest.approx(8.0, abs=0.03)
-        range_output = _decode_mono(range_path)
-        first = range_output[int(0.3 * SAMPLE_RATE) : int(0.8 * SAMPLE_RATE)]
-        last_start = int(7.3 * SAMPLE_RATE)
-        last = range_output[last_start : last_start + int(0.5 * SAMPLE_RATE)]
-        expected_first = source[int(3.3 * SAMPLE_RATE) : int(3.8 * SAMPLE_RATE)]
-        expected_last = source[int(10.3 * SAMPLE_RATE) : int(10.8 * SAMPLE_RATE)]
-        assert _correlation(first, expected_first) > 0.99
-        assert _correlation(last, expected_last) > 0.99
-        assert len(range_output) < len(source)
-        source_path = transcript_path.parent / json.loads(
-            transcript_path.read_text(encoding="utf-8")
-        )["audio_source"]
-        assert source_path.read_bytes() == FIXTURE.read_bytes()
+        for selection, expected_filename, start, end in [
+            (
+                {"start_index": 1, "end_index": 2},
+                "肯尼迪演说-第002至003段-3.000s至11.000s.wav",
+                3.0,
+                11.0,
+            ),
+            (
+                {
+                    "start_index": 1,
+                    "end_index": 2,
+                    "before_seconds": 0.25,
+                    "after_seconds": 0.5,
+                },
+                "肯尼迪演说-第002至003段-2.750s至11.000s.wav",
+                2.75,
+                11.0,
+            ),
+            (
+                {"start_index": 0, "end_index": 0, "before_seconds": 1.0, "after_seconds": 0.5},
+                "肯尼迪演说-第001至001段-0.000s至2.500s.wav",
+                0.0,
+                2.5,
+            ),
+        ]:
+            range_request = Request(
+                f"{base_url}/api/audio-quote/range-wav",
+                data=json.dumps(selection).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with urlopen(range_request) as response:
+                assert response.headers["Content-Type"] == "audio/wav"
+                disposition = response.headers["Content-Disposition"]
+                filename = unquote(disposition.partition("filename*=UTF-8''")[2])
+                range_audio = response.read()
+            assert filename == expected_filename
+            range_path = tmp_path / filename
+            range_path.write_bytes(range_audio)
+            assert probe_duration(range_path) == pytest.approx(end - start, abs=0.03)
+            assert _decode_mono(range_path) == source[int(start * SAMPLE_RATE) : int(end * SAMPLE_RATE)]
+            assert transcript_path.read_bytes() == saved_transcript
+            assert source_path.read_bytes() == FIXTURE.read_bytes()
     finally:
         server.shutdown()
         server.server_close()
         thread.join()
 
 
-def test_contiguous_wav_endpoint_explains_missing_meeting_audio_in_chinese(
+@pytest.mark.parametrize(
+    ("has_audio", "first_start", "selection", "expected_hint"),
+    [
+        pytest.param(
+            False, 0.0, {"start_index": 0, "end_index": 1}, "当前会议没有可用的源音频",
+            id="no-source",
+        ),
+        pytest.param(
+            True, 0.0, {"start_index": 1, "end_index": 0}, "连续且有效的转写片段",
+            id="reversed-range",
+        ),
+        pytest.param(
+            True, 0.0, {"start_index": 0, "end_index": 2}, "连续且有效的转写片段",
+            id="out-of-bounds-range",
+        ),
+        pytest.param(
+            True, 0.0, {"start_index": False, "end_index": 1}, "请选择有效的连续转写范围",
+            id="non-integer-index",
+        ),
+        pytest.param(
+            True, None, {"start_index": 0, "end_index": 1}, "片段开始时间无效",
+            id="missing-timestamp",
+        ),
+        pytest.param(
+            True, 2.0, {"start_index": 0, "end_index": 1}, "所选片段的时间范围无效",
+            id="reversed-timestamp",
+        ),
+        pytest.param(
+            True, 0.0, {"start_index": 0, "end_index": 1, "after_seconds": 5.01},
+            "终点留白须为 0 至 5 秒", id="excessive-padding",
+        ),
+    ],
+)
+def test_contiguous_wav_endpoint_explains_invalid_selections_in_chinese(
     tmp_path: Path,
+    has_audio: bool,
+    first_start: float | None,
+    selection: dict[str, object],
+    expected_hint: str,
 ) -> None:
     transcript_path = tmp_path / "data" / "transcript.json"
     transcript_path.parent.mkdir(parents=True)
+    source_path = transcript_path.parent / f"audio-{'0' * 32}.wav" if has_audio else None
+    if source_path is not None:
+        shutil.copyfile(FIXTURE, source_path)
     transcript_path.write_text(
         json.dumps(
             {
-                "meeting_name": "只有字幕的会议",
-                "segments": [{"start": 0.0, "end": 1.0, "text": "待核听", "speaker": None}],
-                "audio_source": None,
-                "audio_duration": None,
+                "meeting_name": "示例会议",
+                "segments": [
+                    {"start": first_start, "end": 1.0, "text": "待核听", "speaker": None},
+                    {"start": 2.0, "end": 3.0, "text": "下一段", "speaker": None},
+                ],
+                "audio_source": source_path.name if source_path is not None else None,
+                "audio_duration": 11.0 if has_audio else None,
             }
         ),
         encoding="utf-8",
     )
+    saved_transcript = transcript_path.read_bytes()
     server = ThreadingHTTPServer(("127.0.0.1", 0), web.TranscriptRequestHandler)
     server.transcript_path = transcript_path
     server.transcript_lock = threading.RLock()
@@ -207,16 +268,18 @@ def test_contiguous_wav_endpoint_explains_missing_meeting_audio_in_chinese(
     thread.start()
     request = Request(
         f"http://127.0.0.1:{server.server_port}/api/audio-quote/range-wav",
-        data=json.dumps({"start_index": 0, "end_index": 0}).encode(),
+        data=json.dumps(selection).encode(),
         headers={"Content-Type": "application/json"},
     )
     try:
         with pytest.raises(HTTPError) as error:
             urlopen(request)
         assert error.value.code == 400
-        message = error.value.read().decode("utf-8")
-        assert "当前会议没有可用的源音频" in message
+        assert expected_hint in json.loads(error.value.read())["error"]
         assert "Content-Disposition" not in error.value.headers
+        assert transcript_path.read_bytes() == saved_transcript
+        if source_path is not None:
+            assert source_path.read_bytes() == FIXTURE.read_bytes()
     finally:
         server.shutdown()
         server.server_close()

@@ -396,6 +396,7 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .segment-actions { margin-left: auto; display: flex; align-items: center; gap: 2px; }
 .segment-action { background: transparent; border: 0; color: #8b8e83; padding: 5px 7px; cursor: pointer; border-radius: 5px; font-size: 10px; }
 .segment-action:hover { color: #4c6143; background: #f1f3ed; }
+.segment-action[data-action^="range-wav-"][aria-pressed="true"] { color: #3e5934; background: #e6eddc; box-shadow: inset 0 0 0 1px #b6c7a6; }
 .segment-action-primary { color: #fff; background: var(--green); }
 .segment-action-primary:hover { color: #fff; background: var(--green-dark); }
 .segment-action:disabled { cursor: wait; opacity: .55; }
@@ -428,6 +429,7 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .range-wav-preview { flex: 1 1 230px; min-width: 180px; height: 32px; }
 .range-wav-summary, .range-wav-status { margin: 8px 0 0; color: #7c8276; font-size: 9px; }
 .range-wav-status { min-height: 12px; }
+.range-wav-status.is-error { color: #a53b32; }
 .range-wav-status:empty { display: none; }
 .empty-search { padding: 30px; border-top: 1px solid var(--line); text-align: center; color: var(--muted); font-size: 12px; }
 .status { min-height: 22px; text-align: center; padding-top: 12px; color: #5d7551; font-size: 11px; }
