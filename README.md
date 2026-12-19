@@ -84,6 +84,17 @@ ffprobe -version
 
 连续 WAV 导出不会修改源录音、转写正文或章节书签。时间范围 TXT 和连续 WAV 的含义不同，前者筛选文字片段，后者从源录音生成连续音频。
 
+网页使用 `POST /api/audio-quote/range-wav` 生成同一段连续原声。请求体是 JSON，`start_index` 和 `end_index` 是从 `0` 开始且包含首尾的片段索引，`before_seconds` 和 `after_seconds` 是首尾留白秒数，留白范围为 `0` 到 `5` 秒。例如，在当前会议上下文中请求第 2 到第 3 段，并各增加 0.5 秒留白
+
+```bash
+curl -X POST http://127.0.0.1:8000/api/audio-quote/range-wav \
+  -H 'Content-Type: application/json' \
+  -d '{"start_index":1,"end_index":2,"before_seconds":0.5,"after_seconds":0.5}' \
+  -o meeting-range.wav
+```
+
+成功响应的 `Content-Type` 是 `audio/wav`，响应体为 PCM s16le WAV 二进制，`Content-Disposition` 会提供下载文件名。请求无效、会议没有源音频或源文件缺失时，接口返回 JSON 错误，例如 `{"error":"当前会议没有可用的源音频，无法生成连续 WAV。"}`。
+
 ## 命令行转写
 
 不启动浏览器时，可以直接转写音频或视频
@@ -105,6 +116,15 @@ transcript.vtt
 transcript.json
 ```
 
+成功时终端输出中的段数由输入文件实际识别出的片段数量决定。下面的 `N` 是占位符，不代表固定测试结果
+
+```text
+正在转写：/path/to/meeting.wav
+转写完成，共 N 段，文件已保存到：./transcript-output
+```
+
+各文件分别保存 Markdown 文档、单文件离线 HTML、带时间戳的纯文本、SRT 字幕、WebVTT 字幕和 JSON 结构化片段。转写失败或无法保存文件时，错误信息写入标准错误流并以非零状态退出。
+
 不带 `--input` 和 `--output` 时，命令启动浏览器工作台。网页监听地址可以通过 `--host` 和 `--port` 修改。
 
 ## 模型、数据目录与隐私
@@ -114,8 +134,8 @@ transcript.json
 | 变量 | 默认值 | 作用 |
 | --- | --- | --- |
 | `MTS_MODEL` | `tiny` | faster-whisper 模型名称 |
-| `MTS_LANGUAGE` | 未设置 | 指定识别语言，未设置时由模型处理 |
-| `MTS_MODEL_CACHE` | 系统临时目录下的 `meeting-transcript-studio/models` | 模型下载和缓存目录 |
+| `MTS_LANGUAGE` | 未设置（传入 `None`） | faster-whisper 的识别语言。未设置时由模型处理语言 |
+| `MTS_MODEL_CACHE` | `${tempdir}/meeting-transcript-studio/models` | 模型下载和缓存目录，其中 `${tempdir}` 是 Python `tempfile.gettempdir()` 返回的系统临时目录 |
 | `MTS_DATA_DIR` | 当前目录下 `.meeting-transcript-studio/` | 会议 JSON、源音频和其他持久化数据目录 |
 
 例如，可以把模型放在指定目录并固定识别语言
@@ -171,13 +191,21 @@ uv run --locked pytest -q \
   tests/test_selected_audio_clips_web.py
 ```
 
+导入音视频时，应用使用 `ffprobe` 读取媒体时长。生成连续 WAV 时，应用使用 `ffmpeg` 从源录音裁切起止范围，并编码为 PCM s16le WAV。可以先确认两个可执行文件都在 `PATH` 中
+
+```bash
+command -v ffmpeg
+command -v ffprobe
+ffmpeg -version
+ffprobe -version
+```
+
 ## 开发检查
 
 运行全部静态检查和测试
 
 ```bash
-uv run --locked ruff check .
-uv run --locked pytest -q
+uv run --locked ruff check . && uv run --locked pytest -q
 ```
 
 项目运行依赖为 `faster-whisper>=1.1,<2` 和 `reportlab>=4,<5`。浏览器冒烟测试依赖通过 `browser-smoke` 可选依赖安装。
