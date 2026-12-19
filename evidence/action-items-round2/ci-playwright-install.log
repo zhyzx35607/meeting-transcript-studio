@@ -1,0 +1,21 @@
+命令：
+```bash
+uv run --locked playwright install --with-deps chromium
+```
+
+输出（脱敏）：
+```text
+等待其他进程释放 apt-get 锁（不终止外部安装）。
+Installing dependencies...
+Reading package lists...
+Building dependency tree...
+Reading state information...
+libasound2t64 is already the newest version (1.2.11-1ubuntu0.6).
+libatk-bridge2.0-0t64 is already the newest version (2.52.0-1build1).
+libnss3 is already the newest version (3:3.98-1ubuntu0.3).
+xvfb is already the newest version (2:21.1.12-1ubuntu1.9).
+0 upgraded, 0 newly installed, 0 to remove and 128 not upgraded.
+[exit code: 0]
+```
+
+说明：第一次尝试遇到外部 `apt` 锁，释放后按完全相同的命令重跑成功；本日志记录最终成功运行。

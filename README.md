@@ -414,16 +414,17 @@ uv run --locked python scripts/smoke_transcript_action_items.py --online
 
 默认脚本用脱敏预置转写与 `tests/fixtures/short.wav`，跳过模型下载和 ASR，但仍通过真实 Chromium 页面验证生成、可见时间戳、原文关联、编辑、勾选完成、重启保留、来源定位/播放及 Markdown 下载。可选 `--online` 使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型；首次运行可能需要下载 `tiny.en`。两种模式的数据目录和下载目录均为临时目录，不会改动现有会议记录；Markdown 断言会对照持久化 `action_items.json` 中的事项、状态、负责人、来源原文及起止时间戳。
 
-如需快速验证从正式会议详情生成行动项候选、核对并保存，以及从选中转写手动创建行动项，可运行 `scripts/smoke_meeting_action_items.py` 真实浏览器冒烟。该脚本使用临时预置会议和 `tests/fixtures/short.wav`，不运行语音识别；还会检查事项、负责人和截止日期编辑、完成状态与刷新持久化、来源原文精确定位、音频跳转、实际 Markdown 下载内容及浏览器错误。在仓库根目录安装浏览器冒烟依赖，并复用已安装的 Chromium 后运行：
+如需快速验证从正式会议详情生成行动项候选、核对并保存，以及从选中转写手动创建行动项，可运行 `scripts/smoke_meeting_action_items.py` 真实浏览器冒烟。该脚本使用临时预置会议和 `tests/fixtures/short.wav`，不运行语音识别；还会检查事项、负责人和截止日期编辑、完成状态与刷新持久化、来源原文精确定位、音频跳转、实际 Markdown 下载内容及浏览器错误。候选没有明确负责人或截止日期时，UI 和导出的 Markdown 都显示“未指定”。在仓库根目录安装浏览器冒烟依赖，并复用已安装的 Chromium 后运行：
 
 ```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-action-items-smoke-venv"
-export UV_CACHE_DIR="$TMPDIR/meeting-action-items-uv-cache"
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 uv sync --locked --extra browser-smoke
-uv run --locked --extra browser-smoke python scripts/smoke_meeting_action_items.py
+uv run --locked playwright install --with-deps chromium
+uv run --locked ruff check . && uv run --locked pytest -q
+uv run --locked python scripts/smoke_transcript_filtered_export.py
+uv run --locked python scripts/smoke_meeting_action_items.py
 ```
+
+上述命令与 `.github/workflows/ci.yml` 的浏览器冒烟步骤一致（脚本本身也可用 `uv run --locked python scripts/smoke_meeting_action_items.py` 直接运行）。本轮复核的完整差异、命令输出、真实下载 Markdown 和截图见 [`evidence/action-items-round2/`](evidence/action-items-round2/)。示例数据是本地合成且已脱敏的 `transcript.json`，不调用 ASR，也不代表客户会议；远程 CI 若因工作进程超时而中断，不改变已成功的本地验证结论。
 
 ### 从转写整理会议决策
 

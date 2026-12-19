@@ -1,9 +1,11 @@
 """通过真实 Chromium UI 验证本地转写的候选确认、行动项维护与 Markdown 下载。
 
 运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
-    uv sync --extra browser-smoke
+    uv sync --locked --extra browser-smoke
     export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
-    uv run python scripts/smoke_meeting_action_items.py
+    uv run --locked python scripts/smoke_meeting_action_items.py
+
+设置 MTS_ACTION_ITEMS_SMOKE_ARTIFACTS 可保留实际下载的 Markdown 和行动项截图。
 """
 
 from __future__ import annotations
@@ -23,7 +25,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
-    from playwright.sync_api import Page
+    from playwright.sync_api import Locator, Page
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -196,6 +198,15 @@ def create_from_selection(page: Page) -> dict[str, object]:
     return item
 
 
+def verify_unspecified_fields(row: Locator) -> None:
+    owner = row.locator('[name="assignee"]')
+    due_date = row.locator('[name="due_date"]')
+    assert owner.input_value() == ""
+    assert owner.get_attribute("placeholder") == "未指定"
+    assert due_date.input_value() == ""
+    assert due_date.locator("..").inner_text() == "截止日期（未指定）"
+
+
 def wait_for_persisted_item(
     page: Page, meeting_id: str, item: dict[str, object], item_count: int = 1
 ) -> None:
@@ -241,6 +252,10 @@ def wait_for_persisted_item(
         timeout=30_000,
     )
     page.wait_for_function("document.querySelector('#audio-player').readyState >= 1", timeout=30_000)
+    if not item["assignee"] and not item["due_date"]:
+        verify_unspecified_fields(
+            page.locator(f'#action-items-list .action-item[data-item-id="{item["id"]}"]')
+        )
 
 
 def refresh_and_verify(
@@ -364,6 +379,8 @@ def confirm_candidates(page: Page, existing: dict[str, object]) -> list[dict[str
         due_date = INITIAL_DUE_DATE if candidate_index == 0 else ""
         assert candidate.locator('[name="assignee"]').input_value() == owner
         assert candidate.locator('[name="due_date"]').input_value() == due_date
+        if not owner and not due_date:
+            verify_unspecified_fields(candidate)
         source = candidate.locator(".action-item-candidate-source").inner_text()
         assert segment["text"] in source and segment["speaker"] in source
         candidate.locator("[data-candidate-selected]").check()
@@ -398,12 +415,12 @@ def confirm_candidates(page: Page, existing: dict[str, object]) -> list[dict[str
     return generated
 
 
-def verify_markdown_download(page: Page, temp_dir: Path, items: list[dict[str, object]]) -> None:
+def verify_markdown_download(page: Page, download_dir: Path, items: list[dict[str, object]]) -> Path:
     with page.expect_download(timeout=30_000) as download_info:
         page.locator("#action-items-export-markdown").click()
     download = download_info.value
     assert download.suggested_filename == "会议行动项.md"
-    export_path = temp_dir / download.suggested_filename
+    export_path = download_dir / download.suggested_filename
     download.save_as(export_path)
     markdown = export_path.read_text(encoding="utf-8")
     assert markdown.startswith("# 会议行动项\n\n"), "导出文件没有简体中文标题。"
@@ -417,6 +434,7 @@ def verify_markdown_download(page: Page, temp_dir: Path, items: list[dict[str, o
         assert f"转写片段 {item['segment_index'] + 1}：{item['source_text']}\n" in markdown
     assert "00:00:04–00:00:07" in markdown
     assert "00:00:08–00:00:10" in markdown
+    return export_path
 
 
 def run() -> None:
@@ -429,6 +447,11 @@ def run() -> None:
             "缺少 Playwright，请运行 `uv sync --locked --extra browser-smoke`，并将 "
             "PLAYWRIGHT_BROWSERS_PATH 指向已安装的 Chromium 浏览器目录。"
         ) from error
+
+    artifact_value = os.environ.get("MTS_ACTION_ITEMS_SMOKE_ARTIFACTS")
+    artifact_dir = Path(artifact_value).expanduser().resolve() if artifact_value else None
+    if artifact_dir is not None:
+        artifact_dir.mkdir(parents=True, exist_ok=True)
 
     with tempfile.TemporaryDirectory(prefix="meeting-action-item-ui-smoke-") as temporary:
         temp_dir = Path(temporary)
@@ -466,6 +489,7 @@ def run() -> None:
                 wait_for_server(app, base_url)
                 page.goto(base_url, wait_until="networkidle")
                 open_saved_meeting(page, meeting_id)
+                print("通过：点击会议搜索结果打开会议详情，读取本地 transcript.json 的 2 段转录。")
 
                 item = create_from_selection(page)
                 refresh_and_verify(page, meeting_id, item)
@@ -475,14 +499,24 @@ def run() -> None:
                 completed = mark_done(page, edited)
                 refresh_and_verify(page, meeting_id, completed)
                 verify_source_jump(page, completed)
+                print("通过：选区创建行动项，编辑事项/负责人/截止日期，标记完成并刷新验证持久化。")
 
                 generated = confirm_candidates(page, completed)
+                print("通过：从转录生成 2 条候选，确认前不保存；缺失负责人和日期的候选显示“未指定”。")
                 items = [completed, *generated]
                 refresh_and_verify(page, meeting_id, completed, len(items))
                 for candidate in generated:
                     wait_for_persisted_item(page, meeting_id, candidate, len(items))
                     verify_source_jump(page, candidate)
-                verify_markdown_download(page, temp_dir, items)
+                print("通过：确认后共 3 条行动项；刷新后缺失字段仍显示“未指定”，不臆造负责人或日期。")
+                print("通过：精确高亮两段来源原文，播放器分别跳转至 00:04 和 00:08。")
+                download_path = verify_markdown_download(page, artifact_dir or temp_dir, items)
+                print(f"通过：实际下载 {download_path.name}，核对 3 条事项、状态、原文和起止时间戳。")
+                print("下载内容：\n" + download_path.read_text(encoding="utf-8"))
+                if artifact_dir is not None:
+                    page.locator(".action-items-panel").screenshot(
+                        path=str(artifact_dir / "action-items.png")
+                    )
 
                 persisted_path = data_dir / "meetings" / meeting_id / "action_items.json"
                 persisted = json.loads(persisted_path.read_text(encoding="utf-8"))
@@ -492,6 +526,7 @@ def run() -> None:
                         "浏览器检查发现 console.error、页面异常或 HTTP 5xx：\n"
                         + "\n".join(browser_errors)
                     )
+                print("通过：磁盘 action_items.json 与 UI/API 一致；浏览器异常和 HTTP 5xx 均为 0。")
             finally:
                 if app is not None and app.poll() is None:
                     stop_app(app)
