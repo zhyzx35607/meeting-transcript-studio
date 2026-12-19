@@ -92,6 +92,40 @@ def select_meeting(page: Page, meeting_id: str) -> None:
     page.reload(wait_until="networkidle")
 
 
+def verify_meeting_api(page: Page, meeting_id: str) -> None:
+    """核对会议列表和选中会议的 API 响应，再继续检查页面控件。"""
+    meetings_response = page.evaluate(
+        """async () => {
+          const response = await fetch('/api/meetings');
+          return { status: response.status, body: await response.json() };
+        }"""
+    )
+    assert meetings_response["status"] == 200, f"会议列表 API 失败：{meetings_response}"
+    meetings = meetings_response["body"].get("meetings", [])
+    selected = next((item for item in meetings if item.get("id") == meeting_id), None)
+    assert selected is not None, f"会议列表 API 未返回样例会议：{meetings}"
+    assert selected.get("meeting_name") == "发言人筛选导出冒烟", (
+        f"会议列表 API 返回的会议名称不符：{selected}"
+    )
+
+    transcript_response = page.evaluate(
+        """async () => {
+          const response = await fetch('/api/transcript');
+          return { status: response.status, body: await response.json() };
+        }"""
+    )
+    assert transcript_response["status"] == 200, (
+        f"选中会议转写 API 失败：{transcript_response}"
+    )
+    transcript = transcript_response["body"]
+    assert transcript.get("meeting_id") == meeting_id, (
+        f"选中会议转写 API 返回的会议 ID 不符：{transcript}"
+    )
+    assert transcript.get("segments") == TARGET_SEGMENTS, (
+        f"选中会议转写 API 返回的片段不符：{transcript.get('segments')}"
+    )
+
+
 def verify_speaker_filter_and_export(page: Page, downloads: Path) -> None:
     page.locator("#speaker-filter").select_option(f"speaker:{TARGET_SPEAKER}")
     rows = page.locator("#segment-list .segment")
@@ -204,7 +238,18 @@ def run() -> None:
                 wait_for_server(app, base_url)
                 page.goto(base_url, wait_until="networkidle")
 
+                # 先经 HTTP/API 入口确认服务载入了预置会议，再从 UI 选择会议。
+                meetings_response = page.evaluate(
+                    """async () => {
+                      const response = await fetch('/api/meetings');
+                      return { status: response.status, body: await response.json() };
+                    }"""
+                )
+                assert meetings_response["status"] == 200, (
+                    f"会议列表 API 失败：{meetings_response}"
+                )
                 select_meeting(page, named_meeting_id)
+                verify_meeting_api(page, named_meeting_id)
                 page.locator('#segment-list .segment[data-index="3"]').wait_for()
                 verify_speaker_filter_and_export(page, downloads)
 

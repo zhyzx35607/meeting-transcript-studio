@@ -446,34 +446,84 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._serve_file(STATIC_DIR / "index.html")
             return
         if path == "/api/transcript":
-            record = self._load_record()
-            speaker_filters = parse_qs(request_url.query, keep_blank_values=True).get("speaker")
-            segments = record["segments"]
-            if speaker_filters:
-                segments = filter_segments(segments, speaker_filters[0])
-            self._send_json(
-                HTTPStatus.OK,
-                {
-                    "segments": segments,
-                    "speakers": record["speakers"],
-                    "speaker_colors": record["speaker_colors"],
-                    "speaker_summary": summarize_speakers(
-                        segments,
-                        record["speakers"] if not speaker_filters else list_speakers(segments),
-                    ),
-                    "speaker_stats": summarize_speaker_stats(
-                        segments,
-                        record["speakers"] if not speaker_filters else list_speakers(segments),
-                    ),
-                    "can_undo": record["undo_segments"] is not None,
-                    "audio_available": (
-                        (source_path := self._audio_source_path(record)) is not None
-                        and source_path.is_file()
-                    ),
-                    "meeting_name": record["meeting_name"],
-                    "meeting_id": self.server.meeting_id,
-                },
-            )
+            try:
+                query_params = parse_qs(request_url.query, keep_blank_values=True)
+                record = self._load_record()
+                saved_segments = record["segments"]
+                segments = saved_segments
+
+                query_values = query_params.get("query")
+                query = query_values[0] if query_values else ""
+                if query:
+                    matching_indices = {
+                        result["segment_index"]
+                        for result in search_transcript(saved_segments, query)["results"]
+                    }
+                    segments = [
+                        segment
+                        for index, segment in enumerate(segments)
+                        if index in matching_indices
+                    ]
+
+                speaker_values = query_params.get("speaker")
+                speaker_filter = speaker_values[0] if speaker_values else None
+                if speaker_filter is not None:
+                    segments = filter_segments(segments, speaker_filter)
+
+                unlabeled_values = query_params.get("unlabeled")
+                unlabeled = False
+                if unlabeled_values:
+                    unlabeled_value = unlabeled_values[0].strip().casefold()
+                    if unlabeled_value in {"1", "true", "yes", "on"}:
+                        unlabeled = True
+                    elif unlabeled_value not in {"0", "false", "no", "off"}:
+                        raise ValueError("unlabeled 参数值无效")
+                if unlabeled:
+                    if speaker_filter is not None and speaker_filter.strip():
+                        raise ValueError("发言人筛选与未标注筛选不能同时使用")
+                    segments = filter_segments(segments, "")
+
+                time_range_requested = "start" in query_params or "end" in query_params
+                if time_range_requested:
+                    if "start" not in query_params or "end" not in query_params:
+                        raise ValueError("起始时间和结束时间必须同时提供")
+                    start_value = query_params["start"][0].strip()
+                    end_value = query_params["end"][0].strip()
+                    if not start_value:
+                        raise ValueError("开始时间无效")
+                    if not end_value:
+                        raise ValueError("结束时间无效")
+                    try:
+                        start = float(start_value)
+                    except (TypeError, ValueError, OverflowError) as error:
+                        raise ValueError("开始时间无效") from error
+                    try:
+                        end = float(end_value)
+                    except (TypeError, ValueError, OverflowError) as error:
+                        raise ValueError("结束时间无效") from error
+                    segments = filter_segments_by_time_range(segments, start, end)
+
+                has_filter = bool(query or speaker_filter is not None or unlabeled or time_range_requested)
+                summary_speakers = list_speakers(segments) if has_filter else record["speakers"]
+                self._send_json(
+                    HTTPStatus.OK,
+                    {
+                        "segments": segments,
+                        "speakers": record["speakers"],
+                        "speaker_colors": record["speaker_colors"],
+                        "speaker_summary": summarize_speakers(segments, summary_speakers),
+                        "speaker_stats": summarize_speaker_stats(segments, summary_speakers),
+                        "can_undo": record["undo_segments"] is not None,
+                        "audio_available": (
+                            (source_path := self._audio_source_path(record)) is not None
+                            and source_path.is_file()
+                        ),
+                        "meeting_name": record["meeting_name"],
+                        "meeting_id": self.server.meeting_id,
+                    },
+                )
+            except (TypeError, ValueError) as error:
+                self._send_error(HTTPStatus.BAD_REQUEST, f"转写筛选请求无效：{error}")
             return
         if path == "/api/speaker-summary":
             record = self._load_record()
