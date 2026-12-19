@@ -1,0 +1,77 @@
+........................................................................ [ 36%]
+........................F............................................... [ 73%]
+.....................................................                    [100%]
+=================================== FAILURES ===================================
+_____________ test_segment_loop_previous_next_change_loop_boundary _____________
+
+tmp_path = PosixPath('/data/factory-tmp/auto-20280131-meeting-action-items-export/pytest-of-root/pytest-9/test_segment_loop_previous_nex0')
+
+    def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None:
+        playwright = _load_playwright()
+        with (
+            _run_real_app(tmp_path / "meeting-data") as base_url,
+            playwright.sync_playwright() as runtime,
+        ):
+            browser = _launch_browser(playwright, runtime)
+            try:
+                page = browser.new_page()
+                page.goto(base_url)
+                page.locator("#segment-list .segment").first.wait_for()
+                page.wait_for_function(
+                    "document.querySelector('#audio-player').readyState >= 1 "
+                    "&& document.querySelector('#audio-player').duration > 5"
+                )
+    
+                first_loop = page.locator(
+                    '#segment-list .segment[data-index="0"] [data-action="loop"]'
+                )
+                third_loop = page.locator(
+                    '#segment-list .segment[data-index="2"] [data-action="loop"]'
+                )
+    
+                def loop_state() -> dict[str, object]:
+                    return page.evaluate(
+                        """() => ({
+                            buttons: [...document.querySelectorAll('#segment-list [data-action="loop"]')]
+                                .map(button => button.getAttribute('aria-pressed')),
+                            toggle: document.querySelector('#segment-loop-toggle').getAttribute('aria-pressed'),
+                            status: document.querySelector('#segment-loop-status').innerText,
+                            currentTime: document.querySelector('#audio-player').currentTime,
+                        })"""
+                    )
+    
+                first_loop.click()
+                assert first_loop.get_attribute("aria-pressed") == "true"
+    
+                third_loop.click()
+                state = loop_state()
+                assert state["buttons"][0] == "false"
+                assert state["buttons"][2] == "true"
+                assert state["toggle"] == "true"
+                third_loop_status = state["status"]
+                assert state["currentTime"] == pytest.approx(4.0, abs=0.25)
+    
+                page.locator("#previous-segment").click()
+                state = loop_state()
+                assert state["toggle"] == "true"
+                assert state["buttons"][2] == "false"
+                assert state["buttons"][1] == "true"
+                assert state["status"] != third_loop_status
+                assert state["currentTime"] == pytest.approx(1.0, abs=0.25)
+    
+                page.locator("#next-segment").click()
+                state = loop_state()
+                assert state["toggle"] == "true"
+                assert state["buttons"][2] == "true"
+                assert state["status"] == third_loop_status
+>               assert state["currentTime"] == pytest.approx(4.0, abs=0.25)
+E               assert 4.523165 == 4.0 ± 0.25
+E                 
+E                 comparison failed
+E                 Obtained: 4.523165
+E                 Expected: 4.0 ± 0.25
+
+tests/test_speaker_stats_web.py:337: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_speaker_stats_web.py::test_segment_loop_previous_next_change_loop_boundary
+1 failed, 196 passed in 299.71s (0:04:59)
