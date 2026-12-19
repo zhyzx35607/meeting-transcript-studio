@@ -1,0 +1,2 @@
+$ uv run --locked python scripts/smoke_meeting_audio_excerpt.py
+通过：连续 WAV 浏览器冒烟完成；证据保存在 /data/factory-tmp/auto-20261219-meeting-audio-excerpt-root-recovery-v2/meeting-audio-excerpt-smoke-20261219T193324Z-1933464

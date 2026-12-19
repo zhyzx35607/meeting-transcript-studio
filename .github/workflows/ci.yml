@@ -38,3 +38,15 @@ jobs:
       - run: uv run --locked python scripts/smoke_meeting_action_items.py
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+      - run: ffmpeg -version && ffprobe -version
+      - run: uv run --locked python scripts/smoke_meeting_audio_excerpt.py
+        env:
+          TMPDIR: ${{ runner.temp }}
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meeting-audio-excerpt-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meeting-audio-excerpt-smoke-*
+          if-no-files-found: warn
+          retention-days: 7
