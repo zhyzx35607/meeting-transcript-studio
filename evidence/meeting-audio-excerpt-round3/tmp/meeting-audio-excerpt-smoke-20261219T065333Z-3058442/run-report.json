@@ -1,0 +1,101 @@
+{
+  "upload": {
+    "recording": "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/uploaded-tone-recording.wav",
+    "audio_available": true,
+    "transcript_segments": 3,
+    "transcription_stub_used": true,
+    "meeting_id": "d93ed96d1616428b953383c3bef5d608"
+  },
+  "preview": {
+    "content_type": "audio/wav",
+    "duration_seconds": 4.8
+  },
+  "selected_range_summary": "连续范围：第 1 段至第 3 段（包含中间全部原声）；预计截取 00:00:02.000–00:00:06.800，预计时长 4.8 秒；起点留白 0.0 秒，终点留白 0.0 秒。",
+  "download": "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/downloads/continuous-range.wav",
+  "audio_boundary_checks": {
+    "sample_rate_matches_source": true,
+    "sample_count_matches_selected_range": true,
+    "audio_samples_match_exact_source_slice": true,
+    "excerpt_is_shorter_than_full_recording": true,
+    "duration_matches_selected_range": true,
+    "ffprobe_duration_matches_selected_range": true,
+    "first_boundary_matches_source": true,
+    "last_boundary_matches_source": true
+  },
+  "meeting_preservation": {
+    "checks": {
+      "transcript_body_unchanged_in_api": true,
+      "transcript_body_unchanged_on_disk": true,
+      "chapter_bookmarks_unchanged_in_api": true,
+      "chapter_bookmarks_unchanged_on_disk": true,
+      "source_audio_sha256_unchanged": true,
+      "source_audio_reference_unchanged": true
+    },
+    "transcript_body": {
+      "comparison_fields": [
+        "start",
+        "end",
+        "text",
+        "speaker"
+      ],
+      "segment_count": 3,
+      "sha256_before": "01a4accdf12563a6c2ee0d2ec6fa9ad65b6d64f5d782061c975d223676d30dc7",
+      "sha256_after_api": "01a4accdf12563a6c2ee0d2ec6fa9ad65b6d64f5d782061c975d223676d30dc7",
+      "sha256_after_disk": "01a4accdf12563a6c2ee0d2ec6fa9ad65b6d64f5d782061c975d223676d30dc7"
+    },
+    "chapter_bookmarks": {
+      "count": 1,
+      "before": [
+        {
+          "id": "93604802aac7407fbf1c193ec6164747",
+          "title": "导出前已有章节书签",
+          "time": 4.0
+        }
+      ],
+      "after_api": [
+        {
+          "id": "93604802aac7407fbf1c193ec6164747",
+          "title": "导出前已有章节书签",
+          "time": 4.0
+        }
+      ],
+      "after_disk": [
+        {
+          "id": "93604802aac7407fbf1c193ec6164747",
+          "title": "导出前已有章节书签",
+          "time": 4.0
+        }
+      ],
+      "sha256_before": "8e0427d8c47cdec86e0e55b1730d522b223ade81212f3f9d3157223f8c94454c",
+      "sha256_after_api": "8e0427d8c47cdec86e0e55b1730d522b223ade81212f3f9d3157223f8c94454c",
+      "sha256_after_disk": "8e0427d8c47cdec86e0e55b1730d522b223ade81212f3f9d3157223f8c94454c"
+    },
+    "source_audio": {
+      "path": "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/meeting-data/meetings/d93ed96d1616428b953383c3bef5d608/audio-1a0fa107d0bb4a24beb9e5d120e7b589.wav",
+      "sha256_before": "0934bef85dc3d0601f614e5c86ba8cfcb8cfab61921131960db73955ba39efd9",
+      "sha256_after": "0934bef85dc3d0601f614e5c86ba8cfcb8cfab61921131960db73955ba39efd9"
+    }
+  },
+  "no_audio_status": "当前会议没有可用的源音频，不能试听或下载连续 WAV。",
+  "no_audio_checks": {
+    "status_is_explicit_chinese_message": true,
+    "download_button_hidden": true,
+    "download_button_disabled": true,
+    "preview_button_disabled": true,
+    "no_false_download_success_message": true
+  },
+  "evidence": {
+    "files": [
+      "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/server.log",
+      "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/run.log",
+      "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/range-wav-selected-range.png",
+      "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/range-wav-preview-ready.png",
+      "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/range-wav-no-source-audio.png",
+      "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/downloads/continuous-range.wav",
+      "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/ffprobe.json",
+      "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/audio-boundary-report.json",
+      "/data/factory-workspaces/auto-20280206-meeting-audio-excerpt/evidence/meeting-audio-excerpt-round3/tmp/meeting-audio-excerpt-smoke-20261219T065333Z-3058442/browser-errors.json"
+    ]
+  },
+  "browser_errors": []
+}
