@@ -66,7 +66,7 @@ def _stop_app(process: subprocess.Popen[bytes]) -> None:
         process.wait(timeout=3)
 
 
-def _save_transcript(base_url: str) -> None:
+def _save_transcript(base_url: str, *, include_candidate: bool = False) -> None:
     payload = {
         "segments": [
             {
@@ -77,6 +77,15 @@ def _save_transcript(base_url: str) -> None:
             }
         ]
     }
+    if include_candidate:
+        payload["segments"].append(
+            {
+                "start": 4.0,
+                "end": 6.0,
+                "text": "需要整理会议材料。",
+                "speaker": "发言人乙",
+            }
+        )
     request = Request(
         f"{base_url}/api/transcript/save",
         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
@@ -154,6 +163,17 @@ def test_action_items_browser_workflow_from_empty_state_to_markdown_export(
             item.wait_for()
             assert item.locator("[name='text']").input_value() == "整理会议纪要并发给大家。"
             assert item.locator("[name='assignee']").input_value() == ""
+            assert item.locator("[name='assignee']").get_attribute("placeholder") == "未指定"
+            assert item.locator("[name='due_date']").input_value() == ""
+            due_date_label = item.locator("[name='due_date']").locator("..")
+            assert due_date_label.inner_text() == "截止日期（未指定）"
+            item.locator("[name='due_date']").fill("2026-12-20")
+            assert due_date_label.inner_text() == "截止日期"
+            item.locator("[name='due_date']").fill("")
+            assert due_date_label.inner_text() == "截止日期（未指定）"
+            assert page.locator('#action-items-assignee-filter option[value=""]').inner_text() == (
+                "未指定"
+            )
             source = item.locator(".action-item-source").inner_text()
             assert "发言人甲" in source
             assert "原文：今天的天气很晴朗。" in source
@@ -167,6 +187,33 @@ def test_action_items_browser_workflow_from_empty_state_to_markdown_export(
             markdown = export_path.read_text(encoding="utf-8")
             assert "整理会议纪要并发给大家。" in markdown
             assert "今天的天气很晴朗。" in markdown
-            assert "负责人：未分配" in markdown
+            assert "负责人：未指定；截止日期：未指定" in markdown
+
+            _save_transcript(base_url, include_candidate=True)
+            page.reload(wait_until="networkidle")
+            page.locator("#action-items-suggest").click()
+            candidate = page.locator("#action-item-candidates-list .action-item-candidate")
+            candidate.wait_for()
+            assert action_items.locator(".action-item").count() == 1
+            assert candidate.locator("[name='assignee']").input_value() == ""
+            assert candidate.locator("[name='assignee']").get_attribute("placeholder") == "未指定"
+            assert candidate.locator("[name='due_date']").input_value() == ""
+            candidate_due_date_label = candidate.locator("[name='due_date']").locator("..")
+            assert candidate_due_date_label.inner_text() == "截止日期（未指定）"
+            candidate.locator("[name='due_date']").fill("2026-12-20")
+            assert candidate_due_date_label.inner_text() == "截止日期"
+            candidate.locator("[name='due_date']").fill("")
+            assert candidate_due_date_label.inner_text() == "截止日期（未指定）"
+
+            page.locator("#action-item-candidates-add").click()
+            added_item = action_items.locator(".action-item").filter(
+                has_text="原文：需要整理会议材料。"
+            )
+            added_item.wait_for()
+            assert added_item.locator("[name='assignee']").input_value() == ""
+            assert added_item.locator("[name='due_date']").input_value() == ""
+            assert added_item.locator("[name='due_date']").locator("..").inner_text() == (
+                "截止日期（未指定）"
+            )
     finally:
         _stop_app(process)

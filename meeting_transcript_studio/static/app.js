@@ -1236,7 +1236,7 @@ function renderActionItemForm(index, draft) {
   form.className = 'action-item-form';
   form.innerHTML = `
     <label>行动项内容<textarea name="text" maxlength="1000" required></textarea></label>
-    <label>负责人<input name="assignee" maxlength="100" placeholder="待认领" /></label>
+    <label>负责人<input name="assignee" maxlength="100" placeholder="未指定" /></label>
     <label>截止日期<input name="due_date" type="date" /></label>
     <button class="button button-dark" type="button" data-action="save-action-item">保存行动项</button>
     <button class="button button-outline" type="button" data-action="cancel-action-item">取消</button>`;
@@ -2520,14 +2520,18 @@ function renderActionItemCandidates() {
     const owner = document.createElement('input');
     owner.name = 'assignee';
     owner.maxLength = 100;
+    owner.placeholder = '未指定';
     owner.value = candidate.assignee || '';
     ownerLabel.append(owner);
     const dueDateLabel = document.createElement('label');
-    dueDateLabel.textContent = '截止日期';
+    dueDateLabel.textContent = candidate.due_date ? '截止日期' : '截止日期（未指定）';
     const dueDate = document.createElement('input');
     dueDate.type = 'date';
     dueDate.name = 'due_date';
     dueDate.value = candidate.due_date || '';
+    dueDate.addEventListener('input', () => {
+      dueDateLabel.firstChild.textContent = dueDate.value ? '截止日期' : '截止日期（未指定）';
+    });
     dueDateLabel.append(dueDate);
     editor.append(taskLabel, ownerLabel, dueDateLabel);
     card.append(source, editor);
@@ -2545,7 +2549,7 @@ async function refreshActionItems({ refreshAssignees = false } = {}) {
         .filter(Boolean))].sort((left, right) => left.localeCompare(right, 'zh-CN'));
       actionItemsAssigneeFilter.replaceChildren(
         speakerOption('all', '全部负责人'),
-        speakerOption('', '未分配'),
+        speakerOption('', '未指定'),
         ...assignees.map((assignee) => speakerOption(assignee, assignee)),
       );
       if (selected !== 'all' && selected !== '' && !assignees.includes(selected)) {
@@ -2719,14 +2723,18 @@ function renderActionItems() {
     const owner = document.createElement('input');
     owner.name = 'assignee';
     owner.maxLength = 100;
+    owner.placeholder = '未指定';
     owner.value = item.assignee || '';
     ownerLabel.append(owner);
     const dateLabel = document.createElement('label');
-    dateLabel.textContent = '截止日期';
+    dateLabel.textContent = item.due_date ? '截止日期' : '截止日期（未指定）';
     const dueDate = document.createElement('input');
     dueDate.type = 'date';
     dueDate.name = 'due_date';
     dueDate.value = item.due_date || '';
+    dueDate.addEventListener('input', () => {
+      dateLabel.firstChild.textContent = dueDate.value ? '截止日期' : '截止日期（未指定）';
+    });
     dateLabel.append(dueDate);
     const save = document.createElement('button');
     save.type = 'button';

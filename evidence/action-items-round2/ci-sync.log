@@ -1,0 +1,19 @@
+命令：
+```bash
+uv sync --locked --extra browser-smoke
+```
+
+输出（脱敏）：
+```text
+Using CPython 3.12.16
+Creating virtual environment at: <VALIDATION_ROOT>/venv
+Resolved 52 packages in 18ms
+Building meeting-transcript-studio @ file://<WORKSPACE>
+Prepared 31 packages in 52.37s
+Installed 34 packages in 1.11s
+ + meeting-transcript-studio==1.0.0 (from file://<WORKSPACE>)
+ + playwright==1.65.3
+ + pytest==8.4.2
+ + ruff==0.17.6
+退出码：0
+```

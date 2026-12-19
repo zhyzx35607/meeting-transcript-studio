@@ -89,7 +89,7 @@ def verify_candidate_and_export(page, base_url: str, temp_dir: Path) -> None:
     download.save_as(export_path)
     markdown = export_path.read_text(encoding="utf-8")
     assert task_text in markdown
-    assert "负责人：未分配" in markdown
+    assert "负责人：未指定" in markdown
     assert "发言人甲" in markdown
     assert "00:00:04" in markdown and "00:00:07" in markdown
     assert ACTION_TEXT in markdown

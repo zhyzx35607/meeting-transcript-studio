@@ -1,0 +1,672 @@
+diff --git a/.github/workflows/ci.yml b/.github/workflows/ci.yml
+index 0b1f867111c3f23818de5a9911c1a4f9b5e91b83..f85cbadc714883ec67c07a7583fb9d7e022fbf9e 100644
+--- a/.github/workflows/ci.yml
++++ b/.github/workflows/ci.yml
+@@ -35,3 +35,6 @@ jobs:
+       - run: uv run --locked python scripts/smoke_transcript_filtered_export.py
+         env:
+           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
++      - run: uv run --locked python scripts/smoke_meeting_action_items.py
++        env:
++          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+diff --git a/README.md b/README.md
+index 7de3b3b42d6ffda5da606c1653e037c28c50cb38..46bc56fea8fb46f3514dd248cf618617e65311ff 100644
+--- a/README.md
++++ b/README.md
+@@ -16,7 +16,7 @@
+ - 跨会议搜索转写关键词，可按日期范围和会议筛选。结果会显示会议名称、发言人和关键词高亮的上下文。点击结果可定位转写片段，会议有可播放的源录音且片段时间有效时可回听原声。保存转写修改后，搜索会使用更新后的文字。可复制单个片段或全文。
+ - 根据真实转写片段和片段间隔生成议题章节；可编辑标题与起止时间、拆分或合并章节，并保存到当前会议，点击章节即可同步定位播放器和转写列表。
+ - 按片段翻译选中的转写内容，在编辑器中并排查看原文和译文、逐段修改译文，并按原时间轴导出双语 SRT 字幕。
+-- 在会议详情从转写生成待审行动项候选，逐条编辑负责人、事项和可选截止日期后保存；每条保留原文及时间位置，可跳回播放器核对，并支持手动新增、完成、删除和导出 Markdown、CSV 或 `.ics` 日历文件。
++- 在正式会议详情从已有转写生成待审行动项候选，逐条核对、编辑负责人、事项和可选截止日期后保存；每条保留原文及时间位置，可跳回播放器核对，并支持手动新增、完成、删除；可下载可继续编辑的简体中文 Markdown 清单，或导出 CSV 和 `.ics` 日历文件。
+ - 在会议详情生成会议后续跟进邮件草稿；可编辑草稿、复制或下载，行动项负责人和转录来源时间戳沿用已保存行动项及其关联片段。
+ - 在会议详情把已选转写片段整理为独立决策记录。每条保留决策内容、时间戳、发言人和原始片段，支持编辑、删除，点击来源可跳回播放器核对原声。
+ - 在转写中选中连续或不连续的多段关键发言，按所选顺序拼成一条原声精华；可调整每段前后留白、试听并命名，下载 M4A 音频和包含原会议名称、原始时间范围及文字摘录的 Markdown。
+@@ -379,9 +379,9 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv
+ 
+ ### 从转写整理会议行动项
+ 
+-在会议详情的“会议行动项”面板点击“从转写生成候选”。候选附有来源原文、片段时间戳和可用的发言人信息；点击原文可定位转写，核对上下文。候选须人工确认，不会自动保存。若没有找到明确的待办表述，候选区域会提示“没有发现明确的待办表述。你可以从某段转写旁手动添加。”；状态提示为“没有发现明确的行动项候选。”。这不代表会议没有后续事项，可从转写中选中文字，点击“添加行动项”手动创建。候选列表为空时也会显示“没有待确认的候选。”。
++打开已有会议，在正式会议详情的“会议行动项”面板点击“从转写生成候选”，即可使用已有转写，无需重新运行语音识别。候选附有来源原文、片段时间戳和可用的发言人信息；点击原文可定位转写，会议有源录音时还可跳转回听，核对上下文。候选须人工确认，不会自动保存；原文未明确的负责人或截止日期保持为空，按未指定处理，不臆造人员或日期，可在核对后手动补充。若没有找到明确的待办表述，候选区域会提示“没有发现明确的待办表述。你可以从某段转写旁手动添加。”；状态提示为“没有发现明确的行动项候选。”。这不代表会议没有后续事项，可从转写中选中文字，点击“添加行动项”手动创建。候选列表为空时也会显示“没有待确认的候选。”。
+ 
+-核对后可编辑候选的事项、负责人和可选截止日期，勾选并点击“添加所选”。已保存条目可编辑、标记完成或删除，并保留来源原文和时间戳；行动项会随会议保存。清单可按状态、负责人和截止日期筛选，Markdown、CSV 和 `.ics` 导出均使用当前筛选结果。清单为空时，默认筛选提示“还没有行动项，从某段转写旁添加一条吧。”；按未完成或已完成状态筛选时，分别提示“没有未完成的行动项。”或“还没有已完成的行动项。”；按负责人或截止日期筛选且无匹配项时，提示“没有符合筛选条件的行动项。”。Markdown 和 CSV 保留来源时间戳；无匹配条目时，Markdown 显示“暂无行动项。”，CSV 仍导出表头。`.ics` 仅将有截止日期的条目导出为全天事件，无日期的条目会跳过并反馈数量；没有可导出条目时，空日历也是正常结果。
++核对后可编辑候选的事项、负责人和可选截止日期，勾选并点击“添加所选”保存。已保存条目仍可编辑、标记完成或删除，并保留来源原文和时间戳；行动项会随会议保存。点击“导出 Markdown”可下载可继续编辑的简体中文 `.md` 清单，包含当前保存的事项、状态、负责人、截止日期及来源原文和起止时间戳；未填写的负责人或日期显示为“未指定”。清单可按状态、负责人和截止日期筛选，Markdown、CSV 和 `.ics` 导出均使用当前筛选结果。清单为空时，默认筛选提示“还没有行动项，从某段转写旁添加一条吧。”；按未完成或已完成状态筛选时，分别提示“没有未完成的行动项。”或“还没有已完成的行动项。”；按负责人或截止日期筛选且无匹配项时，提示“没有符合筛选条件的行动项。”。Markdown 和 CSV 保留来源时间戳；无匹配条目时，Markdown 显示“暂无行动项。”，CSV 仍导出表头。`.ics` 仅将有截止日期的条目导出为全天事件，无日期的条目会跳过并反馈数量；没有可导出条目时，空日历也是正常结果。
+ 
+ ### 生成会议后续跟进草稿
+ 
+@@ -414,7 +414,7 @@ uv run --locked python scripts/smoke_transcript_action_items.py --online
+ 
+ 默认脚本用脱敏预置转写与 `tests/fixtures/short.wav`，跳过模型下载和 ASR，但仍通过真实 Chromium 页面验证生成、可见时间戳、原文关联、编辑、勾选完成、重启保留、来源定位/播放及 Markdown 下载。可选 `--online` 使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型；首次运行可能需要下载 `tiny.en`。两种模式的数据目录和下载目录均为临时目录，不会改动现有会议记录；Markdown 断言会对照持久化 `action_items.json` 中的事项、状态、负责人、来源原文及起止时间戳。
+ 
+-如需快速验证从选中转写创建行动项、刷新后保留及精确定位来源原文，可运行精简的真实浏览器冒烟。该脚本使用临时预置会议和 `tests/fixtures/short.wav`，不运行语音识别；还会检查编辑、完成状态持久化、音频跳转及浏览器错误。先安装浏览器冒烟依赖，并复用已安装的 Chromium：
++如需快速验证从正式会议详情生成行动项候选、核对并保存，以及从选中转写手动创建行动项，可运行 `scripts/smoke_meeting_action_items.py` 真实浏览器冒烟。该脚本使用临时预置会议和 `tests/fixtures/short.wav`，不运行语音识别；还会检查事项、负责人和截止日期编辑、完成状态与刷新持久化、来源原文精确定位、音频跳转、实际 Markdown 下载内容及浏览器错误。在仓库根目录安装浏览器冒烟依赖，并复用已安装的 Chromium 后运行：
+ 
+ ```bash
+ export TMPDIR="${TMPDIR:-/tmp}"
+@@ -422,7 +422,7 @@ export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-action-items-smoke-venv"
+ export UV_CACHE_DIR="$TMPDIR/meeting-action-items-uv-cache"
+ export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+ uv sync --locked --extra browser-smoke
+-uv run --locked python scripts/smoke_meeting_action_items.py
++uv run --locked --extra browser-smoke python scripts/smoke_meeting_action_items.py
+ ```
+ 
+ ### 从转写整理会议决策
+diff --git a/meeting_transcript_studio/action_items/items.py b/meeting_transcript_studio/action_items/items.py
+index aea8b3b6156ffdea8f26d5e50f910cfc059c4a7a..6b7bf0f7bfc1f2ae0d9b56ef5c06458a63db8eab 100644
+--- a/meeting_transcript_studio/action_items/items.py
++++ b/meeting_transcript_studio/action_items/items.py
+@@ -35,6 +35,13 @@ _CHINESE_SENTENCES = re.compile(r"[^。！？!?；;.\n]+[。！？!?；;.]?|\n+"
+ _DATE_IN_TEXT = re.compile(
+     r"(?<!\d)(20\d{2})(?:-(\d{1,2})-(\d{1,2})|年(\d{1,2})月(\d{1,2})日?)"
+ )
++_DEADLINE_PREFIX = re.compile(
++    r"(?:截至|截止(?:日期|日)?(?:\s*(?:为|是|[:：]))?|最迟(?:于|在)?|不晚于|"
++    r"(?:by|before|no later than|at the latest|due(?: date)?|deadline)"
++    r"(?:\s+(?:is|by|on))?\s*[:：]?\s*)$",
++    re.IGNORECASE,
++)
++_DEADLINE_SUFFIX = re.compile(r"\s*(?:之前|以前|前|by\b|no later than\b)", re.IGNORECASE)
+ _OWNER_ACTION = (
+     r"负责|跟进|推进|处理|联系|通知|整理|复核|审核|确认|更新|发送|准备|提交|"
+     r"完成|安排|验证|测试|修复|检查|预定|预订|收集|补充|输出|提供|建立|发布|"
+@@ -47,6 +54,7 @@ _OWNER_TOKEN = (
+     r"[\u4e00-\u9fff][A-Za-z0-9_.-]{1,16}|"
+     r"[A-Z][A-Za-z0-9_.-]*(?:\s+[A-Z][A-Za-z0-9_.-]*)?)"
+ )
++_NON_OWNER_TOKENS = {"请", "需要", "需", "麻烦", "记得", "务必", "必须", "要"}
+ _OWNER_ASSIGNMENT = re.compile(
+     rf"(?:由|请|麻烦|让|交给)\s*(?P<assigned>{_OWNER_TOKEN})"
+     rf"(?=(?:来|会|将|帮忙?)?(?:{_OWNER_ACTION})|(?:在|于|到|截至|最迟))|"
+@@ -54,10 +62,10 @@ _OWNER_ASSIGNMENT = re.compile(
+     rf"(?=(?:来|会|将)?(?:{_OWNER_ACTION}))"
+ )
+ _ENGLISH_OWNER = re.compile(
+-    r"(?:\b(?:need|ask|have)\s+)?(?P<name>[A-Z][A-Za-z0-9_.-]*"
++    r"(?P<name>[A-Z][A-Za-z0-9_.-]*"
+     r"(?:\s+[A-Z][A-Za-z0-9_.-]*)?)(?=\s+(?:will|shall|must|should|can|to)\b)",
+-    re.IGNORECASE,
+ )
++_ENGLISH_NON_NAMES = {"i", "we", "you", "they", "he", "she", "it"}
+ _FIRST_PERSON_COMMITMENT = re.compile(
+     r"(?:我(?:来|会|负责|跟进)|我们(?:来|会)|I'll\b|I will\b|I can\b|"
+     r"I(?:'ll| will) (?:take|handle|own|follow up))",
+@@ -114,17 +122,20 @@ def _is_action_candidate(text: str) -> bool:
+ 
+ 
+ def _candidate_due_date(text: str) -> str:
+-    match = _DATE_IN_TEXT.search(text)
+-    if not match:
+-        return ""
+-    year, iso_month, iso_day, chinese_month, chinese_day = match.groups()
+-    try:
+-        normalized = date(
+-            int(year), int(iso_month or chinese_month), int(iso_day or chinese_day)
+-        )
+-    except (TypeError, ValueError):
+-        return ""
+-    return normalized.isoformat()
++    for match in _DATE_IN_TEXT.finditer(text):
++        prefix = text[:match.start()]
++        suffix = text[match.end():]
++        if not _DEADLINE_PREFIX.search(prefix) and not _DEADLINE_SUFFIX.match(suffix):
++            continue
++        year, iso_month, iso_day, chinese_month, chinese_day = match.groups()
++        try:
++            normalized = date(
++                int(year), int(iso_month or chinese_month), int(iso_day or chinese_day)
++            )
++        except (TypeError, ValueError):
++            continue
++        return normalized.isoformat()
++    return ""
+ 
+ 
+ def _candidate_assignee(text: str, segment: dict[str, Any]) -> str:
+@@ -137,9 +148,11 @@ def _candidate_assignee(text: str, segment: dict[str, Any]) -> str:
+     if explicit:
+         owner = explicit.group("assigned") or explicit.group("direct")
+         if owner:
+-            return _clean_owner(owner)
++            owner = _clean_owner(owner)
++            if owner not in _NON_OWNER_TOKENS:
++                return owner
+     english = _ENGLISH_OWNER.search(text)
+-    if english:
++    if english and english.group("name").casefold() not in _ENGLISH_NON_NAMES:
+         return english.group("name").strip()
+     return ""
+ 
+@@ -400,8 +413,8 @@ def render_markdown(items: list[dict[str, Any]]) -> str:
+     lines = ["# 会议行动项", ""]
+     for item in items:
+         checked = "x" if item.get("status") == "done" else " "
+-        owner = item.get("assignee") or "未分配"
+-        due = item.get("due_date") or "未设置"
++        owner = item.get("assignee") or "未指定"
++        due = item.get("due_date") or "未指定"
+         speaker = item.get("speaker") or "未标注"
+         lines.append(f"- [{checked}] {item.get('text', '')}")
+         lines.append(
+diff --git a/meeting_transcript_studio/static/app.js b/meeting_transcript_studio/static/app.js
+index 89666bac870139b4360240f44261f9263fce6820..73fb4333fa42de2e3aa68e52a0e7b3f2a254d1f8 100644
+--- a/meeting_transcript_studio/static/app.js
++++ b/meeting_transcript_studio/static/app.js
+@@ -1236,7 +1236,7 @@ function renderActionItemForm(index, draft) {
+   form.className = 'action-item-form';
+   form.innerHTML = `
+     <label>行动项内容<textarea name="text" maxlength="1000" required></textarea></label>
+-    <label>负责人<input name="assignee" maxlength="100" placeholder="待认领" /></label>
++    <label>负责人<input name="assignee" maxlength="100" placeholder="未指定" /></label>
+     <label>截止日期<input name="due_date" type="date" /></label>
+     <button class="button button-dark" type="button" data-action="save-action-item">保存行动项</button>
+     <button class="button button-outline" type="button" data-action="cancel-action-item">取消</button>`;
+@@ -2520,14 +2520,18 @@ function renderActionItemCandidates() {
+     const owner = document.createElement('input');
+     owner.name = 'assignee';
+     owner.maxLength = 100;
++    owner.placeholder = '未指定';
+     owner.value = candidate.assignee || '';
+     ownerLabel.append(owner);
+     const dueDateLabel = document.createElement('label');
+-    dueDateLabel.textContent = '截止日期';
++    dueDateLabel.textContent = candidate.due_date ? '截止日期' : '截止日期（未指定）';
+     const dueDate = document.createElement('input');
+     dueDate.type = 'date';
+     dueDate.name = 'due_date';
+     dueDate.value = candidate.due_date || '';
++    dueDate.addEventListener('input', () => {
++      dueDateLabel.firstChild.textContent = dueDate.value ? '截止日期' : '截止日期（未指定）';
++    });
+     dueDateLabel.append(dueDate);
+     editor.append(taskLabel, ownerLabel, dueDateLabel);
+     card.append(source, editor);
+@@ -2545,7 +2549,7 @@ async function refreshActionItems({ refreshAssignees = false } = {}) {
+         .filter(Boolean))].sort((left, right) => left.localeCompare(right, 'zh-CN'));
+       actionItemsAssigneeFilter.replaceChildren(
+         speakerOption('all', '全部负责人'),
+-        speakerOption('', '未分配'),
++        speakerOption('', '未指定'),
+         ...assignees.map((assignee) => speakerOption(assignee, assignee)),
+       );
+       if (selected !== 'all' && selected !== '' && !assignees.includes(selected)) {
+@@ -2719,14 +2723,18 @@ function renderActionItems() {
+     const owner = document.createElement('input');
+     owner.name = 'assignee';
+     owner.maxLength = 100;
++    owner.placeholder = '未指定';
+     owner.value = item.assignee || '';
+     ownerLabel.append(owner);
+     const dateLabel = document.createElement('label');
+-    dateLabel.textContent = '截止日期';
++    dateLabel.textContent = item.due_date ? '截止日期' : '截止日期（未指定）';
+     const dueDate = document.createElement('input');
+     dueDate.type = 'date';
+     dueDate.name = 'due_date';
+     dueDate.value = item.due_date || '';
++    dueDate.addEventListener('input', () => {
++      dateLabel.firstChild.textContent = dueDate.value ? '截止日期' : '截止日期（未指定）';
++    });
+     dateLabel.append(dueDate);
+     const save = document.createElement('button');
+     save.type = 'button';
+diff --git a/meeting_transcript_studio/static/index.html b/meeting_transcript_studio/static/index.html
+index 8d0d668e31ed9f12a75221a4ca24f66148c4efa5..21573b57a6abf60dd0ae1d2bd1d222d280f99229 100644
+--- a/meeting_transcript_studio/static/index.html
++++ b/meeting_transcript_studio/static/index.html
+@@ -457,7 +457,7 @@
+             <label for="action-items-assignee-filter">负责人</label>
+             <select id="action-items-assignee-filter" aria-label="按负责人筛选行动项">
+               <option value="all">全部负责人</option>
+-              <option value="">未分配</option>
++              <option value="">未指定</option>
+             </select>
+             <label for="action-items-due-date-filter">截止日期</label>
+             <input id="action-items-due-date-filter" type="date" aria-label="按截止日期筛选行动项" />
+diff --git a/scripts/smoke_meeting_action_items.py b/scripts/smoke_meeting_action_items.py
+index e876d60ee20e43d10d62e190b485ab4fac71a613..fde40a7722195cbc05c0046e3f56cef93780d71b 100644
+--- a/scripts/smoke_meeting_action_items.py
++++ b/scripts/smoke_meeting_action_items.py
+@@ -1,4 +1,4 @@
+-"""通过真实 Chromium UI 冒烟验证会议行动项的创建、编辑、持久化与原文定位。
++"""通过真实 Chromium UI 验证本地转写的候选确认、行动项维护与 Markdown 下载。
+ 
+ 运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
+     uv sync --extra browser-smoke
+@@ -29,11 +29,17 @@ if TYPE_CHECKING:
+ ROOT = Path(__file__).resolve().parents[1]
+ RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
+ SOURCE_TEXT = "参会者甲负责在2026年12月20日前提交预算方案。"
++UNASSIGNED_TEXT = "普通发言人提到要在周五前更新议程。"
+ INITIAL_ASSIGNEE = "参会者甲"
+ INITIAL_DUE_DATE = "2026-12-20"
++CANDIDATE_TEXT = "提交预算方案并附上明细。"
+ EDITED_TEXT = "提交修订后的预算方案。"
+ EDITED_ASSIGNEE = "会议行动项验证人"
+ EDITED_DUE_DATE = "2026-12-21"
++SOURCE_SEGMENTS = [
++    {"start": 4.0, "end": 7.0, "text": SOURCE_TEXT, "speaker": "脱敏发言人甲"},
++    {"start": 8.0, "end": 10.0, "text": UNASSIGNED_TEXT, "speaker": "脱敏发言人乙"},
++]
+ 
+ 
+ def unused_port() -> int:
+@@ -92,13 +98,11 @@ def prepare_offline_meeting(data_dir: Path) -> str:
+     audio_name = f"audio-{uuid.uuid4().hex}.wav"
+     shutil.copyfile(RECORDING, meeting_dir / audio_name)
+     transcript = {
+-        "segments": [
+-            {"start": 4.0, "end": 7.0, "text": SOURCE_TEXT, "speaker": "脱敏发言人甲"}
+-        ],
++        "segments": SOURCE_SEGMENTS,
+         "chapter_markers": [],
+         "topic_chapters": None,
+         "topic_chapters_generated": False,
+-        "speakers": ["脱敏发言人甲"],
++        "speakers": [segment["speaker"] for segment in SOURCE_SEGMENTS],
+         "speaker_colors": {},
+         "undo_segments": None,
+         "undo_patches": None,
+@@ -133,18 +137,21 @@ def open_saved_meeting(page: Page, meeting_id: str) -> None:
+           if (!response.ok) return false;
+           const transcript = await response.json();
+           return transcript.meeting_id === expected.meeting_id
+-            && transcript.segments.length === 1
+-            && transcript.segments[0].text === expected.text
+-            && document.querySelector('#segment-list .segment-text')?.textContent === expected.text;
++            && transcript.segments.length === expected.segments.length
++            && expected.segments.every((segment, index) =>
++              transcript.segments[index].text === segment.text
++              && document.querySelector(
++                `#segment-list .segment[data-index="${index}"] .segment-text`,
++              )?.textContent === segment.text);
+         }""",
+-        arg={"meeting_id": meeting_id, "text": SOURCE_TEXT},
++        arg={"meeting_id": meeting_id, "segments": SOURCE_SEGMENTS},
+         timeout=30_000,
+     )
+     page.wait_for_function("document.querySelector('#audio-player').readyState >= 1", timeout=30_000)
+ 
+ 
+ def create_from_selection(page: Page) -> dict[str, object]:
+-    selected_text = page.locator("#segment-list .segment-text").evaluate(
++    selected_text = page.locator("#segment-list .segment-text").first.evaluate(
+         """button => {
+           const range = document.createRange();
+           range.selectNodeContents(button);
+@@ -189,7 +196,9 @@ def create_from_selection(page: Page) -> dict[str, object]:
+     return item
+ 
+ 
+-def wait_for_persisted_item(page: Page, meeting_id: str, item: dict[str, object]) -> None:
++def wait_for_persisted_item(
++    page: Page, meeting_id: str, item: dict[str, object], item_count: int = 1
++) -> None:
+     page.wait_for_function(
+         """async expected => {
+           const transcriptResponse = await fetch('/api/transcript');
+@@ -199,17 +208,23 @@ def wait_for_persisted_item(page: Page, meeting_id: str, item: dict[str, object]
+           const items = (await itemsResponse.json()).items;
+           const rows = document.querySelectorAll('#action-items-list .action-item');
+           if (transcript.meeting_id !== expected.meeting_id
+-              || transcript.segments.length !== 1
+-              || transcript.segments[0].text !== expected.source_text
+-              || items.length !== 1 || rows.length !== 1) return false;
+-          const saved = items[0];
+-          const row = rows[0];
+-          return String(saved.id) === expected.id
++              || transcript.segments.length !== expected.segment_count
++              || transcript.segments[expected.segment_index].text !== expected.segment_text
++              || items.length !== expected.item_count || rows.length !== expected.item_count) {
++            return false;
++          }
++          const saved = items.find(item => String(item.id) === expected.id);
++          const row = [...rows].find(row => row.dataset.itemId === expected.id);
++          return saved && row
+             && saved.text === expected.text
+             && saved.assignee === expected.assignee
+             && saved.due_date === expected.due_date
+             && saved.status === expected.status
+             && saved.source_text === expected.source_text
++            && saved.segment_text === expected.segment_text
++            && saved.segment_index === expected.segment_index
++            && saved.speaker === expected.speaker
++            && saved.start === expected.start && saved.end === expected.end
+             && saved.char_start === expected.char_start
+             && saved.char_end === expected.char_end
+             && row.querySelector('[name="text"]')?.value === expected.text
+@@ -217,15 +232,22 @@ def wait_for_persisted_item(page: Page, meeting_id: str, item: dict[str, object]
+             && row.querySelector('[name="due_date"]')?.value === expected.due_date
+             && row.querySelector('[data-action-item-status]')?.checked === (expected.status === 'done');
+         }""",
+-        arg={"meeting_id": meeting_id, **item},
++        arg={
++            "meeting_id": meeting_id,
++            "segment_count": len(SOURCE_SEGMENTS),
++            "item_count": item_count,
++            **item,
++        },
+         timeout=30_000,
+     )
+     page.wait_for_function("document.querySelector('#audio-player').readyState >= 1", timeout=30_000)
+ 
+ 
+-def refresh_and_verify(page: Page, meeting_id: str, item: dict[str, object]) -> None:
++def refresh_and_verify(
++    page: Page, meeting_id: str, item: dict[str, object], item_count: int = 1
++) -> None:
+     page.reload(wait_until="networkidle")
+-    wait_for_persisted_item(page, meeting_id, item)
++    wait_for_persisted_item(page, meeting_id, item, item_count)
+ 
+ 
+ def verify_source_jump(page: Page, item: dict[str, object]) -> None:
+@@ -234,8 +256,11 @@ def verify_source_jump(page: Page, item: dict[str, object]) -> None:
+         f'#action-items-list .action-item[data-item-id="{item_id}"] [data-action-item-seek]'
+     )
+     label = source.inner_text()
+-    assert "00:04" in label, f"行动项未显示来源时间戳：{label}"
+-    assert SOURCE_TEXT in label, f"行动项未显示关联原文：{label}"
++    start_seconds = int(float(item["start"]))
++    timestamp = f"{start_seconds // 60:02}:{start_seconds % 60:02}"
++    assert timestamp in label, f"行动项未显示来源时间戳：{label}"
++    assert item["source_text"] in label, f"行动项未显示关联原文：{label}"
++    assert item["speaker"] in label, f"行动项未显示来源发言人：{label}"
+     page.evaluate(
+         """() => {
+           const player = document.querySelector('#audio-player');
+@@ -264,7 +289,7 @@ def verify_source_jump(page: Page, item: dict[str, object]) -> None:
+     )
+     page.locator("#audio-player").evaluate("player => player.pause()")
+     assert page.locator("#playback-location").is_visible(), "跳转后未显示对应转写位置。"
+-    assert page.locator("#playback-location-text").inner_text() == SOURCE_TEXT
++    assert page.locator("#playback-location-text").inner_text() == item["segment_text"]
+ 
+ 
+ def edit_item(page: Page, item: dict[str, object]) -> dict[str, object]:
+@@ -325,6 +350,75 @@ def mark_done(page: Page, item: dict[str, object]) -> dict[str, object]:
+     return done
+ 
+ 
++def confirm_candidates(page: Page, existing: dict[str, object]) -> list[dict[str, object]]:
++    page.locator("#action-items-suggest").click()
++    page.wait_for_function(
++        "document.querySelectorAll('#action-item-candidates-list .action-item-candidate').length === 2",
++        timeout=30_000,
++    )
++    candidates = page.locator("#action-item-candidates-list .action-item-candidate")
++    for candidate_index, segment in enumerate(SOURCE_SEGMENTS):
++        candidate = candidates.nth(candidate_index)
++        assert candidate.locator('[name="text"]').input_value() == segment["text"]
++        owner = INITIAL_ASSIGNEE if candidate_index == 0 else ""
++        due_date = INITIAL_DUE_DATE if candidate_index == 0 else ""
++        assert candidate.locator('[name="assignee"]').input_value() == owner
++        assert candidate.locator('[name="due_date"]').input_value() == due_date
++        source = candidate.locator(".action-item-candidate-source").inner_text()
++        assert segment["text"] in source and segment["speaker"] in source
++        candidate.locator("[data-candidate-selected]").check()
++    candidates.first.locator('[name="text"]').fill(CANDIDATE_TEXT)
++    items = page.evaluate(
++        """async () => (await (await fetch('/api/action-items?status=all')).json()).items"""
++    )
++    assert items == [existing], "生成候选不应自动保存行动项。"
++    assert page.locator("#action-items-list .action-item").count() == 1
++
++    page.locator("#action-item-candidates-add").click()
++    page.wait_for_function(
++        "document.querySelectorAll('#action-items-list .action-item').length === 3",
++        timeout=30_000,
++    )
++    items = page.evaluate(
++        """async () => (await (await fetch('/api/action-items?status=all')).json()).items"""
++    )
++    assert len(items) == 3 and items[0] == existing, "确认候选不应修改已有行动项。"
++    generated = items[1:]
++    for candidate_index, item in enumerate(generated):
++        segment = SOURCE_SEGMENTS[candidate_index]
++        assert item["text"] == (CANDIDATE_TEXT if candidate_index == 0 else UNASSIGNED_TEXT)
++        assert item["assignee"] == (INITIAL_ASSIGNEE if candidate_index == 0 else "")
++        assert item["due_date"] == (INITIAL_DUE_DATE if candidate_index == 0 else "")
++        assert item["status"] == "open"
++        assert item["source_text"] == item["segment_text"] == segment["text"]
++        assert item["segment_index"] == candidate_index
++        assert item["char_start"] == 0 and item["char_end"] == len(segment["text"])
++        assert item["speaker"] == segment["speaker"]
++        assert item["start"] == segment["start"] and item["end"] == segment["end"]
++    return generated
++
++
++def verify_markdown_download(page: Page, temp_dir: Path, items: list[dict[str, object]]) -> None:
++    with page.expect_download(timeout=30_000) as download_info:
++        page.locator("#action-items-export-markdown").click()
++    download = download_info.value
++    assert download.suggested_filename == "会议行动项.md"
++    export_path = temp_dir / download.suggested_filename
++    download.save_as(export_path)
++    markdown = export_path.read_text(encoding="utf-8")
++    assert markdown.startswith("# 会议行动项\n\n"), "导出文件没有简体中文标题。"
++    assert markdown.count("\n- [") == len(items), "导出行动项数量不正确。"
++    for item in items:
++        checked = "x" if item["status"] == "done" else " "
++        assert f"- [{checked}] {item['text']}\n" in markdown
++        owner = item["assignee"] or "未指定"
++        due_date = item["due_date"] or "未指定"
++        assert f"负责人：{owner}；截止日期：{due_date}；原文：{item['speaker']}" in markdown
++        assert f"转写片段 {item['segment_index'] + 1}：{item['source_text']}\n" in markdown
++    assert "00:00:04–00:00:07" in markdown
++    assert "00:00:08–00:00:10" in markdown
++
++
+ def run() -> None:
+     if not RECORDING.is_file():
+         raise FileNotFoundError(f"找不到冒烟录音：{RECORDING}")
+@@ -350,7 +444,7 @@ def run() -> None:
+ 
+         with sync_playwright() as playwright:
+             browser = playwright.chromium.launch(headless=True)
+-            context = browser.new_context()
++            context = browser.new_context(accept_downloads=True)
+             page = context.new_page()
+             page.set_default_timeout(30_000)
+             browser_errors: list[str] = []
+@@ -382,9 +476,17 @@ def run() -> None:
+                 refresh_and_verify(page, meeting_id, completed)
+                 verify_source_jump(page, completed)
+ 
++                generated = confirm_candidates(page, completed)
++                items = [completed, *generated]
++                refresh_and_verify(page, meeting_id, completed, len(items))
++                for candidate in generated:
++                    wait_for_persisted_item(page, meeting_id, candidate, len(items))
++                    verify_source_jump(page, candidate)
++                verify_markdown_download(page, temp_dir, items)
++
+                 persisted_path = data_dir / "meetings" / meeting_id / "action_items.json"
+                 persisted = json.loads(persisted_path.read_text(encoding="utf-8"))
+-                assert persisted == [completed], "持久化行动项与 UI/API 返回内容不一致。"
++                assert persisted == items, "持久化行动项与 UI/API 返回内容不一致。"
+                 if browser_errors:
+                     raise AssertionError(
+                         "浏览器检查发现 console.error、页面异常或 HTTP 5xx：\n"
+@@ -402,7 +504,8 @@ def run() -> None:
+ 
+     print(
+         "通过：真实 Chromium UI 选区创建含负责人和截止日的行动项、刷新持久化、"
+-        "编辑内容/负责人/日期、标记完成及原文音频定位。"
++        "编辑内容/负责人/日期、标记完成、从本地转写生成并确认候选、缺失字段不臆造、"
++        "原文音频定位及简体中文 Markdown 下载内容。"
+     )
+ 
+ 
+diff --git a/scripts/smoke_transcript_action_items.py b/scripts/smoke_transcript_action_items.py
+index 4f8b2d4ee633fe6fa788b08eda365f5aed315aee..3d4aa372a38f83a314a8226a7a2557b7c4ba2a3d 100644
+--- a/scripts/smoke_transcript_action_items.py
++++ b/scripts/smoke_transcript_action_items.py
+@@ -89,7 +89,7 @@ def verify_candidate_and_export(page, base_url: str, temp_dir: Path) -> None:
+     download.save_as(export_path)
+     markdown = export_path.read_text(encoding="utf-8")
+     assert task_text in markdown
+-    assert "负责人：未分配" in markdown
++    assert "负责人：未指定" in markdown
+     assert "发言人甲" in markdown
+     assert "00:00:04" in markdown and "00:00:07" in markdown
+     assert ACTION_TEXT in markdown
+diff --git a/tests/test_action_items_core.py b/tests/test_action_items_core.py
+index 95ec720a49f3baf202917a3a730432d6eb1191a4..89b132e7c7aeca9f4036f93509c072810b08e731 100644
+--- a/tests/test_action_items_core.py
++++ b/tests/test_action_items_core.py
+@@ -59,6 +59,59 @@ def test_candidate_assignee_uses_commitment_speaker_and_explicit_owner() -> None
+     ]
+ 
+ 
++def test_candidate_keeps_unstated_owner_and_relative_deadline_empty() -> None:
++    text = "普通发言人提到要在周五前更新议程。"
++
++    candidate = extract_candidates([{"text": text, "speaker": "普通发言人"}])[0]
++
++    assert candidate["text"] == candidate["source_text"] == text
++    assert (candidate["char_start"], candidate["char_end"]) == (0, len(text))
++    assert candidate["assignee"] == candidate["due_date"] == ""
++
++
++@pytest.mark.parametrize("text", ["请整理会议纪要。", "需要整理会议材料。"])
++def test_candidate_does_not_treat_request_words_as_assignees(text: str) -> None:
++    candidate = extract_candidates([{"text": text}])[0]
++
++    assert candidate["assignee"] == ""
++
++
++def test_candidate_only_extracts_dates_with_explicit_deadline_context() -> None:
++    candidates = extract_candidates(
++        [
++            {"text": "2026年12月20日开会讨论后，李华负责整理纪要。"},
++            {"text": "王敏负责在2026年12月20日前提交预算方案。"},
++        ]
++    )
++
++    assert [candidate["due_date"] for candidate in candidates] == ["", "2026-12-20"]
++    assert [candidate["assignee"] for candidate in candidates] == ["李华", "王敏"]
++
++
++@pytest.mark.parametrize(
++    ("text", "assignee"),
++    [
++        ("We will prepare the agenda.", ""),
++        ("It will review the plan.", ""),
++        ("Alice will prepare the agenda.", "Alice"),
++    ],
++)
++def test_candidate_english_owner_requires_a_name_subject(text: str, assignee: str) -> None:
++    candidate = extract_candidates([{"text": text}])[0]
++
++    assert candidate["assignee"] == assignee
++
++
++@pytest.mark.parametrize(
++    "metadata",
++    [{}, {"assignee": "", "due_date": ""}, {"assignee": None, "due_date": None}],
++)
++def test_markdown_marks_missing_owner_and_deadline_as_unspecified(metadata: dict) -> None:
++    markdown = render_markdown([{"text": "整理会议纪要。", **metadata}])
++
++    assert "负责人：未指定；截止日期：未指定" in markdown
++
++
+ def test_rename_speaker_references_updates_saved_action_items(tmp_path: Path) -> None:
+     path = tmp_path / "action_items.json"
+     segments = [
+diff --git a/tests/test_transcript_action_items_browser.py b/tests/test_transcript_action_items_browser.py
+index 2436ba95d980b25e2d93598624ffc510c34955cd..26213f2e2be07a3861a85eec8270766f16332199 100644
+--- a/tests/test_transcript_action_items_browser.py
++++ b/tests/test_transcript_action_items_browser.py
+@@ -66,7 +66,7 @@ def _stop_app(process: subprocess.Popen[bytes]) -> None:
+         process.wait(timeout=3)
+ 
+ 
+-def _save_transcript(base_url: str) -> None:
++def _save_transcript(base_url: str, *, include_candidate: bool = False) -> None:
+     payload = {
+         "segments": [
+             {
+@@ -77,6 +77,15 @@ def _save_transcript(base_url: str) -> None:
+             }
+         ]
+     }
++    if include_candidate:
++        payload["segments"].append(
++            {
++                "start": 4.0,
++                "end": 6.0,
++                "text": "需要整理会议材料。",
++                "speaker": "发言人乙",
++            }
++        )
+     request = Request(
+         f"{base_url}/api/transcript/save",
+         data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+@@ -154,6 +163,17 @@ def test_action_items_browser_workflow_from_empty_state_to_markdown_export(
+             item.wait_for()
+             assert item.locator("[name='text']").input_value() == "整理会议纪要并发给大家。"
+             assert item.locator("[name='assignee']").input_value() == ""
++            assert item.locator("[name='assignee']").get_attribute("placeholder") == "未指定"
++            assert item.locator("[name='due_date']").input_value() == ""
++            due_date_label = item.locator("[name='due_date']").locator("..")
++            assert due_date_label.inner_text() == "截止日期（未指定）"
++            item.locator("[name='due_date']").fill("2026-12-20")
++            assert due_date_label.inner_text() == "截止日期"
++            item.locator("[name='due_date']").fill("")
++            assert due_date_label.inner_text() == "截止日期（未指定）"
++            assert page.locator('#action-items-assignee-filter option[value=""]').inner_text() == (
++                "未指定"
++            )
+             source = item.locator(".action-item-source").inner_text()
+             assert "发言人甲" in source
+             assert "原文：今天的天气很晴朗。" in source
+@@ -167,6 +187,33 @@ def test_action_items_browser_workflow_from_empty_state_to_markdown_export(
+             markdown = export_path.read_text(encoding="utf-8")
+             assert "整理会议纪要并发给大家。" in markdown
+             assert "今天的天气很晴朗。" in markdown
+-            assert "负责人：未分配" in markdown
++            assert "负责人：未指定；截止日期：未指定" in markdown
++
++            _save_transcript(base_url, include_candidate=True)
++            page.reload(wait_until="networkidle")
++            page.locator("#action-items-suggest").click()
++            candidate = page.locator("#action-item-candidates-list .action-item-candidate")
++            candidate.wait_for()
++            assert action_items.locator(".action-item").count() == 1
++            assert candidate.locator("[name='assignee']").input_value() == ""
++            assert candidate.locator("[name='assignee']").get_attribute("placeholder") == "未指定"
++            assert candidate.locator("[name='due_date']").input_value() == ""
++            candidate_due_date_label = candidate.locator("[name='due_date']").locator("..")
++            assert candidate_due_date_label.inner_text() == "截止日期（未指定）"
++            candidate.locator("[name='due_date']").fill("2026-12-20")
++            assert candidate_due_date_label.inner_text() == "截止日期"
++            candidate.locator("[name='due_date']").fill("")
++            assert candidate_due_date_label.inner_text() == "截止日期（未指定）"
++
++            page.locator("#action-item-candidates-add").click()
++            added_item = action_items.locator(".action-item").filter(
++                has_text="原文：需要整理会议材料。"
++            )
++            added_item.wait_for()
++            assert added_item.locator("[name='assignee']").input_value() == ""
++            assert added_item.locator("[name='due_date']").input_value() == ""
++            assert added_item.locator("[name='due_date']").locator("..").inner_text() == (
++                "截止日期（未指定）"
++            )
+     finally:
+         _stop_app(process)
+diff --git a/tests/test_transcript_markdown_export_web.py b/tests/test_transcript_markdown_export_web.py
+index 87261ae670ec4f6cc85c8241e381bb086ba837cb..2fefbac1a7bf52eefb1705a153de78a475794adf 100644
+--- a/tests/test_transcript_markdown_export_web.py
++++ b/tests/test_transcript_markdown_export_web.py
+@@ -168,7 +168,7 @@ def test_full_markdown_download_includes_saved_action_items(
+         "  - 负责人：王敏；截止日期：2026-12-20；原文：林然 00:00:01–00:00:04\n"
+         "  - 转写片段 1：预算方案需要在周五前重新复核。\n"
+         "- [ ] 确认发布值班表。\n"
+-        "  - 负责人：未分配；截止日期：未设置；原文：周宁 00:00:09–00:00:12\n"
++        "  - 负责人：未指定；截止日期：未指定；原文：周宁 00:00:09–00:00:12\n"
+         "  - 转写片段 2：下周发布安排已经确认。\n"
+     )
+     assert headers["Content-Type"] == "text/markdown; charset=utf-8"
