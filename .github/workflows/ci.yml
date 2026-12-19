@@ -41,6 +41,15 @@ jobs:
       - run: uv run --locked python scripts/smoke_meeting_audio_excerpt.py
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+          MTS_SMOKE_EVIDENCE_DIR: ${{ runner.temp }}/meeting-audio-excerpt-smoke-${{ github.run_id }}-${{ github.run_attempt }}
       - run: uv run --locked python scripts/smoke_audio_excerpt_ci_recovery.py
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+          MTS_SMOKE_EVIDENCE_DIR: ${{ runner.temp }}/meeting-audio-excerpt-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meeting-audio-excerpt-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meeting-audio-excerpt-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          if-no-files-found: ignore
+          retention-days: 7

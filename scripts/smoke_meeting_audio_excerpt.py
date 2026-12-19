@@ -406,9 +406,13 @@ def run(evidence_dir: Path | None = None) -> Path:
         ) from error
 
     if evidence_dir is None:
-        parent = Path(os.environ.get("TMPDIR", tempfile.gettempdir()))
-        stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
-        evidence_dir = parent / f"meeting-audio-excerpt-smoke-{stamp}-{os.getpid()}"
+        configured_evidence_dir = os.environ.get("MTS_SMOKE_EVIDENCE_DIR")
+        if configured_evidence_dir:
+            evidence_dir = Path(configured_evidence_dir).expanduser()
+        else:
+            parent = Path(os.environ.get("TMPDIR", tempfile.gettempdir()))
+            stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
+            evidence_dir = parent / f"meeting-audio-excerpt-smoke-{stamp}-{os.getpid()}"
     evidence_dir.mkdir(parents=True, exist_ok=True)
     evidence_dir = evidence_dir.resolve()
     data_dir = evidence_dir / "meeting-data"

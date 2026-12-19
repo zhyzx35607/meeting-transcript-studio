@@ -169,18 +169,35 @@ uv run --locked python scripts/smoke_transcript_time_range_export.py
 
 ### 连续 WAV 浏览器冒烟
 
+以下命令与 CI 使用相同的烟测和证据恢复步骤；需要安装 `ffmpeg`、`ffprobe`，并且只会在临时目录生成测试录音。
+
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
 export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-audio-excerpt-venv"
 export UV_CACHE_DIR="$TMPDIR/meeting-audio-excerpt-uv-cache"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+export MTS_SMOKE_EVIDENCE_DIR="$TMPDIR/meeting-audio-excerpt-ci-evidence"
+rm -rf "$MTS_SMOKE_EVIDENCE_DIR"
 
 uv sync --locked --extra browser-smoke
 uv run --locked playwright install --with-deps chromium
 uv run --locked python scripts/smoke_meeting_audio_excerpt.py
+uv run --locked python scripts/smoke_audio_excerpt_ci_recovery.py
 ```
 
-该脚本使用测试音频和预置转写，检查连续片段选择、首尾留白、试听、下载、重启后的数据和无源音频提示。运行前需要安装 `ffmpeg` 和 `ffprobe`。
+烟测使用测试音频和预置转写，检查连续片段选择、首尾留白、试听、下载、重启后的数据和无源音频提示。恢复脚本校验烟测报告、会议内容未改写、边界样本逐样本一致、浏览器无错误，并使用 `ffmpeg` 实际解码下载文件；CI 会保留 7 天证据包。
+
+2026-12-19 本地复跑结果：烟测成功，导出 `continuous-range.wav` 为 16 kHz、单声道 PCM s16le，时长 4.8 秒、大小 153678 字节；`ffmpeg -v error -i "$MTS_SMOKE_EVIDENCE_DIR/downloads/continuous-range.wav" -f null -` 退出码为 0。报告显示 76800 个导出采样与源录音选区逐样本一致，8 项边界检查、6 项会议保全检查、5 项无源音频检查均通过，浏览器错误为空。脚本输出为：
+
+```text
+通过：连续 WAV 浏览器冒烟完成；证据保存在 $MTS_SMOKE_EVIDENCE_DIR
+通过：会议片段恢复证据完整；连续 WAV 可解码，时长 4.8 秒，大小 153678 字节。
+证据目录：$MTS_SMOKE_EVIDENCE_DIR
+```
+
+### CI 失败复盘
+
+已知失败运行是 GitHub Actions run `50484963807`、job `155774891033`，失败步骤为 `uv run --locked python scripts/smoke_meeting_audio_excerpt.py`。可见的步骤摘要只有 `Process completed with exit code 1.`；当前环境未登录 GitHub CLI，读取原始日志时 GitHub API 返回 403/速率限制，因此无法取得该次完整 stderr，也不能据此断言其具体根因。相同烟测在本地复跑通过，说明该失败目前不可复现；不得把未经日志证实的猜测记录为根因。此次修复让 CI 将烟测证据写入共享目录，并增加完整报告与 WAV 解码恢复门禁；失败时会上传证据包以便后续直接定位。
 
 ### 相关测试
 
