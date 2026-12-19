@@ -1,0 +1,11 @@
+run_started_at=2026-12-19T21:13:55+00:00
+repo=/data/factory-workspaces/auto-20261219-meeting-audio-excerpt-root-recovery-v2
+head_sha=5c4d4c9d6437f1df27b0b66b9c3d2b0b84653edc
+branch=ai/auto-20261219-meeting-audio-excerpt-root-recover
+runner_temp=/data/factory-tmp/auto-20261219-meeting-audio-excerpt-root-recovery-v2-ci-round3-1797714835
+uv_project_environment=/data/factory-tmp/auto-20261219-meeting-audio-excerpt-root-recovery-v2-ci-round3-1797714835/venv
+uv_http_timeout=180
+uv_http_retries=10
+uv=uv 0.13.10 (x86_64-unknown-linux-gnu)
+platform=Linux 6.8.0-155-generic x86_64 GNU/Linux
+workflow_sha256=4b3bd16b2ccc553c45000e03e93dbd72b03d606cf0d1be5cc45f55b64401b99e

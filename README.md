@@ -474,6 +474,8 @@ uv run --locked python scripts/smoke_meeting_audio_excerpt.py
 
 冒烟会将临时会议数据、选择/试听/无音频状态截图、下载 WAV、`ffprobe` 输出和核验 JSON 保存在 `$TMPDIR/meeting-audio-excerpt-smoke-*/`，并在退出时停止本地服务。
 
+成功时，`run-report.json` 汇总所选范围、下载文件、逐样本边界核验、会议状态保持结果和浏览器错误；失败时，`failure.json` 记录异常类型与信息，`server.log`、`run.log` 和 `browser-errors.json` 保留服务端及浏览器诊断。CI 会在失败或成功后上传该证据目录为 `meeting-audio-excerpt-smoke-*` 工件；本地复验可直接使用脚本打印的目录路径，或通过 `--evidence-dir /path/to/evidence` 指定固定目录。
+
 还可单独运行无浏览器的真实音频与 HTTP 导出测试：
 
 ```bash
