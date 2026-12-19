@@ -168,7 +168,7 @@ def test_full_markdown_download_includes_saved_action_items(
         "  - 负责人：王敏；截止日期：2026-12-20；原文：林然 00:00:01–00:00:04\n"
         "  - 转写片段 1：预算方案需要在周五前重新复核。\n"
         "- [ ] 确认发布值班表。\n"
-        "  - 负责人：未分配；截止日期：未设置；原文：周宁 00:00:09–00:00:12\n"
+        "  - 负责人：未指定；截止日期：未指定；原文：周宁 00:00:09–00:00:12\n"
         "  - 转写片段 2：下周发布安排已经确认。\n"
     )
     assert headers["Content-Type"] == "text/markdown; charset=utf-8"

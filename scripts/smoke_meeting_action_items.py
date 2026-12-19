@@ -1,4 +1,4 @@
-"""通过真实 Chromium UI 冒烟验证会议行动项的创建、编辑、持久化与原文定位。
+"""通过真实 Chromium UI 验证本地转写的候选确认、行动项维护与 Markdown 下载。
 
 运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
     uv sync --extra browser-smoke
@@ -29,11 +29,17 @@ if TYPE_CHECKING:
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
 SOURCE_TEXT = "参会者甲负责在2026年12月20日前提交预算方案。"
+UNASSIGNED_TEXT = "普通发言人提到要在周五前更新议程。"
 INITIAL_ASSIGNEE = "参会者甲"
 INITIAL_DUE_DATE = "2026-12-20"
+CANDIDATE_TEXT = "提交预算方案并附上明细。"
 EDITED_TEXT = "提交修订后的预算方案。"
 EDITED_ASSIGNEE = "会议行动项验证人"
 EDITED_DUE_DATE = "2026-12-21"
+SOURCE_SEGMENTS = [
+    {"start": 4.0, "end": 7.0, "text": SOURCE_TEXT, "speaker": "脱敏发言人甲"},
+    {"start": 8.0, "end": 10.0, "text": UNASSIGNED_TEXT, "speaker": "脱敏发言人乙"},
+]
 
 
 def unused_port() -> int:
@@ -92,13 +98,11 @@ def prepare_offline_meeting(data_dir: Path) -> str:
     audio_name = f"audio-{uuid.uuid4().hex}.wav"
     shutil.copyfile(RECORDING, meeting_dir / audio_name)
     transcript = {
-        "segments": [
-            {"start": 4.0, "end": 7.0, "text": SOURCE_TEXT, "speaker": "脱敏发言人甲"}
-        ],
+        "segments": SOURCE_SEGMENTS,
         "chapter_markers": [],
         "topic_chapters": None,
         "topic_chapters_generated": False,
-        "speakers": ["脱敏发言人甲"],
+        "speakers": [segment["speaker"] for segment in SOURCE_SEGMENTS],
         "speaker_colors": {},
         "undo_segments": None,
         "undo_patches": None,
@@ -133,18 +137,21 @@ def open_saved_meeting(page: Page, meeting_id: str) -> None:
           if (!response.ok) return false;
           const transcript = await response.json();
           return transcript.meeting_id === expected.meeting_id
-            && transcript.segments.length === 1
-            && transcript.segments[0].text === expected.text
-            && document.querySelector('#segment-list .segment-text')?.textContent === expected.text;
+            && transcript.segments.length === expected.segments.length
+            && expected.segments.every((segment, index) =>
+              transcript.segments[index].text === segment.text
+              && document.querySelector(
+                `#segment-list .segment[data-index="${index}"] .segment-text`,
+              )?.textContent === segment.text);
         }""",
-        arg={"meeting_id": meeting_id, "text": SOURCE_TEXT},
+        arg={"meeting_id": meeting_id, "segments": SOURCE_SEGMENTS},
         timeout=30_000,
     )
     page.wait_for_function("document.querySelector('#audio-player').readyState >= 1", timeout=30_000)
 
 
 def create_from_selection(page: Page) -> dict[str, object]:
-    selected_text = page.locator("#segment-list .segment-text").evaluate(
+    selected_text = page.locator("#segment-list .segment-text").first.evaluate(
         """button => {
           const range = document.createRange();
           range.selectNodeContents(button);
@@ -189,7 +196,9 @@ def create_from_selection(page: Page) -> dict[str, object]:
     return item
 
 
-def wait_for_persisted_item(page: Page, meeting_id: str, item: dict[str, object]) -> None:
+def wait_for_persisted_item(
+    page: Page, meeting_id: str, item: dict[str, object], item_count: int = 1
+) -> None:
     page.wait_for_function(
         """async expected => {
           const transcriptResponse = await fetch('/api/transcript');
@@ -199,17 +208,23 @@ def wait_for_persisted_item(page: Page, meeting_id: str, item: dict[str, object]
           const items = (await itemsResponse.json()).items;
           const rows = document.querySelectorAll('#action-items-list .action-item');
           if (transcript.meeting_id !== expected.meeting_id
-              || transcript.segments.length !== 1
-              || transcript.segments[0].text !== expected.source_text
-              || items.length !== 1 || rows.length !== 1) return false;
-          const saved = items[0];
-          const row = rows[0];
-          return String(saved.id) === expected.id
+              || transcript.segments.length !== expected.segment_count
+              || transcript.segments[expected.segment_index].text !== expected.segment_text
+              || items.length !== expected.item_count || rows.length !== expected.item_count) {
+            return false;
+          }
+          const saved = items.find(item => String(item.id) === expected.id);
+          const row = [...rows].find(row => row.dataset.itemId === expected.id);
+          return saved && row
             && saved.text === expected.text
             && saved.assignee === expected.assignee
             && saved.due_date === expected.due_date
             && saved.status === expected.status
             && saved.source_text === expected.source_text
+            && saved.segment_text === expected.segment_text
+            && saved.segment_index === expected.segment_index
+            && saved.speaker === expected.speaker
+            && saved.start === expected.start && saved.end === expected.end
             && saved.char_start === expected.char_start
             && saved.char_end === expected.char_end
             && row.querySelector('[name="text"]')?.value === expected.text
@@ -217,15 +232,22 @@ def wait_for_persisted_item(page: Page, meeting_id: str, item: dict[str, object]
             && row.querySelector('[name="due_date"]')?.value === expected.due_date
             && row.querySelector('[data-action-item-status]')?.checked === (expected.status === 'done');
         }""",
-        arg={"meeting_id": meeting_id, **item},
+        arg={
+            "meeting_id": meeting_id,
+            "segment_count": len(SOURCE_SEGMENTS),
+            "item_count": item_count,
+            **item,
+        },
         timeout=30_000,
     )
     page.wait_for_function("document.querySelector('#audio-player').readyState >= 1", timeout=30_000)
 
 
-def refresh_and_verify(page: Page, meeting_id: str, item: dict[str, object]) -> None:
+def refresh_and_verify(
+    page: Page, meeting_id: str, item: dict[str, object], item_count: int = 1
+) -> None:
     page.reload(wait_until="networkidle")
-    wait_for_persisted_item(page, meeting_id, item)
+    wait_for_persisted_item(page, meeting_id, item, item_count)
 
 
 def verify_source_jump(page: Page, item: dict[str, object]) -> None:
@@ -234,8 +256,11 @@ def verify_source_jump(page: Page, item: dict[str, object]) -> None:
         f'#action-items-list .action-item[data-item-id="{item_id}"] [data-action-item-seek]'
     )
     label = source.inner_text()
-    assert "00:04" in label, f"行动项未显示来源时间戳：{label}"
-    assert SOURCE_TEXT in label, f"行动项未显示关联原文：{label}"
+    start_seconds = int(float(item["start"]))
+    timestamp = f"{start_seconds // 60:02}:{start_seconds % 60:02}"
+    assert timestamp in label, f"行动项未显示来源时间戳：{label}"
+    assert item["source_text"] in label, f"行动项未显示关联原文：{label}"
+    assert item["speaker"] in label, f"行动项未显示来源发言人：{label}"
     page.evaluate(
         """() => {
           const player = document.querySelector('#audio-player');
@@ -264,7 +289,7 @@ def verify_source_jump(page: Page, item: dict[str, object]) -> None:
     )
     page.locator("#audio-player").evaluate("player => player.pause()")
     assert page.locator("#playback-location").is_visible(), "跳转后未显示对应转写位置。"
-    assert page.locator("#playback-location-text").inner_text() == SOURCE_TEXT
+    assert page.locator("#playback-location-text").inner_text() == item["segment_text"]
 
 
 def edit_item(page: Page, item: dict[str, object]) -> dict[str, object]:
@@ -325,6 +350,75 @@ def mark_done(page: Page, item: dict[str, object]) -> dict[str, object]:
     return done
 
 
+def confirm_candidates(page: Page, existing: dict[str, object]) -> list[dict[str, object]]:
+    page.locator("#action-items-suggest").click()
+    page.wait_for_function(
+        "document.querySelectorAll('#action-item-candidates-list .action-item-candidate').length === 2",
+        timeout=30_000,
+    )
+    candidates = page.locator("#action-item-candidates-list .action-item-candidate")
+    for candidate_index, segment in enumerate(SOURCE_SEGMENTS):
+        candidate = candidates.nth(candidate_index)
+        assert candidate.locator('[name="text"]').input_value() == segment["text"]
+        owner = INITIAL_ASSIGNEE if candidate_index == 0 else ""
+        due_date = INITIAL_DUE_DATE if candidate_index == 0 else ""
+        assert candidate.locator('[name="assignee"]').input_value() == owner
+        assert candidate.locator('[name="due_date"]').input_value() == due_date
+        source = candidate.locator(".action-item-candidate-source").inner_text()
+        assert segment["text"] in source and segment["speaker"] in source
+        candidate.locator("[data-candidate-selected]").check()
+    candidates.first.locator('[name="text"]').fill(CANDIDATE_TEXT)
+    items = page.evaluate(
+        """async () => (await (await fetch('/api/action-items?status=all')).json()).items"""
+    )
+    assert items == [existing], "生成候选不应自动保存行动项。"
+    assert page.locator("#action-items-list .action-item").count() == 1
+
+    page.locator("#action-item-candidates-add").click()
+    page.wait_for_function(
+        "document.querySelectorAll('#action-items-list .action-item').length === 3",
+        timeout=30_000,
+    )
+    items = page.evaluate(
+        """async () => (await (await fetch('/api/action-items?status=all')).json()).items"""
+    )
+    assert len(items) == 3 and items[0] == existing, "确认候选不应修改已有行动项。"
+    generated = items[1:]
+    for candidate_index, item in enumerate(generated):
+        segment = SOURCE_SEGMENTS[candidate_index]
+        assert item["text"] == (CANDIDATE_TEXT if candidate_index == 0 else UNASSIGNED_TEXT)
+        assert item["assignee"] == (INITIAL_ASSIGNEE if candidate_index == 0 else "")
+        assert item["due_date"] == (INITIAL_DUE_DATE if candidate_index == 0 else "")
+        assert item["status"] == "open"
+        assert item["source_text"] == item["segment_text"] == segment["text"]
+        assert item["segment_index"] == candidate_index
+        assert item["char_start"] == 0 and item["char_end"] == len(segment["text"])
+        assert item["speaker"] == segment["speaker"]
+        assert item["start"] == segment["start"] and item["end"] == segment["end"]
+    return generated
+
+
+def verify_markdown_download(page: Page, temp_dir: Path, items: list[dict[str, object]]) -> None:
+    with page.expect_download(timeout=30_000) as download_info:
+        page.locator("#action-items-export-markdown").click()
+    download = download_info.value
+    assert download.suggested_filename == "会议行动项.md"
+    export_path = temp_dir / download.suggested_filename
+    download.save_as(export_path)
+    markdown = export_path.read_text(encoding="utf-8")
+    assert markdown.startswith("# 会议行动项\n\n"), "导出文件没有简体中文标题。"
+    assert markdown.count("\n- [") == len(items), "导出行动项数量不正确。"
+    for item in items:
+        checked = "x" if item["status"] == "done" else " "
+        assert f"- [{checked}] {item['text']}\n" in markdown
+        owner = item["assignee"] or "未指定"
+        due_date = item["due_date"] or "未指定"
+        assert f"负责人：{owner}；截止日期：{due_date}；原文：{item['speaker']}" in markdown
+        assert f"转写片段 {item['segment_index'] + 1}：{item['source_text']}\n" in markdown
+    assert "00:00:04–00:00:07" in markdown
+    assert "00:00:08–00:00:10" in markdown
+
+
 def run() -> None:
     if not RECORDING.is_file():
         raise FileNotFoundError(f"找不到冒烟录音：{RECORDING}")
@@ -350,7 +444,7 @@ def run() -> None:
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
-            context = browser.new_context()
+            context = browser.new_context(accept_downloads=True)
             page = context.new_page()
             page.set_default_timeout(30_000)
             browser_errors: list[str] = []
@@ -382,9 +476,17 @@ def run() -> None:
                 refresh_and_verify(page, meeting_id, completed)
                 verify_source_jump(page, completed)
 
+                generated = confirm_candidates(page, completed)
+                items = [completed, *generated]
+                refresh_and_verify(page, meeting_id, completed, len(items))
+                for candidate in generated:
+                    wait_for_persisted_item(page, meeting_id, candidate, len(items))
+                    verify_source_jump(page, candidate)
+                verify_markdown_download(page, temp_dir, items)
+
                 persisted_path = data_dir / "meetings" / meeting_id / "action_items.json"
                 persisted = json.loads(persisted_path.read_text(encoding="utf-8"))
-                assert persisted == [completed], "持久化行动项与 UI/API 返回内容不一致。"
+                assert persisted == items, "持久化行动项与 UI/API 返回内容不一致。"
                 if browser_errors:
                     raise AssertionError(
                         "浏览器检查发现 console.error、页面异常或 HTTP 5xx：\n"
@@ -402,7 +504,8 @@ def run() -> None:
 
     print(
         "通过：真实 Chromium UI 选区创建含负责人和截止日的行动项、刷新持久化、"
-        "编辑内容/负责人/日期、标记完成及原文音频定位。"
+        "编辑内容/负责人/日期、标记完成、从本地转写生成并确认候选、缺失字段不臆造、"
+        "原文音频定位及简体中文 Markdown 下载内容。"
     )
 
 

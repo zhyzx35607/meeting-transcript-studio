@@ -59,6 +59,59 @@ def test_candidate_assignee_uses_commitment_speaker_and_explicit_owner() -> None
     ]
 
 
+def test_candidate_keeps_unstated_owner_and_relative_deadline_empty() -> None:
+    text = "普通发言人提到要在周五前更新议程。"
+
+    candidate = extract_candidates([{"text": text, "speaker": "普通发言人"}])[0]
+
+    assert candidate["text"] == candidate["source_text"] == text
+    assert (candidate["char_start"], candidate["char_end"]) == (0, len(text))
+    assert candidate["assignee"] == candidate["due_date"] == ""
+
+
+@pytest.mark.parametrize("text", ["请整理会议纪要。", "需要整理会议材料。"])
+def test_candidate_does_not_treat_request_words_as_assignees(text: str) -> None:
+    candidate = extract_candidates([{"text": text}])[0]
+
+    assert candidate["assignee"] == ""
+
+
+def test_candidate_only_extracts_dates_with_explicit_deadline_context() -> None:
+    candidates = extract_candidates(
+        [
+            {"text": "2026年12月20日开会讨论后，李华负责整理纪要。"},
+            {"text": "王敏负责在2026年12月20日前提交预算方案。"},
+        ]
+    )
+
+    assert [candidate["due_date"] for candidate in candidates] == ["", "2026-12-20"]
+    assert [candidate["assignee"] for candidate in candidates] == ["李华", "王敏"]
+
+
+@pytest.mark.parametrize(
+    ("text", "assignee"),
+    [
+        ("We will prepare the agenda.", ""),
+        ("It will review the plan.", ""),
+        ("Alice will prepare the agenda.", "Alice"),
+    ],
+)
+def test_candidate_english_owner_requires_a_name_subject(text: str, assignee: str) -> None:
+    candidate = extract_candidates([{"text": text}])[0]
+
+    assert candidate["assignee"] == assignee
+
+
+@pytest.mark.parametrize(
+    "metadata",
+    [{}, {"assignee": "", "due_date": ""}, {"assignee": None, "due_date": None}],
+)
+def test_markdown_marks_missing_owner_and_deadline_as_unspecified(metadata: dict) -> None:
+    markdown = render_markdown([{"text": "整理会议纪要。", **metadata}])
+
+    assert "负责人：未指定；截止日期：未指定" in markdown
+
+
 def test_rename_speaker_references_updates_saved_action_items(tmp_path: Path) -> None:
     path = tmp_path / "action_items.json"
     segments = [

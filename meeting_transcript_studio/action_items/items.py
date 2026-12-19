@@ -35,6 +35,13 @@ _CHINESE_SENTENCES = re.compile(r"[^。！？!?；;.\n]+[。！？!?；;.]?|\n+"
 _DATE_IN_TEXT = re.compile(
     r"(?<!\d)(20\d{2})(?:-(\d{1,2})-(\d{1,2})|年(\d{1,2})月(\d{1,2})日?)"
 )
+_DEADLINE_PREFIX = re.compile(
+    r"(?:截至|截止(?:日期|日)?(?:\s*(?:为|是|[:：]))?|最迟(?:于|在)?|不晚于|"
+    r"(?:by|before|no later than|at the latest|due(?: date)?|deadline)"
+    r"(?:\s+(?:is|by|on))?\s*[:：]?\s*)$",
+    re.IGNORECASE,
+)
+_DEADLINE_SUFFIX = re.compile(r"\s*(?:之前|以前|前|by\b|no later than\b)", re.IGNORECASE)
 _OWNER_ACTION = (
     r"负责|跟进|推进|处理|联系|通知|整理|复核|审核|确认|更新|发送|准备|提交|"
     r"完成|安排|验证|测试|修复|检查|预定|预订|收集|补充|输出|提供|建立|发布|"
@@ -47,6 +54,7 @@ _OWNER_TOKEN = (
     r"[\u4e00-\u9fff][A-Za-z0-9_.-]{1,16}|"
     r"[A-Z][A-Za-z0-9_.-]*(?:\s+[A-Z][A-Za-z0-9_.-]*)?)"
 )
+_NON_OWNER_TOKENS = {"请", "需要", "需", "麻烦", "记得", "务必", "必须", "要"}
 _OWNER_ASSIGNMENT = re.compile(
     rf"(?:由|请|麻烦|让|交给)\s*(?P<assigned>{_OWNER_TOKEN})"
     rf"(?=(?:来|会|将|帮忙?)?(?:{_OWNER_ACTION})|(?:在|于|到|截至|最迟))|"
@@ -54,10 +62,10 @@ _OWNER_ASSIGNMENT = re.compile(
     rf"(?=(?:来|会|将)?(?:{_OWNER_ACTION}))"
 )
 _ENGLISH_OWNER = re.compile(
-    r"(?:\b(?:need|ask|have)\s+)?(?P<name>[A-Z][A-Za-z0-9_.-]*"
+    r"(?P<name>[A-Z][A-Za-z0-9_.-]*"
     r"(?:\s+[A-Z][A-Za-z0-9_.-]*)?)(?=\s+(?:will|shall|must|should|can|to)\b)",
-    re.IGNORECASE,
 )
+_ENGLISH_NON_NAMES = {"i", "we", "you", "they", "he", "she", "it"}
 _FIRST_PERSON_COMMITMENT = re.compile(
     r"(?:我(?:来|会|负责|跟进)|我们(?:来|会)|I'll\b|I will\b|I can\b|"
     r"I(?:'ll| will) (?:take|handle|own|follow up))",
@@ -114,17 +122,20 @@ def _is_action_candidate(text: str) -> bool:
 
 
 def _candidate_due_date(text: str) -> str:
-    match = _DATE_IN_TEXT.search(text)
-    if not match:
-        return ""
-    year, iso_month, iso_day, chinese_month, chinese_day = match.groups()
-    try:
-        normalized = date(
-            int(year), int(iso_month or chinese_month), int(iso_day or chinese_day)
-        )
-    except (TypeError, ValueError):
-        return ""
-    return normalized.isoformat()
+    for match in _DATE_IN_TEXT.finditer(text):
+        prefix = text[:match.start()]
+        suffix = text[match.end():]
+        if not _DEADLINE_PREFIX.search(prefix) and not _DEADLINE_SUFFIX.match(suffix):
+            continue
+        year, iso_month, iso_day, chinese_month, chinese_day = match.groups()
+        try:
+            normalized = date(
+                int(year), int(iso_month or chinese_month), int(iso_day or chinese_day)
+            )
+        except (TypeError, ValueError):
+            continue
+        return normalized.isoformat()
+    return ""
 
 
 def _candidate_assignee(text: str, segment: dict[str, Any]) -> str:
@@ -137,9 +148,11 @@ def _candidate_assignee(text: str, segment: dict[str, Any]) -> str:
     if explicit:
         owner = explicit.group("assigned") or explicit.group("direct")
         if owner:
-            return _clean_owner(owner)
+            owner = _clean_owner(owner)
+            if owner not in _NON_OWNER_TOKENS:
+                return owner
     english = _ENGLISH_OWNER.search(text)
-    if english:
+    if english and english.group("name").casefold() not in _ENGLISH_NON_NAMES:
         return english.group("name").strip()
     return ""
 
@@ -400,8 +413,8 @@ def render_markdown(items: list[dict[str, Any]]) -> str:
     lines = ["# 会议行动项", ""]
     for item in items:
         checked = "x" if item.get("status") == "done" else " "
-        owner = item.get("assignee") or "未分配"
-        due = item.get("due_date") or "未设置"
+        owner = item.get("assignee") or "未指定"
+        due = item.get("due_date") or "未指定"
         speaker = item.get("speaker") or "未标注"
         lines.append(f"- [{checked}] {item.get('text', '')}")
         lines.append(
