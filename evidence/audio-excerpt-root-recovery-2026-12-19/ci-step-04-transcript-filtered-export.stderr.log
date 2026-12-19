@@ -1,0 +1,13 @@
+Using CPython 3.12.16
+Creating virtual environment at: /data/factory-tmp/auto-20261219-meeting-audio-excerpt-root-recovery-v2-final-validation-1797719300/venv
+Downloading faster-whisper (1.1MiB)
+Downloading pygments (1.2MiB)
+Downloading ruff (10.2MiB)
+Downloading tokenizers (3.2MiB)
+Downloading playwright (51.9MiB)
+ Downloaded faster-whisper
+ Downloaded pygments
+ Downloaded ruff
+ Downloaded tokenizers
+ Downloaded playwright
+Installed 34 packages in 414ms

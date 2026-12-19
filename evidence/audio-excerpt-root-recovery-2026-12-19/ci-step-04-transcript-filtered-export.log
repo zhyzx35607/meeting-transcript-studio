@@ -1,0 +1,30 @@
+step=ci-step-04-transcript-filtered-export
+started_at=2026-12-19T22:05:37+00:00
+ended_at=2026-12-19T22:06:12+00:00
+repo=/data/factory-workspaces/auto-20261219-meeting-audio-excerpt-root-recovery-v2
+head_sha=5c4d4c9d6437f1df27b0b66b9c3d2b0b84653edc
+cwd=/data/factory-workspaces/auto-20261219-meeting-audio-excerpt-root-recovery-v2
+command=uv run --locked python scripts/smoke_transcript_filtered_export.py
+environment=UV_HTTP_TIMEOUT=180 UV_HTTP_RETRIES=10 UV_PROJECT_ENVIRONMENT=/data/factory-tmp/auto-20261219-meeting-audio-excerpt-root-recovery-v2-final-validation-1797719300/venv
+exit_code=0
+--- stdout (raw) ---
+通过：已通过会议选择接口载入脱敏样例并启动真实本地工作台。
+通过：林然（产品）+ 6.5–7.5 秒实际下载 TXT，并核对发言人、正文和原始时间戳。
+下载内容：[00:00:07:000–00:00:08:000] 林然（产品）：我再补充一项。
+通过：无匹配关键词、无匹配时间范围及缺失/非法/负数/无穷/逆序范围提示均符合预期。
+下载文件：filtered-transcript.txt
+--- stderr (raw) ---
+Using CPython 3.12.16
+Creating virtual environment at: /data/factory-tmp/auto-20261219-meeting-audio-excerpt-root-recovery-v2-final-validation-1797719300/venv
+Downloading faster-whisper (1.1MiB)
+Downloading pygments (1.2MiB)
+Downloading ruff (10.2MiB)
+Downloading tokenizers (3.2MiB)
+Downloading playwright (51.9MiB)
+ Downloaded faster-whisper
+ Downloaded pygments
+ Downloaded ruff
+ Downloaded tokenizers
+ Downloaded playwright
+Installed 34 packages in 414ms
+--- end ---

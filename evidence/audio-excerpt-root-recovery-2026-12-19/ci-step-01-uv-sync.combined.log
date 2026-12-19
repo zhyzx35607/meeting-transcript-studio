@@ -1,0 +1,55 @@
+[stderr] Using CPython 3.12.16
+[stderr] Creating virtual environment at: /data/factory-tmp/auto-20261219-meeting-audio-excerpt-root-recovery-v2-ci-round3-1797714835/venv
+[stderr] Resolved 52 packages in 25ms
+[stderr]    Building meeting-transcript-studio @ file:///data/factory-workspaces/auto-20261219-meeting-audio-excerpt-root-recovery-v2
+[stderr] Downloading hf-xet (4.2MiB)
+[stderr] Downloading ctranslate2 (27.0MiB)
+[stderr] Downloading av (33.4MiB)
+[stderr] Downloading reportlab (1.9MiB)
+[stderr] Downloading onnxruntime (26.5MiB)
+[stderr] Downloading pillow (6.8MiB)
+[stderr] Downloading numpy (15.0MiB)
+[stderr]  Downloaded reportlab
+[stderr]  Downloaded hf-xet
+[stderr]  Downloaded pillow
+[stderr]  Downloaded numpy
+[stderr]  Downloaded ctranslate2
+[stderr]  Downloaded onnxruntime
+[stderr]  Downloaded av
+[stderr]       Built meeting-transcript-studio @ file:///data/factory-workspaces/auto-20261219-meeting-audio-excerpt-root-recovery-v2
+[stderr] Prepared 13 packages in 32.37s
+[stderr] Installed 34 packages in 1.02s
+[stderr]  + anyio==4.16.0
+[stderr]  + av==19.0.2
+[stderr]  + charset-normalizer==3.5.3
+[stderr]  + click==8.5.1
+[stderr]  + ctranslate2==4.9.2
+[stderr]  + faster-whisper==1.2.1
+[stderr]  + filelock==4.4.1
+[stderr]  + flatbuffers==25.12.19
+[stderr]  + fsspec==2026.9.0
+[stderr]  + greenlet==3.5.6
+[stderr]  + h11==0.16.0
+[stderr]  + hf-xet==1.8.2
+[stderr]  + httpcore2==2.18.1
+[stderr]  + httpx2==2.18.1
+[stderr]  + huggingface-hub==2.6.0
+[stderr]  + idna==3.21
+[stderr]  + iniconfig==2.3.1
+[stderr]  + meeting-transcript-studio==1.0.0 (from file:///data/factory-workspaces/auto-20261219-meeting-audio-excerpt-root-recovery-v2)
+[stderr]  + numpy==2.5.5
+[stderr]  + onnxruntime==1.32.0
+[stderr]  + packaging==26.4
+[stderr]  + pillow==13.0.0
+[stderr]  + playwright==1.65.3
+[stderr]  + pluggy==1.7.0
+[stderr]  + protobuf==7.36.2
+[stderr]  + pygments==2.21.0
+[stderr]  + pytest==8.4.2
+[stderr]  + pyyaml==6.0.4
+[stderr]  + reportlab==4.5.1
+[stderr]  + ruff==0.17.6
+[stderr]  + tokenizers==0.23.3
+[stderr]  + tqdm==4.70.1
+[stderr]  + truststore==0.10.5
+[stderr]  + typing-extensions==4.16.0
