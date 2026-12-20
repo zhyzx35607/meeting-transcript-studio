@@ -38,6 +38,9 @@ def test_empty_or_unmatched_query_has_no_results() -> None:
     segments = [{"text": "只保存已校对的会议原文。"}]
 
     assert search_transcript(segments, "") == {"query": "", "count": 0, "results": []}
+    assert search_transcript(segments, "", speaker="   ") == {
+        "query": "", "count": 0, "results": []
+    }
     assert search_transcript(segments, "不存在") == {
         "query": "不存在",
         "count": 0,
@@ -46,7 +49,10 @@ def test_empty_or_unmatched_query_has_no_results() -> None:
     }
 
 
-def test_search_filters_by_speaker_and_unlabeled_without_renumbering_segments() -> None:
+@pytest.mark.parametrize("query", ["Aurora", ""])
+def test_search_filters_by_speaker_and_unlabeled_without_renumbering_segments(
+    query: str,
+) -> None:
     segments = [
         {"speaker": "周宁", "text": "讨论 Aurora。"},
         {"speaker": " 林然 ", "text": "讨论 Aurora。"},
@@ -55,17 +61,40 @@ def test_search_filters_by_speaker_and_unlabeled_without_renumbering_segments() 
         {"speaker": "   ", "text": "讨论 Aurora。"},
     ]
 
-    by_speaker = search_transcript(segments, "Aurora", speaker="林然")
+    by_speaker = search_transcript(segments, query, speaker=" 林然 ")
     assert by_speaker["count"] == 1
     assert by_speaker["results"][0]["segment_index"] == 1
 
-    unlabeled = search_transcript(segments, "Aurora", unlabeled=True)
+    unlabeled = search_transcript(segments, query, unlabeled=True)
     assert unlabeled["count"] == 3
     assert [hit["segment_index"] for hit in unlabeled["results"]] == [2, 3, 4]
 
-    no_match = search_transcript(segments, "Aurora", speaker="未参会")
+    if not query:
+        for hit in [*by_speaker["results"], *unlabeled["results"]]:
+            assert hit["match"] == hit["text"] == hit["context"] == "讨论 Aurora。"
+            assert hit["match_start"] == 0
+            assert hit["match_end"] == len(hit["text"])
+            assert hit["occurrence"] == 1
+            assert hit["timestamp_available"] is False
+
+    no_match = search_transcript(segments, query, speaker="未参会")
     assert no_match["count"] == 0
     assert no_match["message"] == "没有找到匹配内容。"
+
+
+def test_empty_query_can_return_an_empty_unlabeled_segment() -> None:
+    result = search_transcript(
+        [{"start": 2, "end": 1, "text": ""}], "", unlabeled=True
+    )
+
+    assert result["count"] == 1
+    hit = result["results"][0]
+    assert hit["segment_index"] == 0
+    assert hit["start"] == 2
+    assert hit["end"] is None
+    assert hit["match"] == hit["context"] == ""
+    assert hit["match_start"] == hit["match_end"] == 0
+    assert hit["timestamp_available"] is True
 
 
 @pytest.mark.parametrize(

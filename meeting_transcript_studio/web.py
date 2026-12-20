@@ -91,6 +91,7 @@ from .terminology_correction import (
     preview_replacements,
 )
 from .transcript_search import search_meetings, search_transcript
+from .transcript_segment_export import render_selected_segments
 from .transcript_time_range import filter_segments_by_time_range
 from .transcript_translation import TranslationError, translate_segments
 from .transcription import transcribe_audio
@@ -1480,8 +1481,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             query = request.get("query")
             if not isinstance(query, str):
                 raise TypeError("请提供搜索关键词")
+            segments = self._load_record()["segments"]
             result = search_transcript(
-                self._load_record()["segments"],
+                segments,
                 query,
                 speaker=request.get("speaker"),
                 unlabeled=request.get("unlabeled", False),
@@ -1621,6 +1623,34 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             format_name = request.get("format")
             if format_name == "md":
                 format_name = "markdown"
+            if "segment_indices" in request:
+                segment_indices = request["segment_indices"]
+                if not isinstance(segment_indices, list):
+                    raise ValueError("片段索引必须是列表")
+                if format_name not in {"markdown", "csv"}:
+                    raise ValueError("选中片段导出仅支持 Markdown 或 CSV 格式")
+                with self.server.transcript_lock:
+                    segments = self._load_record()["segments"]
+                if not segments:
+                    raise ValueError("没有已保存的转写片段，请先保存转写后再导出")
+                content = render_selected_segments(segments, segment_indices, format_name)
+                extension = "md" if format_name == "markdown" else "csv"
+                content_type = (
+                    "text/markdown; charset=utf-8"
+                    if format_name == "markdown"
+                    else "text/csv; charset=utf-8"
+                )
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", content_type)
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="selected-segments.{extension}"',
+                )
+                self.send_header("Content-Length", str(len(content.encode("utf-8"))))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.end_headers()
+                self.wfile.write(content.encode("utf-8"))
+                return
             action_items = []
             filter_request = any(
                 key in request for key in ("query", "speaker", "unlabeled", "start", "end")

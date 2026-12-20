@@ -64,7 +64,7 @@ def search_transcript(
     speaker: str | None = None,
     unlabeled: bool = False,
 ) -> dict[str, object]:
-    """返回每个字面匹配及其片段索引、时间戳和上下文。"""
+    """返回字面匹配或无关键词筛选片段的源索引、时间戳和上下文。"""
     if not isinstance(query, str):
         raise TypeError("搜索关键词必须是字符串")
     if speaker is not None and not isinstance(speaker, str):
@@ -73,10 +73,10 @@ def search_transcript(
         raise TypeError("未标注筛选必须是布尔值")
     if speaker is not None and unlabeled:
         raise ValueError("不能同时筛选指定发言人和未标注片段")
-    if not query:
+    selected_speaker = speaker.strip() if speaker is not None else None
+    if not query and not selected_speaker and not unlabeled:
         return {"query": query, "count": 0, "results": []}
 
-    selected_speaker = speaker.strip() if speaker is not None else None
     results: list[dict[str, object]] = []
     for segment_index, segment in enumerate(segments):
         segment_speaker = segment.get("speaker")
@@ -90,7 +90,8 @@ def search_transcript(
         end_time = _timestamp(segment.get("end"))
         if start_time is not None and end_time is not None and end_time < start_time:
             end_time = None
-        for occurrence, (start, end) in enumerate(_occurrences(text, query), start=1):
+        matches = _occurrences(text, query) if query else [(0, len(text))]
+        for occurrence, (start, end) in enumerate(matches, start=1):
             results.append(
                 {
                     "id": f"{segment_index}:{start}:{end}",
@@ -100,7 +101,7 @@ def search_transcript(
                     "end": end_time,
                     "speaker": segment_speaker,
                     "text": text,
-                    "context": _context(text, start, end, max(0, context_chars)),
+                    "context": _context(text, start, end, max(0, context_chars)) if query else text,
                     "match": text[start:end],
                     "match_start": start,
                     "match_end": end,

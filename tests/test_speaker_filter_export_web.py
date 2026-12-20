@@ -42,6 +42,17 @@ def _post_export(url: str, payload: dict[str, object]) -> tuple[str, HTTPMessage
         return response.read().decode("utf-8"), response.headers
 
 
+def _post_json(url: str, payload: dict[str, object]) -> dict[str, object]:
+    request = Request(
+        url,
+        data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    with urlopen(request, timeout=10) as response:
+        return json.loads(response.read().decode("utf-8"))
+
+
 def _assert_bad_request(url: str, payload: dict[str, object], expected_detail: str) -> None:
     request = Request(
         url,
@@ -571,4 +582,136 @@ def test_txt_export_rejects_invalid_time_values_and_end_without_start(
             url,
             {"format": "txt", "end": 2},
             "起始时间和结束时间必须同时提供",
+        )
+
+
+def test_search_api_returns_speaker_segments_without_keyword(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "segments": [
+                    {"start": 1.25, "end": 2.5, "text": "先确认方案。", "speaker": "林然"},
+                    {"start": 3, "end": 4, "text": "补充预算。", "speaker": "周宁"},
+                    {"start": 5, "end": 6, "text": "再确认日期。", "speaker": "林然"},
+                ]
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        result = _post_json(
+            f"{base_url}/api/search", {"query": "", "speaker": " 林然 "}
+        )
+
+    assert result["query"] == ""
+    assert result["count"] == 2
+    assert [hit["segment_index"] for hit in result["results"]] == [0, 2]
+    assert [hit["context"] for hit in result["results"]] == ["先确认方案。", "再确认日期。"]
+    assert [hit["start"] for hit in result["results"]] == [1.25, 5]
+    assert all(hit["timestamp_available"] for hit in result["results"])
+
+
+def test_search_api_returns_unlabeled_segments_without_keyword(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    original_content = json.dumps(
+        {
+            "segments": [
+                {"start": 0, "end": 1, "text": "已标注发言。", "speaker": "林然"},
+                {"start": 1, "end": 2, "text": "  未标注原文。  ", "speaker": None},
+                {"start": 2, "end": 3, "text": "空白姓名。", "speaker": "  "},
+                {"start": 3, "end": 4, "text": "另一个发言人。", "speaker": "周宁"},
+                {"start": 4, "end": 5, "text": "没有姓名。"},
+                {"start": 5, "end": 6, "text": "空姓名。", "speaker": ""},
+            ]
+        },
+        ensure_ascii=False,
+    )
+    transcript_path.write_text(original_content, encoding="utf-8")
+
+    with _serve_record(transcript_path) as base_url:
+        result = _post_json(
+            f"{base_url}/api/search", {"query": "", "unlabeled": True}
+        )
+        no_filter = _post_json(f"{base_url}/api/search", {"query": ""})
+        _assert_bad_request(
+            f"{base_url}/api/search",
+            {"query": "", "unlabeled": True, "speaker": "林然"},
+            "不能同时筛选",
+        )
+
+    assert result["query"] == ""
+    assert result["count"] == 4
+    assert [hit["segment_index"] for hit in result["results"]] == [1, 2, 4, 5]
+    assert [hit["context"] for hit in result["results"]] == [
+        "  未标注原文。  ", "空白姓名。", "没有姓名。", "空姓名。"
+    ]
+    assert no_filter == {"query": "", "count": 0, "results": []}
+    assert transcript_path.read_text(encoding="utf-8") == original_content
+
+
+def test_selected_export_renders_discrete_segments_as_markdown_and_csv(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    original_record = {
+        "meeting_name": "产品评审",
+        "segments": [
+            {"start": 1.25, "end": 2.5, "text": "确认新版本。", "speaker": "林然"},
+            {"start": 3, "end": 4, "text": '预算含有逗号, 需要确认。', "speaker": "周宁"},
+            {"start": 5, "end": 6, "text": "决定周五发布。", "speaker": None},
+        ],
+    }
+    original_content = json.dumps(original_record, ensure_ascii=False)
+    transcript_path.write_text(original_content, encoding="utf-8")
+
+    with _serve_record(transcript_path) as base_url:
+        markdown, markdown_headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "markdown", "segment_indices": [2, 0, 2]},
+        )
+        csv_content, csv_headers = _post_export(
+            f"{base_url}/api/export",
+            {"format": "csv", "segment_indices": [2, 0]},
+        )
+
+    assert markdown == (
+        "# 选中片段\n\n"
+        "**00:00:01:250–00:00:02:500** 林然：确认新版本。\n\n"
+        "**00:00:05:000–00:00:06:000** 未标注：决定周五发布。\n"
+    )
+    assert markdown_headers["Content-Type"] == "text/markdown; charset=utf-8"
+    assert csv_content.splitlines() == [
+        "start,end,speaker,text",
+        "00:00:01:250,00:00:02:500,林然,确认新版本。",
+        "00:00:05:000,00:00:06:000,未标注,决定周五发布。",
+    ]
+    assert csv_headers["Content-Type"] == "text/csv; charset=utf-8"
+    assert transcript_path.read_text(encoding="utf-8") == original_content
+
+
+def test_selected_export_rejects_invalid_indexes_and_formats(tmp_path: Path) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps({"segments": [{"start": 0, "end": 1, "text": "发言。"}]}),
+        encoding="utf-8",
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        url = f"{base_url}/api/export"
+        for invalid_indices in (None, "0", 0, True, {"0": True}):
+            _assert_bad_request(
+                url, {"format": "markdown", "segment_indices": invalid_indices}, "必须是列表"
+            )
+        for format_name in ("markdown", "csv"):
+            for invalid_indices in ([-1], [1], [True], [0.0], ["0"], [None]):
+                _assert_bad_request(
+                    url,
+                    {"format": format_name, "segment_indices": invalid_indices},
+                    "索引无效",
+                )
+        _assert_bad_request(
+            url, {"format": "txt", "segment_indices": [0]}, "仅支持 Markdown 或 CSV"
         )

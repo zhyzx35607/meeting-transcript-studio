@@ -32,6 +32,12 @@ jobs:
           MTS_LANGUAGE: en
           MTS_MODEL: tiny.en
           MTS_REQUIRE_BROWSER_SMOKE: "1"
+      - name: 验证真实转写片段搜索与选中导出
+        run: uv run --locked python scripts/smoke_transcript_segment_export.py
+        env:
+          TMPDIR: ${{ runner.temp }}
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+          MTS_MODEL_CACHE: ${{ runner.temp }}/meeting-transcript-studio/models
       - run: uv run --locked python scripts/smoke_transcript_filtered_export.py
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv

@@ -8,7 +8,7 @@
 
 - 导入 WAV、MP3、M4A、MP4、MOV、MKV、FLAC、OGG、WebM、AAC 等常见音视频，也可导入 UTF-8 编码的 SRT 和 WebVTT。
 - 逐段校对文字、调整起止时间、拆分片段和标注发言人。发言统计显示时长、轮次及占比，点击统计项可以定位片段和录音。
-- 在当前会议内搜索原话，并按发言人、关键词和时间范围组合筛选。筛选结果可以导出 TXT 或 Markdown，时间范围入口导出 TXT。
+- 在当前会议内搜索原话，并按发言人、关键词和时间范围组合筛选。可勾选连续或离散的搜索命中导出 Markdown/CSV，也可将整组筛选结果导出 TXT/Markdown，时间范围入口导出 TXT。
 - 导出完整会议为 Markdown、TXT、SRT、VTT、JSON 或单文件 HTML，也可以生成会议纪要 PDF、行动项和音频摘录。
 - 支持跨会议搜索、章节标记、议题章节、双语字幕、术语批量修正、行动项、决策记录和跟进邮件草稿。
 
@@ -58,6 +58,10 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 
 在会议详情的“会议记录”区域使用“搜索会议原话”输入关键词，再从“筛选发言人”菜单选择具体发言人、`未标注` 或 `全部发言人`。关键词和发言人条件会同时生效。选择 TXT 或 Markdown 后点击“导出筛选结果”，下载内容会保留每段的发言人、起止时间戳和正文。
 
+搜索结果列表中的每条命中都可单独勾选，也可点击“全选结果”选择当前可见的命中；点击结果时间戳可在有源录音且时间戳有效时定位回听。勾选相邻的连续片段或不相邻的离散片段后，使用结果列表上方的“下载 Markdown”或“下载 CSV”导出。文件按原转写顺序保留所选片段的起止时间戳、发言人和正文，导出不会修改原转写或源录音。
+
+更改关键词、发言人或时间范围都会清空全部选择。这种按命中选择的 Markdown/CSV 导出与上面的整组筛选结果 TXT/Markdown 导出相互独立。
+
 如果只需要某段会议内容，在“起始时间（秒）”和“结束时间（秒）”中填写非负有限秒数，再点击“导出时间范围 TXT”。开始时间不能晚于结束时间，范围按闭区间相交筛选片段。跨越边界的片段会完整导出，原始时间戳和正文保持不变。时间范围可以叠加关键词、发言人或 `未标注` 条件，组合条件会同时约束结果。
 
 起止时间缺失、非法、负数、无穷或逆序时，时间范围筛选暂不生效并显示提示。没有符合条件的片段时不会下载文件。时间范围导出只生成 TXT 文字稿，不会修改源录音，也不会剪切音频。
@@ -65,9 +69,10 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 ## 快速上手
 
 1. 启动工作台后选择或拖放音视频文件，等待本地转写完成，也可以导入已有的 SRT 或 WebVTT 字幕。
-2. 在“会议记录”中校对文字、时间戳和发言人。会议有源录音时，点击片段文字或时间可以定位和回听。
-3. 使用“搜索会议原话”“筛选发言人”和时间范围控件组合定位内容，按需导出 TXT 或 Markdown。
-4. 在“会议行动项”中生成候选，核对事项、负责人和可选截止日期后保存，再按状态、负责人和截止日期导出 Markdown、CSV 或 `.ics`。
+2. 在“会议记录”中校对文字和时间戳，按需标注发言人；再使用“搜索会议原话”和“筛选发言人”定位内容，也可叠加时间范围。
+3. 点击搜索结果中的时间戳定位原录音并回听，确认需要摘录的内容；此功能需要会议有源录音且片段时间戳有效。
+4. 勾选连续或离散的搜索命中，点击结果列表上方的“下载 Markdown”或“下载 CSV”。导出保留原始顺序和时间戳，不改动原转写；需要整组筛选结果时，可另用 TXT/Markdown 筛选导出入口。
+5. 在“会议行动项”中生成候选，核对事项、负责人和可选截止日期后保存，再按状态、负责人和截止日期导出 Markdown、CSV 或 `.ics`。
 
 ## 导入 SRT 或 WebVTT 字幕
 
@@ -482,6 +487,40 @@ uv run --locked pytest -q tests/test_selected_audio_clips.py tests/test_selected
 
 ## 命令行转写
 
+### 搜索已保存转写并导出选中片段
+
+`transcript.json` 可以是转写片段列表，也可以是包含 `segments` 列表的对象。使用正式 CLI 按关键词和/或发言人筛选已有文字稿；这条路径只读取 JSON，不会运行语音识别。关键词按不区分大小写的文本包含关系匹配，发言人姓名按完整名称匹配，`--speaker "未标注"` 可筛选无标签片段：
+
+```bash
+uv run --locked meeting-transcript-studio --transcript ./transcript.json --search "预算"
+uv run --locked meeting-transcript-studio --transcript ./transcript.json --speaker "林然"
+uv run --locked meeting-transcript-studio --transcript ./transcript.json --speaker "未标注"
+uv run --locked meeting-transcript-studio --transcript ./transcript.json --search "预算" --speaker "林然"
+```
+
+命令按原稿顺序打印命中编号、时间戳、发言人和正文。`--select` 使用这些命中编号（从 `1` 开始），通过逗号分隔可选择相邻编号（`1,2`）或离散编号（`1,3`）；`--format` 可指定 `markdown` 或 `csv`，默认是 `markdown`。指定 `--export` 或 `--format` 时必须同时指定 `--select`：
+
+```bash
+uv run --locked meeting-transcript-studio \
+  --transcript ./transcript.json \
+  --search "预算" \
+  --speaker "林然" \
+  --select 1,3 \
+  --format markdown \
+  --export ./exports/预算讨论.md
+
+uv run --locked meeting-transcript-studio \
+  --transcript ./transcript.json \
+  --search "预算" \
+  --select 1,3 \
+  --format csv \
+  --export ./exports/预算讨论.csv
+```
+
+省略 `--export` 但保留 `--select` 时，选中片段会按所选格式输出到终端。编号只对当前关键词和发言人筛选后的命中列表有效，导出始终按原转写顺序排列。导出不会修改输入 JSON；若 `--export` 指向原输入文件（包括等价路径），命令会拒绝覆盖并提示选择其他路径。
+
+### 转写音视频
+
 不启动网页时，也可以直接转写文件。以下命令使用仓库内的真实短音频样例：
 
 ```bash
@@ -533,6 +572,20 @@ MTS_DATA_DIR=./会议数据 uv run --locked meeting-transcript-studio
 分享导出的 HTML 前，请检查会议名称、日期和摘要，确认姓名和角色、章节及精确时间戳，以及译文是否适合公开。HTML 不会自动脱敏；不要分享整个 `.meeting-transcript-studio/` 数据目录。
 
 ## 开发与验证
+
+选中搜索片段导出的真实浏览器冒烟会上传 `tests/fixtures/short.wav`，调用本地 faster-whisper `tiny.en` 转写，搜索实际转写文字并点击命中定位，勾选后下载 Markdown 和 CSV，核对起止时间戳、发言人、原文以及导出前后转写未变。它也检查浏览器错误和 HTTP 5xx，不使用预置转写或模拟 ASR。需准备本机 `ffprobe` 和已安装的 Playwright Chromium；以下命令复用已有浏览器，不会重新下载 Chromium。模型缓存会优先复用已设置的 `MTS_MODEL_CACHE`；未设置时使用脚本临时目录并在退出时清理。运行时需准备可联网下载 `tiny.en` 的环境；测试会议和下载文件也会在退出时清理。
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/transcript-segment-export-venv"
+export UV_CACHE_DIR="$TMPDIR/transcript-segment-export-uv-cache"
+export MTS_MODEL_CACHE="${MTS_MODEL_CACHE:-$TMPDIR/transcript-segment-export-model-cache}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_transcript_segment_export.py
+```
+
+上例默认把模型缓存放在 `$TMPDIR/transcript-segment-export-model-cache`，以便后续运行复用；请让 `$TMPDIR` 指向稳定目录。也可将 `MTS_MODEL_CACHE` 设为其他持久目录。若不设置该变量，脚本会使用自己的临时模型缓存并在退出时清理。
 
 可运行以下冒烟脚本检查完整 Markdown 下载。脚本使用临时会议数据启动真实 HTTP 服务，验证页面中的下载入口，并核对导出内容包含标题、原始顺序、时间戳、发言人和正文，以及下载响应头和文件名。无需浏览器、音频或语音识别模型；临时数据会在运行结束后清理。
 

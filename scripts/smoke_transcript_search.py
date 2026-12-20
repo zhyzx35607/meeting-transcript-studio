@@ -89,7 +89,8 @@ def wait_for_server(process: subprocess.Popen[bytes], url: str) -> None:
         if process.poll() is not None:
             raise RuntimeError("网页服务意外退出，请检查服务日志。")
         try:
-            with urllib.request.urlopen(url, timeout=1):
+            with urllib.request.urlopen(url, timeout=5) as response:
+                response.read()
                 return
         except (OSError, urllib.error.URLError):
             time.sleep(0.2)

@@ -351,6 +351,13 @@
           </div>
           <div class="decision-list" id="decision-list" aria-live="polite"></div>
         </section>
+        <div class="search-selection-tools" id="search-selection-tools" role="group" aria-label="导出选中的搜索结果" hidden>
+          <span class="search-selection-count" id="search-selection-count" aria-live="polite">已选择 0 段</span>
+          <button class="button button-outline" id="select-all-search-results" type="button">全选结果</button>
+          <button class="button button-outline" id="export-search-markdown" type="button" disabled>下载 Markdown ↓</button>
+          <button class="button button-outline" id="export-search-csv" type="button" disabled>下载 CSV ↓</button>
+          <span class="search-selection-status" id="search-selection-status" role="status" aria-live="polite"></span>
+        </div>
         <div class="search-results" id="search-results" aria-label="搜索结果" hidden></div>
         <section class="correction-panel" aria-labelledby="correction-title">
           <div class="correction-heading">

@@ -41,6 +41,12 @@ const clearSearchButton = document.querySelector('#search-clear');
 const searchPrevious = document.querySelector('#search-prev');
 const searchNext = document.querySelector('#search-next');
 const emptySearch = document.querySelector('#empty-search');
+const searchSelectionTools = document.querySelector('#search-selection-tools');
+const searchSelectionCount = document.querySelector('#search-selection-count');
+const selectAllSearchResultsButton = document.querySelector('#select-all-search-results');
+const exportSearchMarkdownButton = document.querySelector('#export-search-markdown');
+const exportSearchCsvButton = document.querySelector('#export-search-csv');
+const searchSelectionStatus = document.querySelector('#search-selection-status');
 const meetingSearchInput = document.querySelector('#meeting-search-query');
 const meetingSearchSelect = document.querySelector('#meeting-search-meeting');
 const meetingSearchSpeaker = document.querySelector('#meeting-search-speaker');
@@ -183,6 +189,7 @@ let transcriptFocusTimer = null;
 let transcriptSourceAnchor = null;
 let searchMatches = [];
 let allSearchMatches = [];
+const selectedSearchSegments = new Set();
 let activeSearchIndex = -1;
 let previewMatches = [];
 let replacementPreviewMeetingId = null;
@@ -190,6 +197,8 @@ let searchRequestId = 0;
 let previewRequestId = 0;
 let transcriptRevision = 0;
 let searchPending = false;
+let selectedSearchExporting = false;
+let selectedSearchExportRequestId = 0;
 let searchTimer = null;
 let meetingSearchTimer = null;
 let meetingSearchRequestId = 0;
@@ -312,6 +321,7 @@ async function loadFile(file) {
   }
   stopSegmentLoop();
   const revision = ++uploadRevision;
+  resetSearchResults();
   invalidateFollowUpDraft();
   resetChapterMarkerCreationTime();
   minutesLoadRevision += 1;
@@ -407,6 +417,7 @@ async function loadFile(file) {
     mergeSpeakerNames([]);
     undoButton.disabled = true;
     renderSegments();
+    scheduleSearch();
     await loadMinutes();
     await refreshActionItems();
     await refreshDecisions();
@@ -1777,12 +1788,8 @@ speakerSummary.addEventListener('click', (event) => {
   if (index < 0) return;
   resetTimeRange();
   if (speakerFilter.value !== 'all') speakerFilter.value = 'all';
-  if (searchInput.value) {
-    searchInput.value = '';
-    scheduleSearch();
-  } else {
-    updateSearchVisibility();
-  }
+  searchInput.value = '';
+  scheduleSearch();
   const target = segmentList.querySelector(`[data-index="${index}"]`);
   target?.scrollIntoView({ behavior: 'smooth', block: 'center' });
   if (target) {
@@ -1871,6 +1878,7 @@ async function renameSpeakers() {
     if (Array.isArray(result.segments)) replaceCurrentSegments(result.segments);
     speakerStats = Array.isArray(result.speaker_stats) ? result.speaker_stats : null;
     renderSegments();
+    scheduleSearch();
     updatePlaybackLocation();
     await refreshActionItems({ refreshAssignees: true });
     await refreshDecisions();
@@ -3499,6 +3507,7 @@ for (const input of [timeRangeStartInput, timeRangeEndInput]) {
   input.addEventListener('input', () => {
     updateTimeRangeControls(true);
     updateSpeakerExportControls();
+    clearSearchSelection();
     filterSearchResults();
   });
 }
@@ -3536,21 +3545,50 @@ function normalizedSpeakerName(value) {
   return typeof value === 'string' ? value.trim() : '';
 }
 
-function scheduleSearch() {
-  const requestId = ++searchRequestId;
-  searchPending = true;
+function clearSearchSelection() {
+  selectedSearchSegments.clear();
+  selectedSearchExportRequestId += 1;
+  selectedSearchExporting = false;
+  searchSelectionStatus.textContent = '';
+  searchSelectionStatus.classList.remove('error');
+}
+
+function resetSearchResults() {
+  searchRequestId += 1;
+  clearTimeout(searchTimer);
+  searchTimer = null;
+  searchPending = false;
   allSearchMatches = [];
   searchMatches = [];
+  clearSearchSelection();
   activeSearchIndex = -1;
   renderSearchResults(0);
+}
+
+function scheduleSearch() {
+  resetSearchResults();
+  if (meetingSelectionPending) return;
+  const requestId = searchRequestId;
+  searchPending = true;
   updateSearchVisibility();
-  clearTimeout(searchTimer);
   searchTimer = setTimeout(() => runSearch(requestId), 180);
 }
 
 async function runSearch(requestId) {
+  if (requestId !== searchRequestId || meetingSelectionPending) return;
   const query = searchInput.value.trim();
-  if (!query) {
+  const filterValue = speakerFilter.value;
+  const meetingId = activeMeetingId;
+  const selectionRequestId = meetingSelectionRequestId;
+  const currentUploadRevision = uploadRevision;
+  const isCurrentSearch = () => (
+    requestId === searchRequestId
+    && searchInput.value.trim() === query
+    && speakerFilter.value === filterValue
+    && currentUploadRevision === uploadRevision
+    && isMeetingSelectionCurrent(meetingId, selectionRequestId)
+  );
+  if (!query && filterValue === 'all') {
     searchPending = false;
     allSearchMatches = [];
     searchMatches = [];
@@ -3562,22 +3600,21 @@ async function runSearch(requestId) {
   const requestQuery = query;
   try {
     await saveCurrentTranscript();
-    if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
+    if (!isCurrentSearch()) return;
     const searchPayload = { query: requestQuery };
-    const filterValue = speakerFilter.value;
     if (filterValue === 'unlabeled') {
       searchPayload.unlabeled = true;
     } else if (filterValue.startsWith('speaker:')) {
       searchPayload.speaker = filterValue.slice(8);
     }
     const result = await postJson('/api/search', searchPayload);
-    if (requestId !== searchRequestId || searchInput.value.trim() !== requestQuery) return;
+    if (!isCurrentSearch()) return;
     searchPending = false;
     allSearchMatches = Array.isArray(result.results) ? result.results : [];
     filterSearchResults();
     updateSearchVisibility();
   } catch (error) {
-    if (requestId === searchRequestId) {
+    if (isCurrentSearch()) {
       searchPending = false;
       allSearchMatches = [];
       renderSearchResults(0);
@@ -3597,16 +3634,33 @@ function filterSearchResults() {
         && normalizedSpeakerName(result.speaker) === filterValue.slice(8)))
     && segmentMatchesTimeRange(segments[result.segment_index], range)
   ));
+  const visibleSegmentIndexes = new Set(searchMatches.map((result) => result.segment_index));
+  for (const segmentIndex of selectedSearchSegments) {
+    if (!visibleSegmentIndexes.has(segmentIndex)) selectedSearchSegments.delete(segmentIndex);
+  }
   activeSearchIndex = searchMatches.length ? Math.min(Math.max(activeSearchIndex, 0), searchMatches.length - 1) : -1;
   renderSearchResults(searchMatches.length);
 }
 
 function renderSearchResults(count) {
   searchResultsBox.replaceChildren();
-  searchCount.textContent = searchInput.value.trim() ? `${count} 处` : '';
+  const hasSearchScope = Boolean(searchInput.value.trim()) || speakerFilter.value !== 'all';
+  searchCount.textContent = hasSearchScope ? `${count} 处` : '';
   clearSearchButton.hidden = !searchInput.value.trim();
   searchResultsBox.hidden = !searchMatches.length;
   searchMatches.forEach((result, index) => {
+    const row = document.createElement('div');
+    row.className = 'search-result-row';
+    const checkboxLabel = document.createElement('label');
+    checkboxLabel.className = 'search-result-selection';
+    checkboxLabel.setAttribute('aria-label', `选择第 ${result.segment_index + 1} 段搜索结果`);
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = selectedSearchSegments.has(result.segment_index);
+    checkbox.dataset.segmentIndex = String(result.segment_index);
+    checkbox.setAttribute('aria-label', `选择第 ${result.segment_index + 1} 段搜索结果`);
+    checkboxLabel.append(checkbox);
+
     const button = document.createElement('button');
     button.className = `search-result${index === activeSearchIndex ? ' is-current' : ''}`;
     button.type = 'button';
@@ -3621,11 +3675,76 @@ function renderSearchResults(count) {
     const context = document.createElement('span');
     appendContextMarkup(context, result.context || result.text || '');
     button.append(timestamp, context);
-    searchResultsBox.append(button);
+    row.append(checkboxLabel, button);
+    searchResultsBox.append(row);
   });
   searchPrevious.disabled = searchMatches.length < 2;
   searchNext.disabled = searchMatches.length < 2;
+  searchSelectionTools.hidden = searchMatches.length === 0;
+  updateSearchSelectionUI();
   updateSearchVisibility();
+}
+
+function updateSearchSelectionUI() {
+  const selectableIndexes = new Set(searchMatches.map((result) => result.segment_index));
+  const selectedCount = [...selectedSearchSegments].filter((segmentIndex) => selectableIndexes.has(segmentIndex)).length;
+  searchSelectionCount.textContent = `已选择 ${selectedCount} 段`;
+  selectAllSearchResultsButton.textContent = selectableIndexes.size > 0
+    && [...selectableIndexes].every((segmentIndex) => selectedSearchSegments.has(segmentIndex))
+    ? '清空选择'
+    : '全选结果';
+  exportSearchMarkdownButton.disabled = selectedCount === 0 || selectedSearchExporting;
+  exportSearchCsvButton.disabled = selectedCount === 0 || selectedSearchExporting;
+}
+
+async function exportSelectedSearchResults(format) {
+  const selectedIndexes = [...new Set(selectedSearchSegments)].sort((left, right) => left - right);
+  if (!selectedIndexes.length || selectedSearchExporting || searchPending || meetingSelectionPending) return;
+
+  const exportRequestId = ++selectedSearchExportRequestId;
+  const requestId = searchRequestId;
+  const meetingId = activeMeetingId;
+  const selectionRequestId = meetingSelectionRequestId;
+  const currentUploadRevision = uploadRevision;
+  const formatLabel = format === 'markdown' ? 'Markdown' : 'CSV';
+  const isCurrentExport = () => (
+    exportRequestId === selectedSearchExportRequestId
+    && requestId === searchRequestId
+    && currentUploadRevision === uploadRevision
+    && isMeetingSelectionCurrent(meetingId, selectionRequestId)
+  );
+
+  selectedSearchExporting = true;
+  searchSelectionStatus.classList.remove('error');
+  searchSelectionStatus.textContent = `正在导出 ${selectedIndexes.length} 段（${formatLabel}）…`;
+  updateSearchSelectionUI();
+  try {
+    await saveCurrentTranscript();
+    if (!isCurrentExport()) return;
+    const response = await fetch('/api/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ format, segment_indices: selectedIndexes }),
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.detail || result.error || '导出选中片段失败，请重试。');
+    }
+    const blob = await response.blob();
+    if (!isCurrentExport()) return;
+    const extension = format === 'markdown' ? 'md' : 'csv';
+    downloadUrl(URL.createObjectURL(blob), `会议搜索结果-选中片段.${extension}`, true);
+    searchSelectionStatus.textContent = `已导出 ${selectedIndexes.length} 段（${formatLabel}）。`;
+  } catch (error) {
+    if (!isCurrentExport()) return;
+    searchSelectionStatus.textContent = error.message || '导出选中片段失败，请重试。';
+    searchSelectionStatus.classList.add('error');
+  } finally {
+    if (exportRequestId === selectedSearchExportRequestId) {
+      selectedSearchExporting = false;
+      updateSearchSelectionUI();
+    }
+  }
 }
 
 function appendContextMarkup(parent, context) {
@@ -3653,7 +3772,7 @@ function focusSearchResult(index) {
   if (!result) return;
   activeSearchIndex = index;
   for (const [resultIndex, row] of [...searchResultsBox.children].entries()) {
-    row.classList.toggle('is-current', resultIndex === index);
+    row.querySelector('.search-result')?.classList.toggle('is-current', resultIndex === index);
   }
   focusTranscriptSegment(result.segment_index);
   searchResultsBox.children[index]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
@@ -4305,6 +4424,7 @@ async function selectMeetingForSearch(meetingId) {
   const selectionRequestId = ++meetingSelectionRequestId;
   invalidateFollowUpDraft();
   meetingSelectionPending = true;
+  resetSearchResults();
   invalidateReplacementPreview();
   mediaRevision += 1;
   activePlayer?.pause();
@@ -4322,7 +4442,10 @@ async function selectMeetingForSearch(meetingId) {
       refreshDecisions(),
     ]);
   }).finally(() => {
-    if (selectionRequestId === meetingSelectionRequestId) meetingSelectionPending = false;
+    if (selectionRequestId === meetingSelectionRequestId) {
+      meetingSelectionPending = false;
+      scheduleSearch();
+    }
   });
   return meetingSelectionQueue;
 }
@@ -4370,6 +4493,7 @@ async function restoreTranscript() {
     undoButton.disabled = result.can_undo !== true;
     transcriptCard.hidden = !segments.length;
     renderSegments();
+    scheduleSearch();
     await loadMinutes();
     await loadTopicChapters();
     await loadChapterMarkers();
@@ -4619,6 +4743,31 @@ searchResultsBox.addEventListener('click', (event) => {
   const resultButton = event.target.closest('[data-result-index]');
   if (resultButton) focusSearchResult(Number(resultButton.dataset.resultIndex));
 });
+searchResultsBox.addEventListener('change', (event) => {
+  const checkbox = event.target.closest('input[data-segment-index]');
+  if (!checkbox) return;
+  const segmentIndex = Number(checkbox.dataset.segmentIndex);
+  if (checkbox.checked) selectedSearchSegments.add(segmentIndex);
+  else selectedSearchSegments.delete(segmentIndex);
+  for (const relatedCheckbox of searchResultsBox.querySelectorAll(`input[data-segment-index="${segmentIndex}"]`)) {
+    relatedCheckbox.checked = checkbox.checked;
+  }
+  searchSelectionStatus.textContent = '';
+  searchSelectionStatus.classList.remove('error');
+  updateSearchSelectionUI();
+});
+selectAllSearchResultsButton.addEventListener('click', () => {
+  const segmentIndexes = new Set(searchMatches.map((result) => result.segment_index));
+  const allSelected = segmentIndexes.size > 0
+    && [...segmentIndexes].every((segmentIndex) => selectedSearchSegments.has(segmentIndex));
+  if (allSelected) selectedSearchSegments.clear();
+  else for (const segmentIndex of segmentIndexes) selectedSearchSegments.add(segmentIndex);
+  searchSelectionStatus.textContent = '';
+  searchSelectionStatus.classList.remove('error');
+  renderSearchResults(searchMatches.length);
+});
+exportSearchMarkdownButton.addEventListener('click', () => exportSelectedSearchResults('markdown'));
+exportSearchCsvButton.addEventListener('click', () => exportSelectedSearchResults('csv'));
 
 document.addEventListener('keydown', (event) => {
   if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'f') {
