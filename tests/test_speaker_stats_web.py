@@ -306,35 +306,46 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
                             .map(button => button.getAttribute('aria-pressed')),
                         toggle: document.querySelector('#segment-loop-toggle').getAttribute('aria-pressed'),
                         status: document.querySelector('#segment-loop-status').innerText,
-                        currentTime: document.querySelector('#audio-player').currentTime,
                     })"""
                 )
+
+            def seek_time_after_click(button) -> float:
+                page.evaluate(
+                    """() => {
+                        const player = document.querySelector('#audio-player');
+                        window.segmentLoopSeekTime = new Promise(resolve => {
+                            player.addEventListener('seeked', () => resolve(player.currentTime), { once: true });
+                        });
+                    }"""
+                )
+                button.click()
+                return page.evaluate("() => window.segmentLoopSeekTime")
 
             first_loop.click()
             assert first_loop.get_attribute("aria-pressed") == "true"
 
-            third_loop.click()
+            third_loop_seek_time = seek_time_after_click(third_loop)
             state = loop_state()
             assert state["buttons"][0] == "false"
             assert state["buttons"][2] == "true"
             assert state["toggle"] == "true"
             third_loop_status = state["status"]
-            assert state["currentTime"] == pytest.approx(4.0, abs=0.25)
+            assert third_loop_seek_time == pytest.approx(4.0, abs=0.25)
 
-            page.locator("#previous-segment").click()
+            previous_seek_time = seek_time_after_click(page.locator("#previous-segment"))
             state = loop_state()
             assert state["toggle"] == "true"
             assert state["buttons"][2] == "false"
             assert state["buttons"][1] == "true"
             assert state["status"] != third_loop_status
-            assert state["currentTime"] == pytest.approx(1.0, abs=0.25)
+            assert previous_seek_time == pytest.approx(1.0, abs=0.25)
 
-            page.locator("#next-segment").click()
+            next_seek_time = seek_time_after_click(page.locator("#next-segment"))
             state = loop_state()
             assert state["toggle"] == "true"
             assert state["buttons"][2] == "true"
             assert state["status"] == third_loop_status
-            assert state["currentTime"] == pytest.approx(4.0, abs=0.25)
+            assert next_seek_time == pytest.approx(4.0, abs=0.25)
 
             page.locator("#exit-segment-loop").click()
             assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "false"
