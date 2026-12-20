@@ -155,7 +155,7 @@ def verify_timestamp_click(
         timeout=10_000,
     )
     seeked_time = float(page.evaluate("window.__timestampSmoke.seekedTime"))
-    assert abs(seeked_time - expected_start) <= 0.25, (
+    assert abs(seeked_time - expected_start) <= 0.05, (
         f"{description}点击后定位不正确：{seeked_time} != {expected_start}"
     )
     playback_state = page.evaluate("window.__timestampSmoke")
