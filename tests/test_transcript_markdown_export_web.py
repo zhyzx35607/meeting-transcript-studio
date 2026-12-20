@@ -51,6 +51,7 @@ def saved_meeting_with_action_items(tmp_path: Path) -> Path:
         json.dumps(
             {
                 "meeting_name": "产品评审",
+                "meeting_date": "2026-12-19",
                 "segments": [
                     {
                         "start": 1,
