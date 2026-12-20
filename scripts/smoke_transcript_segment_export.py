@@ -10,10 +10,17 @@ from __future__ import annotations
 import csv
 import json
 import os
+import sys
 import tempfile
 import time
 from pathlib import Path
 from typing import TYPE_CHECKING
+
+# Keep direct ``python scripts/...`` execution independent of the current
+# working directory.  The helper module imports the local package as well.
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
 
 from smoke_transcript_search import (
     SMOKE_AUDIO,
@@ -140,15 +147,17 @@ def choose_search_result(
     )
     player.evaluate(
         """audio => {
-          window.__smokeSeekedTime = null;
-          audio.addEventListener('seeked', () => {
-            window.__smokeSeekedTime = audio.currentTime;
+          window.__smokeSeekingTime = null;
+          audio.addEventListener('seeking', () => {
+            // Capture the target as the browser begins the real seek, before
+            // playback advances the current time.
+            window.__smokeSeekingTime = audio.currentTime;
           }, { once: true });
         }"""
     )
     result_buttons.nth(result_index).click()
-    page.wait_for_function("window.__smokeSeekedTime !== null", timeout=10_000)
-    seeked_time = float(page.evaluate("window.__smokeSeekedTime"))
+    page.wait_for_function("window.__smokeSeekingTime !== null", timeout=10_000)
+    seeked_time = float(page.evaluate("window.__smokeSeekingTime"))
     assert abs(seeked_time - expected_start) < 0.05, (
         f"点击搜索命中后播放器定位不正确：{seeked_time} != {expected_start}"
     )

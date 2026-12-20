@@ -122,6 +122,18 @@ def test_render_selected_segments_rejects_unsupported_format() -> None:
         render_selected_segments(SEGMENTS, [0], "html")
 
 
+@pytest.mark.parametrize("timestamp", [10**400, 1e308])
+def test_render_selected_segments_rejects_timestamps_that_overflow_formatting(
+    timestamp: object,
+) -> None:
+    with pytest.raises(ValueError, match="无效的片段时间戳"):
+        render_selected_segments(
+            [{"start": timestamp, "end": 1, "text": "时间戳过大。"}],
+            [0],
+            "markdown",
+        )
+
+
 @pytest.mark.parametrize("format_name", ["markdown", "csv"])
 def test_render_selected_segments_does_not_mutate_source(
     format_name: str,

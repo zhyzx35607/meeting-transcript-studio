@@ -498,7 +498,7 @@ uv run --locked meeting-transcript-studio --transcript ./transcript.json --speak
 uv run --locked meeting-transcript-studio --transcript ./transcript.json --search "预算" --speaker "林然"
 ```
 
-命令按原稿顺序打印命中编号、时间戳、发言人和正文。`--select` 使用这些命中编号（从 `1` 开始），通过逗号分隔可选择相邻编号（`1,2`）或离散编号（`1,3`）；`--format` 可指定 `markdown` 或 `csv`，默认是 `markdown`。指定 `--export` 或 `--format` 时必须同时指定 `--select`：
+命令按原稿顺序打印命中编号、时间戳、发言人和正文，时间戳格式为 `HH:MM:SS.mmm`。`--select` 使用这些命中编号（从 `1` 开始），通过逗号分隔可选择相邻编号（`1,2`）或离散编号（`1,3`）；同一编号重复出现时只导出一次。`--format` 可指定 `markdown` 或 `csv`，默认是 `markdown`。指定 `--export` 或 `--format` 时必须同时指定 `--select`：
 
 ```bash
 uv run --locked meeting-transcript-studio \
@@ -521,7 +521,7 @@ uv run --locked meeting-transcript-studio \
 
 ### 转写音视频
 
-不启动网页时，也可以直接转写文件。以下命令使用仓库内的真实短音频样例：
+不启动网页时，也可以直接转写文件。转写模式必须同时提供 `--input` 和 `--output`，缺少任一参数会报错。以下命令使用仓库内的真实短音频样例：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"

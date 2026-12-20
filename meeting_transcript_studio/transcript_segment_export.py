@@ -11,10 +11,16 @@ from collections.abc import Iterable, Mapping
 def _timestamp(value: object) -> str:
     if not isinstance(value, (int, float)) or isinstance(value, bool):
         raise TypeError(f"无效的片段时间戳：{value!r}")
-    seconds = float(value)
+    try:
+        seconds = float(value)
+    except OverflowError as error:
+        raise ValueError(f"无效的片段时间戳：{value!r}") from error
     if not math.isfinite(seconds) or seconds < 0:
         raise ValueError(f"无效的片段时间戳：{value!r}")
-    milliseconds = round(seconds * 1000)
+    try:
+        milliseconds = round(seconds * 1000)
+    except OverflowError as error:
+        raise ValueError(f"无效的片段时间戳：{value!r}") from error
     hours, remainder = divmod(milliseconds, 3_600_000)
     minutes, remainder = divmod(remainder, 60_000)
     whole_seconds, milliseconds = divmod(remainder, 1000)
