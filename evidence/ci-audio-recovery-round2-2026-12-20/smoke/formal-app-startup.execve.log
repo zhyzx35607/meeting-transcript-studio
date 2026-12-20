@@ -1,0 +1,1 @@
+3612897 execve("/tmp/ci-audio-recovery-round2-2026-12-20/venv/bin/meeting-transcript-studio", ["/tmp/ci-audio-recovery-round2-2026-12-20/venv/bin/meeting-transcript-studio", "--host", "127.0.0.1", "--port", "49669"], 0x275d76c0 /* 67 vars */) = 0

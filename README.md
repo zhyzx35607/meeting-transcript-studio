@@ -28,7 +28,7 @@ uv sync --locked
 uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 ```
 
-浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。需要试听或导出音频摘录时，还要在本机安装 `ffmpeg` 和 `ffprobe`。
+浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`；请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中（它们不是 Python 依赖）。仅导入 SRT 或 WebVTT 字幕不需要这两个工具。
 
 ## 一键示例
 
@@ -238,7 +238,7 @@ uv run --locked python scripts/smoke_transcript_filtered_export.py
 通过：无匹配关键词、无匹配时间范围及缺失/非法/负数/无穷/逆序范围提示均符合预期。
 ```
 
-CI 的实际工作流差异在 `.github/workflows/ci.yml`：依赖安装从 `uv sync --locked` 改为 `uv sync --locked --extra browser-smoke`，单元检查后新增 `uv run --locked playwright install --with-deps chromium` 和 `uv run --locked python scripts/smoke_transcript_filtered_export.py`；冒烟步骤没有 `continue-on-error`。因此脚本任何断言失败都会以非零状态退出并阻断该 CI job，而不是只记录警告。旧的 `scripts/smoke_speaker_transcript_export.py` 仍可用于兼容性的窄覆盖检查。
+与本功能相关的 CI 冒烟步骤见 `.github/workflows/ci.yml`：工作流安装 `browser-smoke` 依赖和 Chromium，并运行 `scripts/smoke_transcript_filtered_export.py`；该步骤没有 `continue-on-error`，因此断言失败会以非零状态退出并阻断 CI job，而不是只记录警告。旧的 `scripts/smoke_speaker_transcript_export.py` 仍可用于兼容性的窄覆盖检查。
 
 ### 会议详情、转写与发言统计入口恢复冒烟
 
@@ -588,7 +588,7 @@ uv run --locked python scripts/smoke_transcript_search.py --asr
 python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
-GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上执行 `uv sync --locked --extra browser-smoke`、Ruff 和 pytest，然后安装 Chromium 系统依赖并运行 `scripts/smoke_transcript_filtered_export.py`；作业超时为 10 分钟，识别测试环境设为英语 `tiny.en`。uv 下载缓存由 Actions 缓存复用。
+GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium，运行 Ruff、pytest、转写筛选导出/发言人筛选导出/行动项三个浏览器冒烟，再安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；作业超时为 10 分钟，uv 下载缓存由 Actions 缓存复用。音频摘录冒烟的证据目录会作为 Actions 工件上传，即使作业失败也会尝试上传。
 
 要从干净的临时环境冷启动并复制 CI 检查，可在项目根目录用 Bash 执行：
 
@@ -601,20 +601,38 @@ export UV_HTTP_RETRIES=10
 export MTS_MODEL_CACHE="$CI_TMPDIR/models"
 export MTS_LANGUAGE=en
 export MTS_MODEL=tiny.en
+export MTS_REQUIRE_BROWSER_SMOKE=1
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+export TMPDIR="$CI_TMPDIR"
 
 uv sync --locked --extra browser-smoke
+uv run --locked playwright install --with-deps chromium
 uv run --locked ruff check . && uv run --locked pytest -q
 uv run --locked python scripts/smoke_transcript_filtered_export.py
+uv run --locked python scripts/smoke_meeting_speaker_filter_export.py
+uv run --locked python scripts/smoke_meeting_action_items.py
+sudo apt-get update
+sudo apt-get install --no-install-recommends -y ffmpeg
+command -v ffmpeg
+command -v ffprobe
+test -x "$(command -v ffmpeg)"
+test -x "$(command -v ffprobe)"
+ffmpeg -version && ffprobe -version
+ffmpeg -version | grep -Eq '^ffmpeg version [0-9]+(\.[0-9]+)*([-.][^ ]+)? '
+ffprobe -version | grep -Eq '^ffprobe version [0-9]+(\.[0-9]+)*([-.][^ ]+)? '
+uv run --locked python scripts/smoke_meeting_audio_excerpt.py
 ```
 
-如遇裸 `pytest -q` 因系统 Python 启动器失效而无法启动，请不要改动或跳过测试，改用上方锁定环境中的 `uv run --locked pytest -q`。恢复后可复制运行完整 CI 检查：
+以上系统依赖安装命令适用于 Ubuntu；其他系统请先安装可在 `PATH` 中运行的 `ffmpeg` 和 `ffprobe`。若只需运行 Ruff 与单元测试（不包括完整 CI 的浏览器及媒体冒烟），可执行：
 
 ```bash
-uv sync --locked && uv run --locked ruff check . && uv run --locked pytest -q
+uv sync --locked --extra browser-smoke
+uv run --locked ruff check . && uv run --locked pytest -q
 ```
 
-如需验证离线转写数据的浏览器持久化恢复，可单独运行恢复冒烟。它复用已安装的 Chromium，使用脱敏预置转写，不下载或运行语音识别模型，也不会改动现有会议数据。证据包（差异、服务日志、截图、错误检查结果和 Markdown 导出）保存在 `$TMPDIR`：
+若裸 `pytest -q` 因系统 Python 启动器失效而无法启动，请不要改动或跳过测试，改用锁定环境中的 `uv run --locked pytest -q`。本地运行不会上传 Actions 工件；音频冒烟的证据保留在脚本输出的临时目录中。
+
+如需验证离线转写数据的浏览器持久化恢复，可使用 Python 3.11 或更新版本单独运行恢复冒烟。它复用已安装的 Chromium，使用脱敏预置转写，不下载或运行语音识别模型，也不会改动现有会议数据。证据包（差异、服务日志、截图、错误检查结果和 Markdown 导出）保存在 `$TMPDIR`：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
