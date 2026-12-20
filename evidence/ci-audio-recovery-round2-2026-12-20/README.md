@@ -4,7 +4,7 @@
 
 - 原运行：GitHub Actions `CI` #213，run ID `50534371129`；完整 `head_sha`：`ffd028cbb61d99e06e3e291b45eae08529c75129`。
 - Job：`test`，job ID `155927795086`。第 9 步 `Run ffmpeg -version && ffprobe -version` 失败；GitHub 可见 annotation 原文为 `Process completed with exit code 127.`。
-- **原步骤的 stderr、底层异常原文和完整日志未能取得。** 本轮未认证的 GitHub API 日志端点返回 HTTP 403（共享 IP API rate limit）；`gh auth status` 显示未登录，匿名 Actions 页面只显示上述 annotation。因此不能确认是 `ffmpeg` 还是 `ffprobe` 缺失，也不把本地模拟的 `command not found` 当作原始异常。该项是明确的证据阻塞。
+- **原步骤的 stderr、底层异常原文和完整日志未能取得。** 复核 GitHub Actions 日志下载端点返回 HTTP 403，响应为 `Must have admin rights to Repository.`；`gh auth status` 显示未登录，匿名 Actions 页面只显示上述 annotation。因此不能确认是 `ffmpeg` 还是 `ffprobe` 缺失，也不把本地模拟的 `command not found` 当作原始异常。该项是明确的证据阻塞。
 
 ## FFmpeg 修复范围与复验结论
 
@@ -40,6 +40,8 @@
 - 对证据文本做邮箱和北美电话号码模式检查，均无命中。未发现凭证、真实个人联系方式或需要脱敏的个人信息；报告中的音频、会议和发言人均为本地合成冒烟数据。
 
 官方已有成功基线：CI run #219，run ID `50566778961`，触发方式 `pull_request`，PR #110，关联完整 head SHA `e8fb7ee83ded8f89f542e2bd154e1e40878309d5`；run 状态 `Success`，唯一 workflow job `test` 于 2026-12-20 成功。Actions 同时显示两个非阻断 warning：Node.js 20 弃用提示，以及 `Post Run actions/checkout@v4` 中 `/usr/bin/git` exit 128；它们未使 `test` job 或 run 失败。该官方记录是证据，不应与本地 9 条命令混称为同一运行。
+
+当前 HEAD 的官方成功记录：CI run #220，run ID `50570864025`，事件 `pull_request`，PR #110，完整 `head_sha` `a3b12971369c93820617ba68fb67cfcdbb8d6f7a`。GitHub Actions API 记录 run 与唯一必需 job `test` 均为 `completed` / `success`；job 的全部 13 个编号步骤（包括依赖安装、Ruff/pytest、三个既有冒烟、FFmpeg 安装与校验、音频摘录冒烟、工件上传）均为 `completed` / `success`。该 run 与本地九条命令日志分别记录远端和本地验证，不混为一谈。
 
 ## 正式应用音频上传与下载冒烟
 
