@@ -62,6 +62,23 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 
 起止时间缺失、非法、负数、无穷或逆序时，时间范围筛选暂不生效并显示提示。没有符合条件的片段时不会下载文件。时间范围导出只生成 TXT 文字稿，不会修改源录音，也不会剪切音频。
 
+### 点击时间戳回听原录音
+
+会议详情页载入已有转录和源录音后，点击任意转录片段的时间戳即可从该片段的原始开始时间定位并播放录音。播放器上方会显示当前试听时间、发言人和对应文字；即使按发言人或关键词筛选，时间戳仍使用原录音的绝对时间，不会按筛选结果重新计时。录音无法加载或浏览器阻止播放时，页面会显示可理解的错误提示。此操作只读取录音，不会改动录音文件，也不影响现有音频下载和转录导出。
+
+可用仓库内的短 WAV 和预置转录复验完整流程。此冒烟通过已有会议读取入口加载转录，再由真实 Chromium 点击开场、中段及筛选后的片段；它不运行或下载语音识别模型，也不会访问外部网络。截图、播放器状态、`/api/audio` 响应和录音 SHA-256 核验结果会写入 `$TMPDIR/transcript-timestamp-listening-smoke-*`：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-smoke-venv"
+export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_transcript_timestamp_listening.py
+```
+
+测试确认每次点击后播放器定位到转录片段记录的原始时间并开始播放；筛选后的片段也按同一绝对时间定位。脚本结束后会停止本地服务并清理临时会议数据，保留证据目录供检查。
+
 ## 快速上手
 
 1. 启动工作台后选择或拖放音视频文件，等待本地转写完成，也可以导入已有的 SRT 或 WebVTT 字幕。

@@ -204,6 +204,7 @@ let saveQueue = Promise.resolve();
 let savedTranscriptRevision = 0;
 let uploadRevision = 0;
 let mediaRevision = 0;
+let pendingSeekCleanup = null;
 let transcriptionAbort = null;
 let audioAvailable = false;
 let quoteRequestRevision = 0;
@@ -322,6 +323,7 @@ async function loadFile(file) {
   chaptersDirty = false;
   renderChapterMarkers();
   renderTopicChapters();
+  cancelPendingSeek();
   mediaRevision += 1;
   invalidateQuotePreview();
   activePlaybackRow?.classList.remove('is-playing');
@@ -3886,20 +3888,61 @@ function navigateSegment(offset) {
 function seekTo(seconds) {
   const target = Number(seconds);
   if (!Number.isFinite(target) || !activePlayer.src) return false;
+  cancelPendingSeek();
   const player = activePlayer;
   const revision = mediaRevision;
-  const seekAndPlay = () => {
-    if (revision !== mediaRevision || player !== activePlayer || !player.src) return;
+  const isCurrentSeek = () => revision === mediaRevision && player === activePlayer && Boolean(player.src);
+  let settled = false;
+  const cleanup = () => {
+    if (settled) return;
+    settled = true;
+    player.removeEventListener('loadedmetadata', seek);
+    player.removeEventListener('error', fail);
+    if (pendingSeekCleanup === cleanup) pendingSeekCleanup = null;
+  };
+  const seek = () => {
+    if (!isCurrentSeek()) {
+      cleanup();
+      return;
+    }
+    cleanup();
     try {
       player.currentTime = target;
-      player.play().catch(() => {});
     } catch {
       setStatus('录音尚未准备好，请稍后再试。', true);
     }
   };
-  if (player.readyState >= 1) seekAndPlay();
-  else player.addEventListener('loadedmetadata', seekAndPlay, { once: true });
+  const fail = () => {
+    const isCurrent = isCurrentSeek();
+    cleanup();
+    if (isCurrent) setStatus('录音加载失败，无法定位播放，请检查录音文件后重试。', true);
+  };
+  try {
+    if (player.readyState >= 1) seek();
+    else {
+      pendingSeekCleanup = cleanup;
+      player.addEventListener('loadedmetadata', seek, { once: true });
+      player.addEventListener('error', fail, { once: true });
+      if (player.error) fail();
+    }
+    player.play().catch((error) => {
+      if (!isCurrentSeek() || error?.name === 'AbortError') return;
+      cancelPendingSeek();
+      const message = error?.name === 'NotAllowedError'
+        ? '浏览器阻止了录音播放，请先手动播放后重试。'
+        : '录音无法播放，请检查文件格式或浏览器支持。';
+      setStatus(message, true);
+    });
+  } catch {
+    cancelPendingSeek();
+    setStatus('录音尚未准备好，请稍后再试。', true);
+  }
   return true;
+}
+
+function cancelPendingSeek() {
+  pendingSeekCleanup?.();
+  pendingSeekCleanup = null;
 }
 
 previewButton.addEventListener('click', previewReplacements);
@@ -4306,6 +4349,7 @@ async function selectMeetingForSearch(meetingId) {
   invalidateFollowUpDraft();
   meetingSelectionPending = true;
   invalidateReplacementPreview();
+  cancelPendingSeek();
   mediaRevision += 1;
   activePlayer?.pause();
   clearPlaybackLocation();
@@ -4383,6 +4427,7 @@ async function restoreTranscript() {
 }
 
 function restoreSavedPlayer(meetingName) {
+  cancelPendingSeek();
   mediaRevision += 1;
   invalidateQuotePreview();
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
@@ -4400,6 +4445,7 @@ function restoreSavedPlayer(meetingName) {
 }
 
 function clearSavedPlayer() {
+  cancelPendingSeek();
   mediaRevision += 1;
   invalidateQuotePreview();
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);

@@ -222,6 +222,110 @@ def test_clicking_speaker_stat_seeks_to_first_matching_segment(tmp_path: Path) -
             browser.close()
 
 
+def test_timestamp_click_starts_play_before_metadata_is_ready(tmp_path: Path) -> None:
+    playwright = _load_playwright()
+    with (
+        _run_real_app(tmp_path / "meeting-data") as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+            page.evaluate("""() => {
+                const player = document.querySelector('#audio-player');
+                window.timestampPlayCalls = [];
+                window.timestampMetadataReady = false;
+                Object.defineProperty(player, 'readyState', {
+                    configurable: true,
+                    get: () => 0,
+                });
+                player.play = () => {
+                    window.timestampPlayCalls.push(!window.timestampMetadataReady);
+                    return Promise.resolve();
+                };
+            }""")
+
+            page.locator('#segment-list .segment[data-index="1"] .segment-time').click()
+            assert page.evaluate("window.timestampPlayCalls") == [True]
+            page.evaluate("""() => {
+                window.timestampMetadataReady = true;
+                document.querySelector('#audio-player').dispatchEvent(new Event('loadedmetadata'));
+            }""")
+            page.wait_for_function(
+                "Math.abs(document.querySelector('#audio-player').currentTime - 1) < 0.25"
+            )
+        finally:
+            browser.close()
+
+
+def test_timestamp_click_reports_media_error_and_cleans_pending_seek(tmp_path: Path) -> None:
+    playwright = _load_playwright()
+    with (
+        _run_real_app(tmp_path / "meeting-data") as base_url,
+        playwright.sync_playwright() as runtime,
+    ):
+        browser = _launch_browser(playwright, runtime)
+        try:
+            page = browser.new_page()
+            page.goto(base_url)
+            page.locator("#segment-list .segment").first.wait_for()
+            page.evaluate("""() => {
+                const player = document.querySelector('#audio-player');
+                const addEventListener = player.addEventListener.bind(player);
+                const removeEventListener = player.removeEventListener.bind(player);
+                window.timestampSeekListeners = {
+                    loadedmetadata: new Set(),
+                    error: new Set(),
+                };
+                Object.defineProperty(player, 'readyState', {
+                    configurable: true,
+                    get: () => 0,
+                });
+                player.addEventListener = (type, listener, options) => {
+                    if (type in window.timestampSeekListeners) {
+                        window.timestampSeekListeners[type].add(listener);
+                    }
+                    return addEventListener(type, listener, options);
+                };
+                player.removeEventListener = (type, listener, options) => {
+                    if (type in window.timestampSeekListeners) {
+                        window.timestampSeekListeners[type].delete(listener);
+                    }
+                    return removeEventListener(type, listener, options);
+                };
+                player.play = () => Promise.resolve();
+            }""")
+
+            page.locator('#segment-list .segment[data-index="1"] .segment-time').click()
+            assert page.evaluate(
+                "Object.fromEntries(Object.entries(window.timestampSeekListeners).map(([key, listeners]) => [key, listeners.size]))"
+            ) == {"loadedmetadata": 1, "error": 1}
+            page.evaluate("document.querySelector('#audio-player').dispatchEvent(new Event('error'))")
+            assert "录音加载失败，无法定位播放" in page.locator("#status").inner_text()
+            assert page.evaluate(
+                "Object.fromEntries(Object.entries(window.timestampSeekListeners).map(([key, listeners]) => [key, listeners.size]))"
+            ) == {"loadedmetadata": 0, "error": 0}
+
+            page.evaluate("""() => {
+                const player = document.querySelector('#audio-player');
+                Object.defineProperty(player, 'readyState', {
+                    configurable: true,
+                    get: () => 1,
+                });
+            }""")
+            page.locator('#segment-list .segment[data-index="2"] .segment-time').click()
+            page.wait_for_function(
+                "Math.abs(document.querySelector('#audio-player').currentTime - 4) < 0.25"
+            )
+            assert page.evaluate(
+                "Object.fromEntries(Object.entries(window.timestampSeekListeners).map(([key, listeners]) => [key, listeners.size]))"
+            ) == {"loadedmetadata": 0, "error": 0}
+        finally:
+            browser.close()
+
+
 def test_segment_loop_wraps_at_boundary_and_resets_after_refresh(tmp_path: Path) -> None:
     playwright = _load_playwright()
     with (
