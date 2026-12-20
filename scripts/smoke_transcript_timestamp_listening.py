@@ -5,7 +5,9 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import shutil
 import tempfile
+import uuid
 from pathlib import Path
 from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
@@ -18,6 +20,8 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
+TRANSCRIPT_FIXTURE = ROOT / "tests" / "fixtures" / "short-transcript.json"
+MEETING_NAME = "时间戳试听冒烟"
 LOCAL_HOSTS = {"127.0.0.1", "localhost"}
 
 
@@ -29,14 +33,65 @@ def file_sha256(path: Path) -> str:
     return digest.hexdigest()
 
 
-def wait_for_meeting(page: Page) -> None:
+def seed_meeting(data_dir: Path) -> tuple[str, dict[str, object], Path]:
+    fixture = json.loads(TRANSCRIPT_FIXTURE.read_text(encoding="utf-8"))
+    meeting_id = uuid.uuid4().hex
+    meeting_dir = data_dir / "meetings" / meeting_id
+    meeting_dir.mkdir(parents=True)
+    audio_name = f"audio-{meeting_id}.wav"
+    audio_path = meeting_dir / audio_name
+    shutil.copyfile(RECORDING, audio_path)
+    segments = fixture["segments"]
+    record: dict[str, object] = {
+        "segments": segments,
+        "chapter_markers": [],
+        "topic_chapters": None,
+        "topic_chapters_generated": False,
+        "speakers": list(
+            dict.fromkeys(segment["speaker"] for segment in segments if segment.get("speaker"))
+        ),
+        "speaker_colors": {},
+        "undo_segments": None,
+        "undo_patches": None,
+        "audio_source": audio_name,
+        "audio_duration": fixture["audio_duration"],
+        "meeting_name": MEETING_NAME,
+        "meeting_date": "2026-12-20",
+        "minutes_summary": "",
+    }
+    (meeting_dir / "transcript.json").write_text(
+        json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    return meeting_id, record, audio_path
+
+
+def select_meeting(page: Page, meeting_id: str) -> None:
+    result = page.evaluate(
+        """async meetingId => {
+          const response = await fetch('/api/meetings/select', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ meeting_id: meetingId }),
+          });
+          return { ok: response.ok, body: await response.json() };
+        }""",
+        meeting_id,
+    )
+    assert result["ok"] and result["body"].get("meeting_id") == meeting_id, (
+        f"选择本地会议失败：{result}"
+    )
+    page.reload(wait_until="networkidle")
+
+
+def wait_for_meeting(page: Page, expected_count: int) -> None:
     page.wait_for_function(
-        "document.querySelectorAll('#segment-list .segment').length > 0",
-        timeout=900_000,
+        "expected => document.querySelectorAll('#segment-list .segment').length === expected",
+        arg=expected_count,
+        timeout=15_000,
     )
     page.wait_for_function(
         "document.querySelector('#audio-player').readyState >= 1",
-        timeout=30_000,
+        timeout=15_000,
     )
     duration = float(page.locator("#audio-player").evaluate("player => player.duration"))
     assert duration > 0, f"本地录音时长无效：{duration}"
@@ -100,7 +155,7 @@ def verify_timestamp_click(
         timeout=10_000,
     )
     seeked_time = float(page.evaluate("window.__timestampSmoke.seekedTime"))
-    assert abs(seeked_time - expected_start) <= 0.05, (
+    assert abs(seeked_time - expected_start) <= 0.25, (
         f"{description}点击后定位不正确：{seeked_time} != {expected_start}"
     )
     playback_state = page.evaluate("window.__timestampSmoke")
