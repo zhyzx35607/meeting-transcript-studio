@@ -309,14 +309,22 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
                     })"""
                 )
 
-            def seek_time_after_click(button) -> float:
+            def seek_time_after_click(button, expected_time: float) -> float:
                 page.evaluate(
-                    """() => {
+                    """expectedTime => {
                         const player = document.querySelector('#audio-player');
                         window.segmentLoopSeekTime = new Promise(resolve => {
-                            player.addEventListener('seeked', () => resolve(player.currentTime), { once: true });
+                            const onSeeked = () => {
+                                if (Math.abs(player.currentTime - expectedTime) > 0.25) {
+                                    return;
+                                }
+                                player.removeEventListener('seeked', onSeeked);
+                                resolve(player.currentTime);
+                            };
+                            player.addEventListener('seeked', onSeeked);
                         });
-                    }"""
+                    }""",
+                    expected_time,
                 )
                 button.click()
                 return page.evaluate("() => window.segmentLoopSeekTime")
@@ -324,7 +332,7 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
             first_loop.click()
             assert first_loop.get_attribute("aria-pressed") == "true"
 
-            third_loop_seek_time = seek_time_after_click(third_loop)
+            third_loop_seek_time = seek_time_after_click(third_loop, 4.0)
             state = loop_state()
             assert state["buttons"][0] == "false"
             assert state["buttons"][2] == "true"
@@ -332,7 +340,7 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
             third_loop_status = state["status"]
             assert third_loop_seek_time == pytest.approx(4.0, abs=0.25)
 
-            previous_seek_time = seek_time_after_click(page.locator("#previous-segment"))
+            previous_seek_time = seek_time_after_click(page.locator("#previous-segment"), 1.0)
             state = loop_state()
             assert state["toggle"] == "true"
             assert state["buttons"][2] == "false"
@@ -340,7 +348,7 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
             assert state["status"] != third_loop_status
             assert previous_seek_time == pytest.approx(1.0, abs=0.25)
 
-            next_seek_time = seek_time_after_click(page.locator("#next-segment"))
+            next_seek_time = seek_time_after_click(page.locator("#next-segment"), 4.0)
             state = loop_state()
             assert state["toggle"] == "true"
             assert state["buttons"][2] == "true"
