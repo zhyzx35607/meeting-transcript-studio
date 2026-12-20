@@ -28,7 +28,7 @@ uv sync --locked
 uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 ```
 
-浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。需要试听或导出音频摘录时，还要在本机安装 `ffmpeg` 和 `ffprobe`，并确保这两个命令都在运行工作台进程的 `PATH` 中（它们是本机媒体工具，不是 Python 依赖）。
+浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`；请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中（它们不是 Python 依赖）。仅导入 SRT 或 WebVTT 字幕不需要这两个工具。
 
 ## 一键示例
 
@@ -632,7 +632,7 @@ uv run --locked ruff check . && uv run --locked pytest -q
 
 若裸 `pytest -q` 因系统 Python 启动器失效而无法启动，请不要改动或跳过测试，改用锁定环境中的 `uv run --locked pytest -q`。本地运行不会上传 Actions 工件；音频冒烟的证据保留在脚本输出的临时目录中。
 
-如需验证离线转写数据的浏览器持久化恢复，可单独运行恢复冒烟。它复用已安装的 Chromium，使用脱敏预置转写，不下载或运行语音识别模型，也不会改动现有会议数据。证据包（差异、服务日志、截图、错误检查结果和 Markdown 导出）保存在 `$TMPDIR`：
+如需验证离线转写数据的浏览器持久化恢复，可使用 Python 3.11 或更新版本单独运行恢复冒烟。它复用已安装的 Chromium，使用脱敏预置转写，不下载或运行语音识别模型，也不会改动现有会议数据。证据包（差异、服务日志、截图、错误检查结果和 Markdown 导出）保存在 `$TMPDIR`：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
