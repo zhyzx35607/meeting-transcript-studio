@@ -1,0 +1,34 @@
+{
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 1.0,
+      "text": "这是一个没有源录音的字幕会议。",
+      "speaker": null
+    },
+    {
+      "start": 1.2,
+      "end": 2.0,
+      "text": "应显示无法试听与下载的提示。",
+      "speaker": null
+    }
+  ],
+  "chapter_markers": [],
+  "speakers": [],
+  "speaker_colors": {},
+  "undo_segments": null,
+  "undo_patches": null,
+  "audio_source": null,
+  "audio_duration": null,
+  "meeting_name": "subtitle-meeting-without-audio.vtt",
+  "meeting_date": "2026-12-20",
+  "minutes_summary": "",
+  "topic_chapters": [
+    {
+      "title": "这是一个没有源录音的字幕会议",
+      "start": 0.0,
+      "end": 2.0
+    }
+  ],
+  "topic_chapters_generated": true
+}

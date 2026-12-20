@@ -1,0 +1,2 @@
+evidence_dir=/data/factory-workspaces/auto-20261220-meeting-ruff-pytest-head-repair/evidence/ci-ruff-pytest-head-repair-round2-2026-12-20
+runner_temp=/tmp/ci-ruff-pytest-head-repair-round2-2026-12-20

@@ -1,0 +1,60 @@
+{
+  "segments": [
+    {
+      "start": 2,
+      "end": 2.8,
+      "text": "确认本周发布计划。",
+      "speaker": "甲",
+      "translation": "",
+      "translation_language": ""
+    },
+    {
+      "start": 4,
+      "end": 4.8,
+      "text": "研发团队完成测试。",
+      "speaker": "乙",
+      "translation": "",
+      "translation_language": ""
+    },
+    {
+      "start": 6,
+      "end": 6.8,
+      "text": "下周同步最终结果。",
+      "speaker": "丙",
+      "translation": "",
+      "translation_language": ""
+    }
+  ],
+  "chapter_markers": [
+    {
+      "id": "a72f33159af84be784bee8d8c214409e",
+      "title": "导出前已有章节书签",
+      "time": 4.0
+    }
+  ],
+  "speakers": [
+    "甲",
+    "乙",
+    "丙"
+  ],
+  "speaker_colors": {
+    "甲": "#C96F57",
+    "乙": "#4F7C91",
+    "丙": "#8B6EAD"
+  },
+  "undo_segments": null,
+  "undo_patches": null,
+  "audio_source": "audio-080bbe7ff90a46ec8b76e844f3ce0bd7.wav",
+  "audio_duration": 10.0,
+  "meeting_name": "uploaded-tone-recording.wav",
+  "meeting_date": "2026-12-20",
+  "minutes_summary": "",
+  "topic_chapters": [
+    {
+      "title": "确认本周发布计划",
+      "start": 2.0,
+      "end": 6.8
+    }
+  ],
+  "topic_chapters_generated": true
+}

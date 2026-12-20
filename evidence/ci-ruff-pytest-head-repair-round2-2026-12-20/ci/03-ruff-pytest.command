@@ -1,0 +1,1 @@
+UV_PROJECT_ENVIRONMENT=/tmp/ci-ruff-pytest-head-repair-round2-2026-12-20/venv MTS_MODEL_CACHE=/tmp/ci-ruff-pytest-head-repair-round2-2026-12-20/meeting-transcript-studio/models MTS_LANGUAGE=en MTS_MODEL=tiny.en MTS_REQUIRE_BROWSER_SMOKE=1 uv run --locked ruff check . && uv run --locked pytest -q

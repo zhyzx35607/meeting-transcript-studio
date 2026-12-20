@@ -1,0 +1,77 @@
+{
+  "source_file": "/tmp/ci-ruff-pytest-head-repair-round2-2026-12-20/meeting-audio-excerpt-smoke-20261220T084133Z-815657/uploaded-tone-recording.wav",
+  "excerpt_file": "/tmp/ci-ruff-pytest-head-repair-round2-2026-12-20/meeting-audio-excerpt-smoke-20261220T084133Z-815657/downloads/continuous-range.wav",
+  "boundary_validation": {
+    "expected_start_seconds": 2.0,
+    "expected_end_seconds": 6.8,
+    "expected_duration_seconds": 4.8,
+    "source_duration_seconds": 10.0,
+    "actual_duration_seconds": 4.8,
+    "ffprobe_duration_seconds": 4.8,
+    "source_sample_count": 160000,
+    "expected_sample_count": 76800,
+    "actual_sample_count": 76800,
+    "excerpt_to_source_sample_ratio": 0.48,
+    "first_300ms": {
+      "expected_source_position_seconds": 2.0,
+      "expected_frequency_hz": 440,
+      "measured_frequency_hz": 440.0,
+      "correlation_with_source": 1.0
+    },
+    "last_300ms": {
+      "expected_source_position_seconds": 6.5,
+      "expected_frequency_hz": 880,
+      "measured_frequency_hz": 880.0,
+      "correlation_with_source": 1.0
+    },
+    "checks": {
+      "sample_rate_matches_source": true,
+      "sample_count_matches_selected_range": true,
+      "audio_samples_match_exact_source_slice": true,
+      "excerpt_is_shorter_than_full_recording": true,
+      "duration_matches_selected_range": true,
+      "ffprobe_duration_matches_selected_range": true,
+      "first_boundary_matches_source": true,
+      "last_boundary_matches_source": true
+    },
+    "audio_stream": {
+      "index": 0,
+      "codec_name": "pcm_s16le",
+      "codec_long_name": "PCM signed 16-bit little-endian",
+      "codec_type": "audio",
+      "codec_tag_string": "[1][0][0][0]",
+      "codec_tag": "0x0001",
+      "sample_fmt": "s16",
+      "sample_rate": "16000",
+      "channels": 1,
+      "bits_per_sample": 16,
+      "initial_padding": 0,
+      "r_frame_rate": "0/0",
+      "avg_frame_rate": "0/0",
+      "time_base": "1/16000",
+      "duration_ts": 76800,
+      "duration": "4.800000",
+      "bit_rate": "256000",
+      "disposition": {
+        "default": 0,
+        "dub": 0,
+        "original": 0,
+        "comment": 0,
+        "lyrics": 0,
+        "karaoke": 0,
+        "forced": 0,
+        "hearing_impaired": 0,
+        "visual_impaired": 0,
+        "clean_effects": 0,
+        "attached_pic": 0,
+        "timed_thumbnails": 0,
+        "non_diegetic": 0,
+        "captions": 0,
+        "descriptions": 0,
+        "metadata": 0,
+        "dependent": 0,
+        "still_image": 0
+      }
+    }
+  }
+}
