@@ -641,7 +641,7 @@ uv run --locked python scripts/smoke_transcript_search.py --asr
 python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
-GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium，运行 Ruff、pytest、转写筛选导出/发言人筛选导出/行动项三个浏览器冒烟，再安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；作业超时为 10 分钟，uv 下载缓存由 Actions 缓存复用。音频摘录冒烟的证据目录会作为 Actions 工件上传，即使作业失败也会尝试上传。
+GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium，运行 Ruff、pytest、真实转写片段搜索与选中导出冒烟，以及筛选导出、发言人筛选导出和行动项三个浏览器冒烟；随后安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；作业超时为 10 分钟，uv 下载缓存由 Actions 缓存复用。音频摘录冒烟的证据目录会作为 Actions 工件上传，即使作业失败也会尝试上传。
 
 要从干净的临时环境冷启动并复制 CI 检查，可在项目根目录用 Bash 执行：
 
@@ -661,6 +661,7 @@ export TMPDIR="$CI_TMPDIR"
 uv sync --locked --extra browser-smoke
 uv run --locked playwright install --with-deps chromium
 uv run --locked ruff check . && uv run --locked pytest -q
+uv run --locked python scripts/smoke_transcript_segment_export.py
 uv run --locked python scripts/smoke_transcript_filtered_export.py
 uv run --locked python scripts/smoke_meeting_speaker_filter_export.py
 uv run --locked python scripts/smoke_meeting_action_items.py
