@@ -41,7 +41,9 @@
 
 官方已有成功基线：CI run #219，run ID `50566778961`，触发方式 `pull_request`，PR #110，关联完整 head SHA `e8fb7ee83ded8f89f542e2bd154e1e40878309d5`；run 状态 `Success`，唯一 workflow job `test` 于 2026-12-20 成功。Actions 同时显示两个非阻断 warning：Node.js 20 弃用提示，以及 `Post Run actions/checkout@v4` 中 `/usr/bin/git` exit 128；它们未使 `test` job 或 run 失败。该官方记录是证据，不应与本地 9 条命令混称为同一运行。
 
-当前 HEAD 的官方成功记录：CI run #220，run ID `50570864025`，事件 `pull_request`，PR #110，完整 `head_sha` `a3b12971369c93820617ba68fb67cfcdbb8d6f7a`。GitHub Actions API 记录 run 与唯一必需 job `test` 均为 `completed` / `success`；job 的全部 13 个编号步骤（包括依赖安装、Ruff/pytest、三个既有冒烟、FFmpeg 安装与校验、音频摘录冒烟、工件上传）均为 `completed` / `success`。该 run 与本地九条命令日志分别记录远端和本地验证，不混为一谈。
+提交 `a3b12971369c93820617ba68fb67cfcdbb8d6f7a` 的官方成功记录：CI run #220，run ID `50570864025`，事件 `pull_request`，PR #110。GitHub Actions API 记录 run 与唯一必需 job `test` 均为 `completed` / `success`；job 的全部 13 个编号步骤（包括依赖安装、Ruff/pytest、三个既有冒烟、FFmpeg 安装与校验、音频摘录冒烟、工件上传）均为 `completed` / `success`。该 run 与本地九条命令日志分别记录远端和本地验证，不混为一谈。
+
+后续补证提交 `3ae44b20bceaf684ccf2e7e86ad6ca1b772b9f84` 的官方记录：CI run #221，run ID `50571943236`，事件 `pull_request`，完整 `head_sha` 与该提交一致；唯一必需 job `test` 已成功（2m15s），官方运行摘要显示该 run 为 `Success`。该成功记录发生在本补充说明提交之前，不将其冒充为后续提交的检查结果。
 
 ## 正式应用音频上传与下载冒烟
 
