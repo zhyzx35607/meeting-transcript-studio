@@ -1,0 +1,4 @@
+POST /api/meetings/select -> HTTP 200
+POST /api/export -> HTTP 200
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="transcript.txt"

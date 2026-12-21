@@ -1,0 +1,114 @@
+diff --git a/meeting_transcript_studio/static/app.js b/meeting_transcript_studio/static/app.js
+index 73fb433..2208f17 100644
+--- a/meeting_transcript_studio/static/app.js
++++ b/meeting_transcript_studio/static/app.js
+@@ -204,6 +204,8 @@ let saveQueue = Promise.resolve();
+ let savedTranscriptRevision = 0;
+ let uploadRevision = 0;
+ let mediaRevision = 0;
++let seekGeneration = 0;
++let pendingSeekCleanup = null;
+ let transcriptionAbort = null;
+ let audioAvailable = false;
+ let quoteRequestRevision = 0;
+@@ -323,6 +325,7 @@ async function loadFile(file) {
+   renderChapterMarkers();
+   renderTopicChapters();
+   mediaRevision += 1;
++  cancelPendingSeek();
+   invalidateQuotePreview();
+   activePlaybackRow?.classList.remove('is-playing');
+   activePlaybackRow = null;
+@@ -3886,22 +3889,64 @@ function navigateSegment(offset) {
+ function seekTo(seconds) {
+   const target = Number(seconds);
+   if (!Number.isFinite(target) || !activePlayer.src) return false;
++  cancelPendingSeek();
+   const player = activePlayer;
++  player.pause();
+   const revision = mediaRevision;
++  const generation = seekGeneration;
++  let loadedMetadataHandler = null;
++  let seekedHandler = null;
++  const isCurrent = () =>
++    revision === mediaRevision
++    && generation === seekGeneration
++    && player === activePlayer
++    && Boolean(player.src);
++  const cleanup = () => {
++    if (loadedMetadataHandler) player.removeEventListener('loadedmetadata', loadedMetadataHandler);
++    if (seekedHandler) player.removeEventListener('seeked', seekedHandler);
++    if (pendingSeekCleanup === cleanup) pendingSeekCleanup = null;
++  };
++  pendingSeekCleanup = cleanup;
++  const playAfterSeek = () => {
++    if (!isCurrent()) {
++      cleanup();
++      return;
++    }
++    cleanup();
++    player.play().catch(() => {});
++  };
+   const seekAndPlay = () => {
+-    if (revision !== mediaRevision || player !== activePlayer || !player.src) return;
++    if (!isCurrent()) {
++      cleanup();
++      return;
++    }
+     try {
++      const alreadyAtTarget = Math.abs(Number(player.currentTime) - target) < 0.001;
++      if (!alreadyAtTarget) {
++        seekedHandler = playAfterSeek;
++        player.addEventListener('seeked', seekedHandler, { once: true });
++      }
+       player.currentTime = target;
+-      player.play().catch(() => {});
++      if (alreadyAtTarget) playAfterSeek();
+     } catch {
+-      setStatus('录音尚未准备好，请稍后再试。', true);
++      cleanup();
++      if (isCurrent()) setStatus('录音尚未准备好，请稍后再试。', true);
+     }
+   };
+   if (player.readyState >= 1) seekAndPlay();
+-  else player.addEventListener('loadedmetadata', seekAndPlay, { once: true });
++  else {
++    loadedMetadataHandler = seekAndPlay;
++    player.addEventListener('loadedmetadata', loadedMetadataHandler, { once: true });
++  }
+   return true;
+ }
+ 
++function cancelPendingSeek() {
++  seekGeneration += 1;
++  pendingSeekCleanup?.();
++  pendingSeekCleanup = null;
++}
++
+ previewButton.addEventListener('click', previewReplacements);
+ applyButton.addEventListener('click', applyReplacements);
+ cancelPreviewButton.addEventListener('click', () => {
+@@ -4307,6 +4352,7 @@ async function selectMeetingForSearch(meetingId) {
+   meetingSelectionPending = true;
+   invalidateReplacementPreview();
+   mediaRevision += 1;
++  cancelPendingSeek();
+   activePlayer?.pause();
+   clearPlaybackLocation();
+   meetingSelectionQueue = meetingSelectionQueue.catch(() => {}).then(async () => {
+@@ -4384,6 +4430,7 @@ async function restoreTranscript() {
+ 
+ function restoreSavedPlayer(meetingName) {
+   mediaRevision += 1;
++  cancelPendingSeek();
+   invalidateQuotePreview();
+   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+   mediaUrl = null;
+@@ -4401,6 +4448,7 @@ function restoreSavedPlayer(meetingName) {
+ 
+ function clearSavedPlayer() {
+   mediaRevision += 1;
++  cancelPendingSeek();
+   invalidateQuotePreview();
+   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
+   mediaUrl = null;

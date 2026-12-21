@@ -30,6 +30,73 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 
 浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`；请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中（它们不是 Python 依赖）。仅导入 SRT 或 WebVTT 字幕不需要这两个工具。
 
+## 样例与复跑速查
+
+### 样例来源
+
+- “一键示例”中的 `meeting.vtt` 是命令现场生成的两段合成 WebVTT 文本，不包含录音，也不调用语音识别，不代表客户会议。
+- `tests/fixtures/short.wav` 是从 OpenAI Whisper 仓库的 `tests/jfk.flac` 转换而来的 11 秒单声道样例，内容为约翰·肯尼迪 1961 年就职演说中的一句话。来源、许可和转换说明见 `tests/fixtures/README.md`。
+- `tests/fixtures/search-and-correction.wav` 是原创英文演示录音，内容为 “The project is called Orion, Orion will launch in April.”；配套的 `search-and-correction-transcript.json` 只用于不调用 ASR 的预置转写和纠词浏览器测试。
+- 其他冒烟脚本使用临时合成或已脱敏的测试数据；仓库不提供真实客户业务会议录音。
+
+### 导出步骤
+
+1. 导入音视频并等待转写完成，或直接导入 SRT/WebVTT；先在“会议记录”中校对文字、时间戳和发言人，并保存修改。
+2. 在“会议记录”的格式菜单选择 Markdown、离线 HTML、纯文本 TXT、字幕 SRT、WebVTT 字幕或 JSON，再点击“导出”；Markdown 也可以直接点击“下载 Markdown”。
+3. 需要会议纪要时，先在“会议纪要”点击“保存纪要”，再点击“导出 PDF”；章节和双语内容分别使用“导出 Markdown”和“导出双语 SRT”。
+4. 关键词、发言人和时间范围筛选后，发言人筛选选择 TXT 或 Markdown 并点击“导出筛选结果”；时间范围入口使用“导出时间范围 TXT”。
+5. 在“会议行动项”核对并保存事项后，可按当前筛选导出 Markdown、CSV 或日历 `.ics`；音频摘录和 WAV 导出仅在会议包含源录音且本机有 `ffmpeg` 时可用。
+
+### 复跑命令
+
+基础检查和测试：
+
+```bash
+uv sync --locked
+uv run --locked ruff check . && uv run --locked pytest -q
+```
+
+无需浏览器或 ASR 模型即可复跑的导出冒烟：
+
+```bash
+uv run --locked python scripts/smoke_transcript_markdown_export.py
+uv run --locked python scripts/smoke_transcript_subtitle_export.py
+uv run --locked python scripts/smoke_meeting_segment_ci_recovery.py
+```
+
+会议片段恢复冒烟会真实启动服务，选择临时预置的合成会议，通过 `/api/export` 下载并校验与 2–5 秒闭区间相交的片段，包括恰好在起点结束或从终点开始的片段。它保留原始时间戳，不裁剪文本或音频，不调用 ASR，并在退出时清理临时文件和服务进程。需要另存真实下载文件和合成源记录用于复核时，可添加 `--artifacts-dir "$TMPDIR/meeting-segment-evidence"`。
+
+复跑 CI 中的浏览器冒烟（Chromium 只需安装一次）：
+
+```bash
+uv sync --locked --extra browser-smoke
+uv run --locked playwright install --with-deps chromium
+uv run --locked python scripts/smoke_transcript_filtered_export.py
+uv run --locked python scripts/smoke_meeting_speaker_filter_export.py
+uv run --locked python scripts/smoke_meeting_action_items.py
+```
+
+CI 还会检查本机媒体工具并执行音频摘录冒烟。先安装包含 `ffprobe` 的 FFmpeg（Ubuntu 可运行 `sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg`，其他平台使用各自的包管理器），再执行：
+
+```bash
+command -v ffmpeg
+command -v ffprobe
+test -x "$(command -v ffmpeg)"
+test -x "$(command -v ffprobe)"
+ffmpeg -version && ffprobe -version
+uv run --locked python scripts/smoke_meeting_audio_excerpt.py
+```
+
+要复跑真实 CLI 转写，可直接使用 `tests/fixtures/short.wav`；首次运行会下载 `tiny.en` 模型，完整命令见“命令行转写”一节：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+MTS_MODEL=tiny.en MTS_LANGUAGE=en \
+  uv run --locked meeting-transcript-studio \
+  --input tests/fixtures/short.wav \
+  --output "$TMPDIR/meeting-transcript-studio-output"
+```
+
 ## 一键示例
 
 以下命令会在 `$TMPDIR` 下创建隔离的虚拟环境、缓存、会议库和示例 WebVTT，然后启动工作台。启动后在页面中选择生成的 `$TMPDIR/meeting-transcript-studio-demo/meeting.vtt` 导入即可。

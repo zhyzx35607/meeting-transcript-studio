@@ -1,0 +1,6 @@
+POST /api/meetings/select -> HTTP 200
+POST /api/export -> HTTP 200
+Content-Type: text/plain; charset=utf-8
+Content-Disposition: attachment; filename="transcript.txt"
+[通过] 真实会议上下文、闭区间时间筛选和 TXT 下载正文均正确
+[通过] 服务进程已退出，临时会议和下载文件已清理
