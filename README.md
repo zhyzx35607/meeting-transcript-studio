@@ -480,6 +480,30 @@ uv run --locked python scripts/smoke_meeting_audio_excerpt.py
 uv run --locked pytest -q tests/test_selected_audio_clips.py tests/test_selected_audio_clips_audio.py tests/test_selected_audio_clips_web.py
 ```
 
+#### 片段导出复现与失败恢复
+
+日常使用仍按“安装与启动”一节运行正式工作台。以下脚本通过正式命令行入口启动本地服务和真实 Chromium，在隔离会议库中生成合成音频与人工配套字幕；搜索后按第 3 段、第 1 段的顺序勾选音频摘录，试听并实际下载 M4A 和 Markdown，核对顺序及中间段的排除。这不是上文的连续 WAV 导出，也不运行语音识别或下载浏览器、模型；配套字幕不是 ASR 结果，不能用于识别准确率验收。
+
+工作台的时长探测复用已安装的解码依赖 PyAV，不可用时回退到 `ffprobe`；音频裁剪和编码仍需本机 FFmpeg。此恢复脚本也使用 `ffprobe` 和 FFmpeg 独立核验下载音频。在仓库根目录执行，并复用 `PLAYWRIGHT_BROWSERS_PATH` 指向的已安装 Chromium：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-segment-recovery-venv"
+export UV_CACHE_DIR="$TMPDIR/meeting-segment-recovery-uv-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+ffmpeg -version && ffprobe -version
+uv run --locked python scripts/smoke_meeting_segment_ci_recovery.py
+```
+
+已知失败记录：GitHub Actions run `50675826591`，提交 `964a82be59865fb59098ce90981c47f9917fbe35` 执行 `uv run --locked python scripts/smoke_transcript_segment_export.py` 时，浏览器在 `wait_for_segments` 等待失败；服务日志显示 ASR 结果已消费完成，随后 `probe_duration` 报“无法读取音视频时长，请确认已安装 FFmpeg 并检查文件。”。新记录尚未保存，也未操作搜索或导出，不能据此判定这些功能回归。该提交的工作流先执行真实转写、后安装 FFmpeg，只是依赖顺序的排查线索；现有证据不足以断言 `ffprobe` 确实缺失。
+
+恢复时按以下顺序排查，不要跳过失败检查：
+
+1. 保留脚本打印的 `$TMPDIR` 证据目录，查看 `report.json`、`browser-diagnostics.json`、`server.log` 和已生成的截图；实际下载保存在 `downloads/`，先区分服务、页面操作与下载错误。
+2. 在启动工作台的同一环境运行 `command -v ffmpeg`、`command -v ffprobe` 及两者的 `-version`；确认媒体工具可执行后再启动服务。依赖安装必须早于任何会探测音频或运行真实转写的检查；工具正常时继续核对源文件是否完整、可读取。
+3. 重跑上面的恢复脚本，核对 M4A、Markdown 与运行证据。若需验证真实语音识别，另按“命令行转写”的模型路径执行；无模型恢复脚本通过不能代替该验证，也不能代替同一提交 SHA 的远端 CI 结果。
+
 ## 命令行转写
 
 不启动网页时，也可以直接转写文件。以下命令使用仓库内的真实短音频样例：

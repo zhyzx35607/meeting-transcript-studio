@@ -121,7 +121,21 @@ def _format_time(seconds: float) -> str:
 
 
 def probe_duration(audio_path: Path) -> float:
-    """Return the media duration in seconds using ffprobe."""
+    """Return media duration using bundled PyAV, falling back to ffprobe."""
+    try:
+        import av
+    except ImportError:
+        pass
+    else:
+        try:
+            with av.open(str(audio_path)) as container:
+                if container.duration is not None:
+                    duration = float(container.duration / av.time_base)
+                    if math.isfinite(duration) and duration > 0:
+                        return duration
+        except (OSError, ValueError, av.FFmpegError):
+            pass
+
     try:
         result = subprocess.run(
             [
