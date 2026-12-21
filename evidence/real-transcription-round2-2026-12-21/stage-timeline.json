@@ -1,0 +1,22 @@
+{
+  "offline": [
+    {
+      "stage": "preparing_model",
+      "elapsed_seconds": 0.086
+    },
+    {
+      "stage": "failed",
+      "elapsed_seconds": 4.094
+    }
+  ],
+  "online": [
+    {
+      "stage": "preparing_model",
+      "elapsed_seconds": 0.086
+    },
+    {
+      "stage": "failed",
+      "elapsed_seconds": 142.904
+    }
+  ]
+}

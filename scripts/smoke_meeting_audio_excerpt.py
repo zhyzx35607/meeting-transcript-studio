@@ -262,7 +262,7 @@ def verify_preserved_meeting_state(
             "comparison_fields": list(TRANSCRIPT_BODY_FIELDS),
             "segment_count": len(current_body),
             "sha256_before": baseline["transcript_body_sha256"],
-            "sha256_after_api": content_hash(api_body),
+            "sha256_after_http": content_hash(api_body),
             "sha256_after_disk": content_hash(current_body),
         },
         "chapter_bookmarks": {
@@ -271,7 +271,7 @@ def verify_preserved_meeting_state(
             "after_api": api_bookmarks,
             "after_disk": current_bookmarks,
             "sha256_before": baseline["chapter_bookmarks_sha256"],
-            "sha256_after_api": content_hash(api_bookmarks),
+            "sha256_after_http": content_hash(api_bookmarks),
             "sha256_after_disk": content_hash(current_bookmarks),
         },
         "source_audio": {

@@ -1,0 +1,8 @@
+2026-12-21T22:34:26+00:00 临时依赖和证据目录：<TMPDIR>/meeting-real-transcription-smoke
+2026-12-21T22:34:51+00:00 临时依赖同步完成，退出码 0，耗时 25.818 秒。
+2026-12-21T22:34:52+00:00 真实转写冒烟开始；tiny.en 在线下载/准备耗时因网络而异，最多等待 15 分钟。
+2026-12-21T22:34:55+00:00 离线阶段：使用空的 TMPDIR 模型缓存启动正式入口并上传真实 WAV。
+2026-12-21T22:35:06+00:00 离线阶段：确认 HTTP 模型准备失败、路径/恢复提示和保留文件重试按钮。
+2026-12-21T22:35:09+00:00 在线阶段：切换到另一空的 TMPDIR 模型缓存，保留页面并点击原文件重试。
+2026-12-21T22:37:38+00:00 真实转写冒烟失败：AssertionError: 真实在线转写未成功完成：{'request_id': '7d3ccd31eb0d4c048f5a804345d83919', 'stage': 'failed', 'model': 'tiny.en', 'model_path': '<TMPDIR>/meeting-real-transcription-smoke/model-cache-online', 'message': '本地语音模型“tiny.en”准备失败。模型路径：<TMPDIR>/meeting-real-transcription-smoke/model-cache-online。首次使用需要联网下载，请检查网络和目录写入权限后重试；若使用本地模型，请确认路径有效。原因：Got: ConnectError: [Errno 101] Network is unreachable\nAn error happened while trying to locate the files on the Hub, and we cannot find the appropriate snapshot folder for the specified revision on the local disk. Please check your internet connection and try again.'}
+2026-12-21T22:37:38+00:00 失败证据目录：<TMPDIR>/meeting-real-transcription-smoke

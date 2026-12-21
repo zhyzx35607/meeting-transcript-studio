@@ -1,0 +1,9 @@
+{
+  "source_fixture": "tests/fixtures/short.wav",
+  "source_description": "OpenAI Whisper tests/jfk.flac 转换的公开 JFK 演说片段",
+  "normalized_upload": "public-short-normalized.wav",
+  "duration_seconds": 11.0,
+  "ffmpeg_executable": "ffmpeg",
+  "ffprobe_executable": "ffprobe",
+  "ffmpeg_normalization": "16000 Hz, mono, pcm_s16le"
+}

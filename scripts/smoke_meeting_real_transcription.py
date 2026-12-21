@@ -31,10 +31,10 @@ if TYPE_CHECKING:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-RECORDING = ROOT / "tests" / "fixtures" / "search-and-correction.wav"
+SOURCE_RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
 POST_SYNC_FLAG = "--_real-transcription-smoke-post-sync"
 MODEL_NAME = "tiny.en"
-SEARCH_WORD = "Orion"
+SEARCH_WORD = "Americans"
 ONLINE_TIMEOUT_SECONDS = 900
 OFFLINE_TIMEOUT_SECONDS = 120
 
@@ -72,6 +72,98 @@ def redact(value: str, artifacts: Path) -> str:
 def write_json(path: Path, value: object, artifacts: Path) -> None:
     encoded = json.dumps(value, ensure_ascii=False, indent=2)
     path.write_text(redact(encoded, artifacts) + "\n", encoding="utf-8")
+
+
+def prepare_recording(artifacts: Path) -> tuple[Path, dict[str, object]]:
+    """Normalize the public fixture with real FFmpeg before the HTTP upload."""
+    if not SOURCE_RECORDING.is_file():
+        raise FileNotFoundError(f"找不到公开短音频 WAV fixture：{SOURCE_RECORDING}")
+    ffmpeg = shutil.which("ffmpeg")
+    ffprobe = shutil.which("ffprobe")
+    if ffmpeg is None or ffprobe is None:
+        raise RuntimeError("真实转写证据需要本机同时提供 ffmpeg 和 ffprobe")
+
+    ffmpeg_version = subprocess.run(
+        [ffmpeg, "-version"], check=True, capture_output=True, text=True, timeout=30
+    )
+    (artifacts / "ffmpeg-version.log").write_text(
+        redact(ffmpeg_version.stdout, artifacts), encoding="utf-8"
+    )
+    ffprobe_version = subprocess.run(
+        [ffprobe, "-version"], check=True, capture_output=True, text=True, timeout=30
+    )
+    (artifacts / "ffprobe-version.log").write_text(
+        redact(ffprobe_version.stdout, artifacts), encoding="utf-8"
+    )
+
+    normalized = artifacts / "public-short-normalized.wav"
+    ffmpeg_command = [
+        ffmpeg,
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-y",
+        "-i",
+        str(SOURCE_RECORDING),
+        "-ar",
+        "16000",
+        "-ac",
+        "1",
+        "-c:a",
+        "pcm_s16le",
+        str(normalized),
+    ]
+    ffmpeg_result = subprocess.run(
+        ffmpeg_command, check=True, capture_output=True, text=True, timeout=120
+    )
+    (artifacts / "ffmpeg-normalize.log").write_text(
+        redact(
+            "command: "
+            + " ".join(ffmpeg_command)
+            + "\nstdout:\n"
+            + ffmpeg_result.stdout
+            + "stderr:\n"
+            + ffmpeg_result.stderr,
+            artifacts,
+        ),
+        encoding="utf-8",
+    )
+
+    ffprobe_result = subprocess.run(
+        [
+            ffprobe,
+            "-v",
+            "error",
+            "-show_entries",
+            "format=duration",
+            "-show_entries",
+            "stream=codec_name,codec_type,sample_rate,channels",
+            "-of",
+            "json",
+            str(normalized),
+        ],
+        check=True,
+        capture_output=True,
+        text=True,
+        timeout=30,
+    )
+    ffprobe_payload = json.loads(ffprobe_result.stdout)
+    write_json(artifacts / "ffprobe.json", ffprobe_payload, artifacts)
+    duration = float(ffprobe_payload["format"]["duration"])
+    if not math.isfinite(duration) or duration <= 0:
+        raise RuntimeError("FFmpeg 规范化后的公开短音频时长无效")
+    metadata = {
+        "source_fixture": "tests/fixtures/short.wav",
+        "source_description": "OpenAI Whisper tests/jfk.flac 转换的公开 JFK 演说片段",
+        "normalized_upload": normalized.name,
+        "duration_seconds": duration,
+        "ffmpeg_executable": Path(ffmpeg).name,
+        "ffprobe_executable": Path(ffprobe).name,
+        "ffmpeg_normalization": "16000 Hz, mono, pcm_s16le",
+    }
+    write_json(artifacts / "recording-preparation.json", metadata, artifacts)
+    return normalized, metadata
 
 
 def isolate_environment(artifacts: Path, model_cache: Path, *, offline: bool) -> dict[str, str]:
@@ -388,8 +480,7 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
     from playwright.sync_api import Error as PlaywrightError
     from playwright.sync_api import sync_playwright
 
-    if not RECORDING.is_file():
-        raise FileNotFoundError(f"找不到真实转写 WAV fixture：{RECORDING}")
+    recording, recording_metadata = prepare_recording(artifacts)
 
     failure_cache = artifacts / "model-cache-offline"
     retry_cache = artifacts / "model-cache-online"
@@ -399,8 +490,8 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
         if any(cache.iterdir()):
             raise AssertionError(f"模型缓存启动前应为空：{cache}")
 
-    with wave.open(str(RECORDING), "rb") as recording:
-        audio_duration = recording.getnframes() / recording.getframerate()
+    with wave.open(str(recording), "rb") as wav_file:
+        audio_duration = wav_file.getnframes() / wav_file.getframerate()
         if audio_duration <= 0:
             raise AssertionError("真实转写 WAV fixture 时长无效")
 
@@ -514,7 +605,7 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
 
             page.goto(base_url, wait_until="networkidle")
             offline_upload_started = time.monotonic()
-            page.locator("#file-input").set_input_files(RECORDING)
+            page.locator("#file-input").set_input_files(recording)
             page.wait_for_function(
                 "document.querySelector('#transcription-progress').hidden === false",
                 timeout=10_000,
@@ -584,7 +675,7 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
                     page.wait_for_timeout(100)
             if len(request_ids) < 2:
                 raise AssertionError("点击重试后浏览器没有重新上传保留的 WAV")
-            if len(upload_request_bodies) < 2 or RECORDING.name not in upload_request_bodies[-1]:
+            if len(upload_request_bodies) < 2 or recording.name not in upload_request_bodies[-1]:
                 raise AssertionError("成功重试的 multipart 请求没有复用首次上传的 WAV")
 
             online_status = wait_for_terminal_status(
@@ -660,6 +751,7 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
                 "recognized_segments": recognized_segments,
                 "search_and_seek": seek_result,
                 "app_exit_codes": app_exit_codes,
+                "recording": recording_metadata,
             }
         finally:
             if page is not None:

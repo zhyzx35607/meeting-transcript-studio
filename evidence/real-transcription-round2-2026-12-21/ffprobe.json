@@ -1,0 +1,14 @@
+{
+  "programs": [],
+  "streams": [
+    {
+      "codec_name": "pcm_s16le",
+      "codec_type": "audio",
+      "sample_rate": "16000",
+      "channels": 1
+    }
+  ],
+  "format": {
+    "duration": "11.000000"
+  }
+}

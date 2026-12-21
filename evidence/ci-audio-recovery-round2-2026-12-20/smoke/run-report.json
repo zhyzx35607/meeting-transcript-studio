@@ -40,7 +40,7 @@
       ],
       "segment_count": 3,
       "sha256_before": "01a4accdf12563a6c2ee0d2ec6fa9ad65b6d64f5d782061c975d223676d30dc7",
-      "sha256_after_api": "01a4accdf12563a6c2ee0d2ec6fa9ad65b6d64f5d782061c975d223676d30dc7",
+      "sha256_after_http": "01a4accdf12563a6c2ee0d2ec6fa9ad65b6d64f5d782061c975d223676d30dc7",
       "sha256_after_disk": "01a4accdf12563a6c2ee0d2ec6fa9ad65b6d64f5d782061c975d223676d30dc7"
     },
     "chapter_bookmarks": {
@@ -67,7 +67,7 @@
         }
       ],
       "sha256_before": "bc42342ab2fa0aea68d859e23e1d9cad59c597b00112daa56a0f5db6636f0516",
-      "sha256_after_api": "bc42342ab2fa0aea68d859e23e1d9cad59c597b00112daa56a0f5db6636f0516",
+      "sha256_after_http": "bc42342ab2fa0aea68d859e23e1d9cad59c597b00112daa56a0f5db6636f0516",
       "sha256_after_disk": "bc42342ab2fa0aea68d859e23e1d9cad59c597b00112daa56a0f5db6636f0516"
     },
     "source_audio": {
