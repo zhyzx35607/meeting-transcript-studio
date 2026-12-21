@@ -1,0 +1,70 @@
+{
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 1.5,
+      "text": "范围之前的内容。",
+      "speaker": "林然"
+    },
+    {
+      "start": 1.0,
+      "end": 2.25,
+      "text": "左边界相交的内容。",
+      "speaker": "林然"
+    },
+    {
+      "start": 1.5,
+      "end": 2.0,
+      "text": "恰好在起点结束的内容。",
+      "speaker": "周宁"
+    },
+    {
+      "start": 2.0,
+      "end": 2.75,
+      "text": "从起点开始的内容。",
+      "speaker": "周宁"
+    },
+    {
+      "start": 2.75,
+      "end": 3.5,
+      "text": "完全包含的内容。",
+      "speaker": "  "
+    },
+    {
+      "start": 4.0,
+      "end": 5.0,
+      "text": "在终点结束的内容。"
+    },
+    {
+      "start": 4.5,
+      "end": 6.0,
+      "text": "右边界相交的内容。",
+      "speaker": "林然"
+    },
+    {
+      "start": 5.0,
+      "end": 5.5,
+      "text": "恰好从终点开始的内容。",
+      "speaker": "周宁"
+    },
+    {
+      "start": 6.5,
+      "end": 7.0,
+      "text": "范围之后的内容。",
+      "speaker": "周宁"
+    }
+  ],
+  "speakers": [
+    "林然",
+    "周宁"
+  ],
+  "meeting_name": "CI 会议片段恢复冒烟",
+  "meeting_date": "2026-12-18",
+  "chapter_markers": [],
+  "topic_chapters": null,
+  "topic_chapters_generated": false,
+  "speaker_colors": {},
+  "undo_segments": null,
+  "undo_patches": null,
+  "minutes_summary": ""
+}
