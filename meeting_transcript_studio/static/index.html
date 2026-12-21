@@ -71,6 +71,19 @@
         <div class="drop-hint">也可以将文件拖放到这里</div>
       </section>
 
+      <section class="transcription-progress" id="transcription-progress" aria-label="上传和转写状态" aria-live="polite" aria-atomic="false" hidden>
+        <div class="transcription-progress-heading">
+          <span class="transcription-progress-indicator" aria-hidden="true"></span>
+          <div class="transcription-progress-copy">
+            <strong id="transcription-progress-stage">等待服务端状态</strong>
+            <p id="transcription-progress-message"></p>
+          </div>
+          <button class="button button-outline" id="retry-upload" type="button" hidden>重试此文件</button>
+        </div>
+        <div class="transcription-progress-details" id="transcription-progress-details" hidden></div>
+        <p class="transcription-progress-recovery" id="transcription-progress-recovery" hidden></p>
+      </section>
+
       <section class="player-card" id="player-card" hidden>
         <div class="player-heading">
           <div class="file-symbol" aria-hidden="true">♫</div>

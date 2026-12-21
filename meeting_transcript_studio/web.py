@@ -93,7 +93,12 @@ from .terminology_correction import (
 from .transcript_search import search_meetings, search_transcript
 from .transcript_time_range import filter_segments_by_time_range
 from .transcript_translation import TranslationError, translate_segments
-from .transcription import transcribe_audio
+from .transcription import (
+    ModelPreparationError,
+    model_configuration,
+    transcribe_audio,
+    transcription_stage_reporter,
+)
 
 PACKAGE_DIR = Path(__file__).resolve().parent
 STATIC_DIR = PACKAGE_DIR / "static"
@@ -116,6 +121,46 @@ READ_CHUNK_SIZE = 64 * 1024
 MAX_QUOTE_PADDING_SECONDS = 5.0
 MEDIA_FILENAME_PATTERN = re.compile(r"audio-[0-9a-f]{32}\.[a-z0-9]{2,5}\Z")
 MEETING_ID_PATTERN = re.compile(r"[0-9a-f]{32}\Z")
+TRANSCRIPTION_ID_PATTERN = re.compile(r"[0-9a-f]{32}\Z")
+_TRANSCRIPTION_STATUS_LOCK = threading.RLock()
+
+
+def _transcription_status_store(
+    root_server: ThreadingHTTPServer,
+) -> tuple[threading.RLock, dict[str, dict[str, object]]]:
+    with _TRANSCRIPTION_STATUS_LOCK:
+        lock = getattr(root_server, "transcription_status_lock", None)
+        if lock is None:
+            lock = threading.RLock()
+            root_server.transcription_status_lock = lock
+        statuses = getattr(root_server, "transcription_statuses", None)
+        if statuses is None:
+            statuses = {}
+            root_server.transcription_statuses = statuses
+        return lock, statuses
+
+
+def _set_transcription_status(
+    root_server: ThreadingHTTPServer,
+    transcription_id: str,
+    *,
+    stage: str,
+    model: str,
+    model_path: str,
+    message: str | None = None,
+) -> None:
+    lock, statuses = _transcription_status_store(root_server)
+    with lock:
+        statuses.pop(transcription_id, None)
+        statuses[transcription_id] = {
+            "request_id": transcription_id,
+            "stage": stage,
+            "model": model,
+            "model_path": model_path,
+            "message": message,
+        }
+        while len(statuses) > 256:
+            statuses.pop(next(iter(statuses)))
 
 
 class _MeetingServerView:
@@ -525,6 +570,29 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             except (TypeError, ValueError) as error:
                 self._send_error(HTTPStatus.BAD_REQUEST, f"转写筛选请求无效：{error}")
             return
+        if path == "/api/transcription/status":
+            values = parse_qs(request_url.query, keep_blank_values=True).get("id", [])
+            transcription_id = values[0] if values else ""
+            if not TRANSCRIPTION_ID_PATTERN.fullmatch(transcription_id):
+                self._send_error(HTTPStatus.BAD_REQUEST, "转写请求编号无效")
+                return
+            root_server = self._base_server
+            lock, statuses = _transcription_status_store(root_server)
+            model_name, model_path = model_configuration()
+            with lock:
+                status = statuses.get(
+                    transcription_id,
+                    {
+                        "request_id": transcription_id,
+                        "stage": "idle",
+                        "model": model_name,
+                        "model_path": model_path,
+                        "message": None,
+                    },
+                )
+                response = dict(status)
+            self._send_json(HTTPStatus.OK, response)
+            return
         if path == "/api/speaker-summary":
             record = self._load_record()
             self._send_json(
@@ -902,18 +970,47 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出行动项失败：{error}")
 
     def _transcribe(self) -> None:
+        transcription_id = self.headers.get("X-MTS-Transcription-Id")
+        if transcription_id is not None and not TRANSCRIPTION_ID_PATTERN.fullmatch(
+            transcription_id
+        ):
+            self._send_error(HTTPStatus.BAD_REQUEST, "转写请求编号无效")
+            return
+        model_name, model_path = model_configuration()
+
+        def update_status(
+            stage: str,
+            message: str | None = None,
+            reported_model_path: str | None = None,
+        ) -> None:
+            if transcription_id is None:
+                return
+            _set_transcription_status(
+                self._base_server,
+                transcription_id,
+                stage=stage,
+                model=model_name,
+                model_path=reported_model_path or model_path,
+                message=message,
+            )
+
+        update_status("receiving_upload", "正在接收上传文件。")
         try:
             content_length = self._content_length(MAX_UPLOAD_SIZE)
             with tempfile.TemporaryDirectory(prefix="meeting-upload-") as directory:
                 upload_path, meeting_name = self._receive_upload(content_length, Path(directory))
                 extension = upload_path.suffix.lower()
                 if extension in SUBTITLE_EXTENSIONS:
+                    update_status("processing_subtitles", "正在读取字幕内容。")
                     segments = parse_subtitles(
                         upload_path.read_bytes(), extension.removeprefix(".")
                     )
                     duration = None
                 else:
-                    segments = transcribe_audio(upload_path)
+                    with transcription_stage_reporter(
+                        lambda stage, reported_path: update_status(stage, None, reported_path)
+                    ):
+                        segments = transcribe_audio(upload_path)
                     duration = probe_duration(upload_path)
                 segments = self._validated_segments(segments)
                 root_server = self._base_server
@@ -922,6 +1019,7 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     self._bind_meeting_context(meeting_id)
                 else:
                     meeting_id = self.server.meeting_id
+                update_status("saving", "转写完成，正在保存会议记录。")
                 source_name = None
                 source_path = None
                 if extension not in SUBTITLE_EXTENSIONS:
@@ -972,26 +1070,37 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     previous_source.unlink(missing_ok=True)
             if hasattr(self._base_server, "data_dir"):
                 self._set_meeting_cookie(meeting_id)
+            update_status("completed", "转写和保存已完成。")
+            response_payload = {
+                "segments": segments,
+                "speakers": record["speakers"],
+                "speaker_colors": record["speaker_colors"],
+                "speaker_summary": summarize_speakers(segments, record["speakers"]),
+                "speaker_stats": summarize_speaker_stats(segments, record["speakers"]),
+                "audio_available": source_path is not None,
+                "meeting_name": meeting_name,
+                "meeting_id": meeting_id,
+            }
+            if transcription_id is not None:
+                response_payload["transcription_id"] = transcription_id
             self._send_json(
                 HTTPStatus.OK,
-                {
-                    "segments": segments,
-                    "speakers": record["speakers"],
-                    "speaker_colors": record["speaker_colors"],
-                    "speaker_summary": summarize_speakers(segments, record["speakers"]),
-                    "speaker_stats": summarize_speaker_stats(segments, record["speakers"]),
-                    "audio_available": source_path is not None,
-                    "meeting_name": meeting_name,
-                    "meeting_id": meeting_id,
-                },
+                response_payload,
             )
         except AudioQuoteError as error:
+            update_status("failed", str(error))
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         except ValueError as error:
+            update_status("failed", str(error))
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
+        except ModelPreparationError as error:
+            update_status("failed", str(error), error.model_path)
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, str(error))
         # Model and decoder exceptions vary across native dependencies.
         except Exception as error:  # noqa: BLE001
-            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"转写失败：{error}")
+            error_message = f"转写失败：{error}"
+            update_status("failed", error_message, getattr(error, "model_path", None))
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, error_message)
 
     def _save_transcript(self) -> None:
         try:

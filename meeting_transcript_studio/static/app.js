@@ -2,6 +2,12 @@ const fileInput = document.querySelector('#file-input');
 const importCard = document.querySelector('#import-card');
 const chooseFileButton = document.querySelector('#choose-file');
 const replaceFileButton = document.querySelector('#replace-file');
+const transcriptionProgress = document.querySelector('#transcription-progress');
+const transcriptionProgressStage = document.querySelector('#transcription-progress-stage');
+const transcriptionProgressMessage = document.querySelector('#transcription-progress-message');
+const transcriptionProgressDetails = document.querySelector('#transcription-progress-details');
+const transcriptionProgressRecovery = document.querySelector('#transcription-progress-recovery');
+const retryUploadButton = document.querySelector('#retry-upload');
 const playerCard = document.querySelector('#player-card');
 const audioPlayer = document.querySelector('#audio-player');
 const videoPlayer = document.querySelector('#video-player');
@@ -203,10 +209,12 @@ let saveTimer = null;
 let saveQueue = Promise.resolve();
 let savedTranscriptRevision = 0;
 let uploadRevision = 0;
+let lastUploadFile = null;
 let mediaRevision = 0;
 let seekGeneration = 0;
 let pendingSeekCleanup = null;
 let transcriptionAbort = null;
+let transcriptionStatusAbort = null;
 let audioAvailable = false;
 let quoteRequestRevision = 0;
 let chapterMarkers = [];
@@ -278,6 +286,9 @@ fileInput.addEventListener('change', () => {
   if (fileInput.files[0]) loadFile(fileInput.files[0]);
   fileInput.value = '';
 });
+retryUploadButton.addEventListener('click', () => {
+  if (lastUploadFile) loadFile(lastUploadFile);
+});
 
 for (const eventName of ['dragenter', 'dragover']) {
   importCard.addEventListener(eventName, (event) => {
@@ -296,6 +307,97 @@ importCard.addEventListener('drop', (event) => {
   if (file) loadFile(file);
 });
 
+function createTranscriptionRequestId() {
+  if (typeof crypto.randomUUID === 'function') return crypto.randomUUID().replaceAll('-', '');
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((value) => value.toString(16).padStart(2, '0')).join('');
+}
+
+function setTranscriptionProgress(stage, message = '', options = {}) {
+  const { state = 'active', modelName = '', modelPath = '', recovery = '', retryable = false } = options;
+  transcriptionProgress.hidden = false;
+  transcriptionProgress.classList.toggle('is-active', state === 'active');
+  transcriptionProgress.classList.toggle('is-error', state === 'error');
+  transcriptionProgress.classList.toggle('is-complete', state === 'complete');
+  transcriptionProgressStage.textContent = stage;
+  transcriptionProgressMessage.textContent = message;
+  const details = [];
+  if (modelName) details.push(`模型：${modelName}`);
+  if (modelPath) details.push(`模型路径：${modelPath}`);
+  transcriptionProgressDetails.textContent = details.join(' · ');
+  transcriptionProgressDetails.hidden = details.length === 0;
+  transcriptionProgressRecovery.textContent = recovery;
+  transcriptionProgressRecovery.hidden = !recovery;
+  retryUploadButton.hidden = !retryable || !lastUploadFile;
+}
+
+function transcriptionStageLabel(stage) {
+  const labels = {
+    idle: '等待服务端开始处理',
+    uploading: '服务端正在接收文件',
+    receiving_upload: '服务端正在接收文件',
+    upload_received: '文件已收到，正在准备处理',
+    processing_subtitles: '正在读取字幕内容',
+    preparing_model: '正在准备本地语音模型',
+    loading_model: '正在准备本地语音模型',
+    processing_audio: '正在处理音频',
+    transcribing: '正在识别语音内容',
+    complete: '服务端已完成转写',
+    completed: '服务端已完成转写',
+    failed: '服务端处理失败',
+    error: '服务端处理失败',
+  };
+  return labels[stage] || `服务端阶段：${stage}`;
+}
+
+function applyTranscriptionStatus(status, revision) {
+  if (revision !== uploadRevision || !status || typeof status !== 'object') return false;
+  const stage = String(status.stage || 'idle');
+  const isError = ['failed', 'error'].includes(stage);
+  const isComplete = ['complete', 'completed', 'succeeded'].includes(stage);
+  const message = String(status.message || '').trim()
+    || (stage === 'idle' ? '服务端尚未报告处理阶段。' : '');
+  setTranscriptionProgress(transcriptionStageLabel(stage), message, {
+    state: isError ? 'error' : isComplete ? 'complete' : 'active',
+    modelName: status.model_name || status.model || '',
+    modelPath: status.model_path || '',
+    recovery: isError ? '请检查错误提示中的网络、模型路径或文件格式问题，然后重试此文件。' : '',
+    retryable: isError,
+  });
+  return isError || isComplete;
+}
+
+function waitForTranscriptionPoll(delay, signal) {
+  return new Promise((resolve) => {
+    const finish = () => {
+      clearTimeout(timer);
+      signal.removeEventListener('abort', finish);
+      resolve();
+    };
+    const timer = setTimeout(finish, delay);
+    signal.addEventListener('abort', finish, { once: true });
+    if (signal.aborted) finish();
+  });
+}
+
+async function pollTranscriptionStatus(requestId, revision, signal, onStatus = () => {}) {
+  while (!signal.aborted && revision === uploadRevision) {
+    try {
+      const response = await fetch(`/api/transcription/status?id=${encodeURIComponent(requestId)}`, { signal });
+      if (response.ok) {
+        const status = await response.json();
+        if (status.request_id && status.request_id !== requestId) return;
+        onStatus(status);
+        if (applyTranscriptionStatus(status, revision)) return;
+      }
+    } catch (error) {
+      if (error.name === 'AbortError') return;
+    }
+    await waitForTranscriptionPoll(1500, signal);
+  }
+}
+
 async function loadFile(file) {
   const extension = file.name.slice(file.name.lastIndexOf('.')).toLowerCase();
   const supportedExtensions = ['.wav', '.mp3', '.m4a', '.mp4', '.mov', '.mkv', '.flac', '.ogg', '.webm', '.aac', '.srt', '.vtt'];
@@ -312,6 +414,7 @@ async function loadFile(file) {
     setStatus('文件超过 2 GB 上传限制。', true);
     return;
   }
+  lastUploadFile = file;
   stopSegmentLoop();
   const revision = ++uploadRevision;
   invalidateFollowUpDraft();
@@ -343,6 +446,11 @@ async function loadFile(file) {
   speakerStats = null;
   if (transcriptionAbort) transcriptionAbort.abort();
   transcriptionAbort = new AbortController();
+  if (transcriptionStatusAbort) transcriptionStatusAbort.abort();
+  const statusAbort = new AbortController();
+  transcriptionStatusAbort = statusAbort;
+  const requestId = createTranscriptionRequestId();
+  let latestTranscriptionStatus = null;
 
   setStatus(isSubtitle ? '正在准备字幕…' : '正在准备录音…');
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
@@ -383,11 +491,19 @@ async function loadFile(file) {
   const formData = new FormData();
   formData.append('file', file);
   setStatus(isSubtitle ? '正在读取字幕，请稍候…' : '正在转写录音，请稍候…');
+  setTranscriptionProgress('正在上传文件', '正在将文件发送到本地服务。');
+  const statusPoll = pollTranscriptionStatus(
+    requestId,
+    revision,
+    statusAbort.signal,
+    (status) => { latestTranscriptionStatus = status; },
+  );
   try {
     const response = await fetch('/api/transcribe', {
       method: 'POST',
       body: formData,
       signal: transcriptionAbort.signal,
+      headers: { 'X-MTS-Transcription-Id': requestId },
     });
     const result = await response.json();
     if (revision !== uploadRevision) return;
@@ -415,10 +531,32 @@ async function loadFile(file) {
     await refreshDecisions();
     await loadTopicChapters();
     await loadChapterMarkers();
+    applyTranscriptionStatus({
+      request_id: requestId,
+      stage: 'completed',
+      message: '转写和保存已完成。',
+      model: latestTranscriptionStatus?.model,
+      model_path: latestTranscriptionStatus?.model_path,
+    }, revision);
     setStatus(`转写完成，共 ${segments.length} 段。`);
   } catch (error) {
     if (revision !== uploadRevision || error.name === 'AbortError') return;
-    setStatus(error.message || '转写失败，请重试。', true);
+    const failureMessage = latestTranscriptionStatus
+      && ['failed', 'error'].includes(latestTranscriptionStatus.stage)
+      ? latestTranscriptionStatus.message || error.message
+      : error.message || '转写失败，请重试。';
+    setTranscriptionProgress('转写失败', failureMessage, {
+      state: 'error',
+      modelName: latestTranscriptionStatus?.model_name || latestTranscriptionStatus?.model || '',
+      modelPath: latestTranscriptionStatus?.model_path || '',
+      recovery: '请检查错误提示中的网络、模型路径或文件格式问题，然后重试此文件。',
+      retryable: true,
+    });
+    setStatus(failureMessage, true);
+  } finally {
+    statusAbort.abort();
+    await statusPoll;
+    if (transcriptionStatusAbort === statusAbort) transcriptionStatusAbort = null;
   }
 }
 
