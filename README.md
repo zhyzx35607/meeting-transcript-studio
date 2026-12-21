@@ -28,7 +28,7 @@ uv sync --locked
 uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 ```
 
-浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`；请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中（它们不是 Python 依赖）。仅导入 SRT 或 WebVTT 字幕不需要这两个工具。
+浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。工作台优先使用随转写依赖安装的 PyAV 读取音视频时长，无法读取时回退到 `ffprobe`。试听或导出音频摘录需要本机 `ffmpeg`；建议同时安装 `ffprobe`，以便使用回退探测并运行完整媒体检查（这两个命令不属于 Python 依赖）。仅导入 SRT 或 WebVTT 字幕不需要本机媒体工具。
 
 ## 一键示例
 
@@ -111,11 +111,11 @@ VTT
 
 ### 循环试听片段并校对
 
-可导入仓库中的演示录音 `tests/fixtures/search-and-correction.wav` 体验完整流程。首次导入音频需要等待本地转写完成，并确保 `ffprobe` 可从终端运行。打开该会议后，在播放器的片段控制中点击“上一段”或“下一段”定位并播放相邻片段，再点击“循环当前段”让当前片段从起点播放，并在片段结束时回到起点。循环开启时，点击“上一段”或“下一段”会切换到相邻片段并继续循环该段；点击“退出循环”会在当前位置继续播放。每个转写片段旁也有“循环本段”按钮。
+可导入仓库中的演示录音 `tests/fixtures/search-and-correction.wav` 体验完整流程。首次导入音频需要等待本地转写完成；时长由 PyAV 优先探测，PyAV 不可用或无法读取时才需要 `ffprobe` 回退。打开该会议后，在播放器的片段控制中点击“上一段”或“下一段”定位并播放相邻片段，再点击“循环当前段”让当前片段从起点播放，并在片段结束时回到起点。循环开启时，点击“上一段”或“下一段”会切换到相邻片段并继续循环该段；点击“退出循环”会在当前位置继续播放。每个转写片段旁也有“循环本段”按钮。
 
 点击片段的“校对”，修改示例文字并点击“保存”，再循环试听该片段核对。刷新会议后，已保存的文字仍会保留。字幕导入创建的会议没有源录音，仍可校对文字，但无法试听或循环播放。
 
-运行真实浏览器冒烟可验证音频导入、片段循环、上一段/下一段切换、校对保存和刷新恢复。脚本通过文件选择上传 `tests/fixtures/short.wav` 并执行真实本地转写，再保存固定的短片段以便验证循环与校对。首次运行可能需要下载默认的 `tiny` 模型，且 `ffprobe` 必须位于 `PATH` 中。临时会议数据、服务日志、截图和 JSON 结果会保留在 `$TMPDIR/segment-loop-proofreading-*` 下。运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
+运行真实浏览器冒烟可验证音频导入、片段循环、上一段/下一段切换、校对保存和刷新恢复。脚本通过文件选择上传 `tests/fixtures/short.wav` 并执行真实本地转写，再保存固定的短片段以便验证循环与校对。首次运行可能需要下载默认的 `tiny` 模型；该冒烟脚本另行要求 `ffprobe`，用于检查导入音频。临时会议数据、服务日志、截图和 JSON 结果会保留在 `$TMPDIR/segment-loop-proofreading-*` 下。运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -449,13 +449,13 @@ MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
 
 在转写编辑器中选中需要分享的发言，点击“剪出这段原声”打开试听面板。连续片段和不连续片段都可以选；多个片段会按勾选顺序拼接，不要求按录音时间排序。每段都可设置标题和 0 至 5 秒的前后留白，面板会显示按原片段时间及留白计算出的实际截取边界；留白超出录音边界时会截到录音起止处。生成试听后，可播放并调整边界，确认后下载一条 M4A 精华音频，同时下载 Markdown 摘录。摘录会列出会议名称、每段原始时间范围和对应转写文字，方便收听者查找上下文。
 
-剪辑和导出使用本机 FFmpeg（需提供 `ffmpeg` 和 `ffprobe` 命令）。首次导入时，网页会将源录音保存在工作台数据目录，以便稍后按转写时间生成和试听摘录。摘录需要会议包含源音视频；独立字幕会议无法生成原声。
+剪辑和导出使用本机 FFmpeg（需提供 `ffmpeg` 命令）。工作台用 PyAV 优先探测时长，无法读取时回退到 `ffprobe`；建议同时安装后者。首次导入时，网页会将源录音保存在工作台数据目录，以便稍后按转写时间生成和试听摘录。摘录需要会议包含源音视频；独立字幕会议无法生成原声。
 
 ### 连续转录片段导出 WAV
 
 在会议详情页的“会议记录”下方打开“导出连续片段 WAV”，分别选择起始和结束转录段落。页面会显示包含两端段落及其间原声的时间范围和预计时长；点击“生成连续 WAV”即可试听，确认后点击“下载 WAV”。导出只包含这一段连续音频，不会修改原录音、转录正文或章节书签。下载文件名包含会议名称、段落序号和精确时间范围。没有源录音（例如独立字幕会议）时，页面会显示中文说明，不会提供虚假的下载成功提示。
 
-裁切、试听和下载使用运行工作台的本机 FFmpeg。请按“安装与启动”一节安装 FFmpeg，并确认 `ffmpeg -version` 和 `ffprobe -version` 均可运行。Debian 或 Ubuntu 可用 `sudo apt install ffmpeg`，macOS 可用 `brew install ffmpeg`；安装后重启工作台以确保进程的 `PATH` 已更新。
+裁切、试听和下载使用运行工作台的本机 FFmpeg。请按“安装与启动”一节安装 FFmpeg，并确认 `ffmpeg -version` 可运行；PyAV 无法探测时还需 `ffprobe` 回退。完整浏览器冒烟会独立检查下载文件，因此也要求 `ffprobe -version` 可运行。Debian 或 Ubuntu 可用 `sudo apt install ffmpeg`，macOS 可用 `brew install ffmpeg`；安装后重启工作台以确保进程的 `PATH` 已更新。
 
 #### 自动化真实浏览器冒烟
 
@@ -496,7 +496,7 @@ ffmpeg -version && ffprobe -version
 uv run --locked python scripts/smoke_meeting_segment_ci_recovery.py
 ```
 
-已知失败记录：GitHub Actions run `50675826591`，提交 `964a82be59865fb59098ce90981c47f9917fbe35` 执行 `uv run --locked python scripts/smoke_transcript_segment_export.py` 时，浏览器在 `wait_for_segments` 等待失败；服务日志显示 ASR 结果已消费完成，随后 `probe_duration` 报“无法读取音视频时长，请确认已安装 FFmpeg 并检查文件。”。新记录尚未保存，也未操作搜索或导出，不能据此判定这些功能回归。该提交的工作流先执行真实转写、后安装 FFmpeg，只是依赖顺序的排查线索；现有证据不足以断言 `ffprobe` 确实缺失。
+已知失败记录：GitHub Actions run `50675826591`，提交 `964a82be59865fb59098ce90981c47f9917fbe35` 执行 `uv run --locked python scripts/smoke_transcript_segment_export.py` 时，浏览器在 `wait_for_segments` 等待失败；服务日志显示 ASR 结果已消费完成，随后 `probe_duration` 报“无法读取音视频时长，请确认已安装 FFmpeg 并检查文件。”。当时的实现只通过外部 `ffprobe` 读取时长，因此导入阶段的时长探测失败是该次流程被阻断的直接根因；日志没有保留底层进程错误，无法进一步确认是命令缺失、不可执行还是文件读取失败。转写记录尚未保存，搜索和导出操作也未触发，所以这次日志不能证明搜索或选中导出本身失败。该提交的工作流先执行真实转写、后安装 FFmpeg，只是依赖顺序的排查线索；现有证据不足以断言 runner 上的 `ffprobe` 确实缺失。当前实现改为优先用 PyAV 读取时长，并保留 `ffprobe` 回退；`tests/test_audio_duration.py` 覆盖无 `ffprobe` 探测和回退路径，下面的恢复冒烟再通过真实浏览器验证搜索、选择及下载。
 
 恢复时按以下顺序排查，不要跳过失败检查：
 
