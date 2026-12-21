@@ -1,0 +1,21 @@
+Using CPython 3.12.16
+Creating virtual environment at: .factory-workers/meeting-first-run-smoke-7hes89zq/.venv
+Resolved 52 packages in 170ms
+   Building meeting-transcript-studio @ file:///data/factory-workspaces/auto-20261222-meeting-first-run-local-demo
+Downloading faster-whisper (1.1MiB)
+Downloading ruff (10.2MiB)
+Downloading pygments (1.2MiB)
+Downloading hf-xet (4.2MiB)
+Downloading reportlab (1.9MiB)
+Downloading ctranslate2 (27.0MiB)
+Downloading pillow (6.8MiB)
+Downloading numpy (15.0MiB)
+Downloading playwright (51.9MiB)
+Downloading av (33.4MiB)
+Downloading tokenizers (3.2MiB)
+Downloading onnxruntime (26.5MiB)
+ Downloaded faster-whisper
+ Downloaded pygments
+ Downloaded tokenizers
+ Downloaded hf-xet
+ Downloaded reportlab
