@@ -1,0 +1,22 @@
+Using CPython 3.12.16
+Creating virtual environment at: /tmp/meeting-segment-parent-full-repro-20261221/venv
+   Building meeting-transcript-studio @ file:///tmp/meeting-segment-parent-full-repro-20261221/source
+Downloading pygments (1.2MiB)
+Downloading onnxruntime (26.5MiB)
+Downloading pillow (6.8MiB)
+Downloading hf-xet (4.2MiB)
+Downloading av (33.4MiB)
+Downloading ctranslate2 (27.0MiB)
+Downloading reportlab (1.9MiB)
+ Downloaded pygments
+ Downloaded reportlab
+ Downloaded hf-xet
+ Downloaded pillow
+ Downloaded onnxruntime
+ Downloaded ctranslate2
+      Built meeting-transcript-studio @ file:///tmp/meeting-segment-parent-full-repro-20261221/source
+ Downloaded av
+Installed 34 packages in 1.27s
+All checks passed!
+........................................................................ [ 36%]
+........................F

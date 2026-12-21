@@ -1,0 +1,4 @@
+Base: c047143bcf18ff8712b424b850968dce1a934668
+Patch commit: 71b308124384f06dcc0e9c662dfd91e0fc6b13d0
+Frontend patch: 01-frontend-app.patch
+Smoke patch: 02-real-http-smoke.patch

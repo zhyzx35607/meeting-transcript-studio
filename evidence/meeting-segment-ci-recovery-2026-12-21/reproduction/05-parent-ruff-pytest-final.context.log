@@ -1,0 +1,13 @@
+started_at=2026-12-21T14:35:10Z
+parent_head_sha=c047143bcf18ff8712b424b850968dce1a934668
+source=/tmp/meeting-segment-parent-full-repro-20261221/source
+uv_project_environment=/tmp/meeting-segment-parent-full-repro-20261221/venv
+MTS_MODEL_CACHE=/tmp/meeting-segment-parent-full-repro-20261221/models
+MTS_LANGUAGE=en
+MTS_MODEL=tiny.en
+MTS_REQUIRE_BROWSER_SMOKE=1
+UV_HTTP_TIMEOUT=180
+UV_HTTP_RETRIES=10
+outer_timeout=none (workflow job timeout is 10 minutes)
+finished_at=2026-12-21T14:38:50Z
+exit_status=0

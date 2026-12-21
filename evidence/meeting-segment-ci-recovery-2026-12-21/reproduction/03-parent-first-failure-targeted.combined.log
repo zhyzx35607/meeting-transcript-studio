@@ -1,0 +1,12 @@
+============================= test session starts ==============================
+platform linux -- Python 3.12.16, pytest-8.4.2, pluggy-1.7.0 -- /tmp/meeting-segment-parent-full-repro-20261221/venv/bin/python
+cachedir: .pytest_cache
+rootdir: /tmp/meeting-segment-parent-full-repro-20261221/source
+configfile: pyproject.toml
+plugins: anyio-4.16.0
+collecting ... collected 1 item
+
+tests/test_speaker_stats_web.py::test_segment_loop_wraps_at_boundary_and_resets_after_refresh PASSED [100%]
+
+============================== 1 passed in 13.90s ==============================
+exit_status=0
