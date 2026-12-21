@@ -3660,7 +3660,48 @@ function focusSearchResult(index) {
   }
   focusTranscriptSegment(result.segment_index);
   searchResultsBox.children[index]?.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
-  if (isValidTimestamp(result.start)) seekTo(result.start);
+  if (isValidTimestamp(result.start)) seekToSearchResult(result.start);
+}
+
+function seekToSearchResult(seconds) {
+  const target = Number(seconds);
+  if (!Number.isFinite(target) || !activePlayer.src) return false;
+  cancelPendingSeek();
+  const player = activePlayer;
+  const revision = mediaRevision;
+  const generation = seekGeneration;
+  let loadedMetadataHandler = null;
+  const isCurrent = () => (
+    revision === mediaRevision
+    && generation === seekGeneration
+    && player === activePlayer
+    && Boolean(player.src)
+  );
+  const cleanup = () => {
+    if (loadedMetadataHandler) player.removeEventListener('loadedmetadata', loadedMetadataHandler);
+    if (pendingSeekCleanup === cleanup) pendingSeekCleanup = null;
+  };
+  const seekWithoutPlayback = () => {
+    if (!isCurrent()) {
+      cleanup();
+      return;
+    }
+    try {
+      player.pause();
+      player.currentTime = target;
+      cleanup();
+    } catch {
+      cleanup();
+      if (isCurrent()) setStatus('录音尚未准备好，请稍后再试。', true);
+    }
+  };
+  pendingSeekCleanup = cleanup;
+  if (player.readyState >= 1) seekWithoutPlayback();
+  else {
+    loadedMetadataHandler = seekWithoutPlayback;
+    player.addEventListener('loadedmetadata', loadedMetadataHandler, { once: true });
+  }
+  return true;
 }
 
 function focusTranscriptSegment(index) {

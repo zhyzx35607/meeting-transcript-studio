@@ -14,20 +14,16 @@
 
 ## 安装与启动
 
-需要 Python 3.10 或更新版本以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在仓库根目录执行以下命令，使用锁文件安装依赖：
+需要 Python 3.10 或更新版本以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在干净的 Python 环境中，先在仓库根目录执行 `uv sync --locked` 安装锁定依赖，再启动工作台；下面的命令可从仓库根目录复制运行：
 
 ```bash
 python3 --version
 uv --version
 uv sync --locked
-```
-
-`--locked` 会校验 `uv.lock` 与 `pyproject.toml` 的一致性并安装锁定版本。首次安装需要联网获取依赖。启动工作台的命令如下：
-
-```bash
 uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 ```
 
+`--locked` 会校验 `uv.lock` 与 `pyproject.toml` 的一致性并安装锁定版本。首次安装需要联网获取依赖。
 浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`；请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中（它们不是 Python 依赖）。仅导入 SRT 或 WebVTT 字幕不需要这两个工具。
 
 ## 样例与复跑速查
@@ -199,11 +195,36 @@ uv run --locked python scripts/smoke_segment_loop_proofreading.py
 
 在工作台点击“选择文件”或拖放文件，即可导入各场会议的录音或 SRT、WebVTT 字幕。每个文件会创建一场独立会议，名称默认为文件名，日期默认为导入当天。需要按实际会议日期筛选时，可在“会议纪要”中修改日期。
 
-在“跨会议搜索”中输入人名、产品名或短语，可按日期范围和会议筛选。结果会显示会议名称、会议日期、片段开始时间、已保存的发言人名称和命中上下文，并高亮关键词。点击结果后，工作台会打开对应会议并滚动到命中片段。会议有可播放的源录音且命中片段的开始时间戳有效时，播放器会从该时间开始播放原声。转写编辑保存后，重新搜索即可查找更新后的文字。
+在“跨会议搜索”中输入人名、产品名或短语，可按日期范围和会议筛选。结果会显示会议名称、会议日期、片段开始时间、已保存的发言人名称和命中上下文，并高亮关键词。点击结果后，工作台会打开对应会议、滚动到命中片段，并在播放器中定位到该片段的起点；不会自动播放，点击播放器的播放按钮后才会回听原声。转写编辑保存后，重新搜索即可查找更新后的文字。
 
 没有匹配项时，工作台会显示“没有找到匹配内容。”缺少有效开始时间的结果显示“无时间戳”。会议有可播放的录音时，点击这类结果会提示“该命中片段没有可用的时间戳，无法定位播放。”会议缺少可播放的录音时，点击结果会提示“该会议没有可播放的录音，无法定位命中内容的播放时间。”
 
 会议详情中的“搜索会议原话”可用于在当前会议内查找。输入关键词，并在“筛选发言人”中选择发言人，两项条件会同时生效；选择“全部发言人”可取消发言人限制。结果会显示命中数量、片段时间和带关键词高亮的上下文。点击命中或使用“上一个”和“下一个”按钮，可定位到对应转写片段及其时间戳；会议有源录音且片段时间有效时，也可回听原声。在格式菜单中选择 TXT 或 Markdown，再点击“导出筛选结果”，即可导出当前匹配片段。导出内容仅包含同时符合当前关键词和发言人筛选条件的片段，并保留每段的发言人、起止时间戳和正文。
+
+#### 点击关键词命中片段并回听
+
+先安装锁定依赖并启动工作台：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-search-listen-venv"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
+```
+
+在浏览器打开 `http://127.0.0.1:8000`，进入一场带源录音且转写中包含“发布计划”的会议，在“搜索会议原话”中输入“发布计划”，再点击对应命中项。工作台会定位到该转写片段及录音时间；随后主动点击播放器的播放按钮回听原声。单独导入 SRT 或 WebVTT 不包含源录音，不能用于回听。
+
+可在另一个终端运行真实浏览器冒烟。它会自行启动隔离的工作台，使用两个项目样例会议验证跨会议搜索、点击命中后的定位和播放；示例关键词 `or` 同时命中这两份固定转写：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-search-listen-venv"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv run --locked python scripts/smoke_cross_meeting_search.py --fixtures --query or
+```
+
+`TMPDIR` 用于冒烟运行时的临时会议数据和服务日志目录，脚本结束会清理该目录。`PLAYWRIGHT_BROWSERS_PATH` 应指向已安装 Chromium 的 Playwright 浏览器缓存目录（常见 Linux 默认值如上）；本步骤复用现有浏览器，不安装 Chromium。样例录音配套的是预置转写文本，不代表 ASR 识别结果；脚本不运行 ASR，也不覆盖识别准确率。该脚本不保存截图或持久化完整日志；服务日志临时位于 `$TMPDIR/cross-meeting-search-smoke-*/server.log`，正常结束时随临时目录删除，检测到服务 traceback 时会将完整日志附在错误输出中。
 
 可运行以下回归用例，检查关键词/发言人搜索过滤及筛选导出内容；它们覆盖 HTTP/API 行为，不替代浏览器中的点击定位检查：
 
@@ -631,7 +652,7 @@ uv sync --locked
 uv run --locked python scripts/smoke_transcript_corrections.py
 ```
 
-跨会议搜索浏览器冒烟默认会启动真实本地工作台，导入两份 SRT/WebVTT 测试字幕，检查跨会议关键词命中、会议和发言人信息、点击结果后定位转写片段、无音频提示、无时间戳提示和无匹配结果。此模式使用临时数据，不运行语音识别模型。先安装锁定的浏览器测试依赖，并将 Playwright 指向 Chromium 缓存：
+跨会议搜索浏览器冒烟默认会启动真实本地工作台，使用本地音频和配套的预置转写文本夹具，检查跨会议关键词命中、会议和发言人信息、点击结果后定位转写片段、无音频提示、无时间戳提示和无匹配结果。夹具转写是预先提供的文本，不运行或验证 ASR；测试使用临时数据。干净环境可按下面的步骤安装锁定的浏览器测试依赖、安装 Chromium 并运行冒烟：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -640,7 +661,7 @@ export UV_CACHE_DIR="$TMPDIR/uv-cache"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 uv sync --locked --extra browser-smoke
 uv run --locked playwright install chromium
-uv run --locked python scripts/smoke_transcript_search.py
+uv run --locked python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
 如已安装 Playwright Chromium，可跳过安装浏览器的命令。传入 `--asr` 会运行原有的真实录音综合冒烟，调用 `tiny.en` 模型并验证搜索、议题章节、手工章节、批量修订与撤销、发言人标注和筛选、回听、导出及重启恢复：
@@ -649,10 +670,10 @@ uv run --locked python scripts/smoke_transcript_search.py
 uv run --locked python scripts/smoke_transcript_search.py --asr
 ```
 
-跨会议转录搜索的端到端冒烟使用本地配对音频和转写数据，启动真实网页及 Chromium，验证两场会议的原文上下文、会议、发言人、时间点、关键词高亮、点击后的原声定位，以及编辑保存后的搜索更新。它不运行语音识别模型：
+跨会议转录搜索的端到端冒烟使用本地配对音频和预置转写文本，启动真实网页及 Chromium，验证两场会议的原文上下文、会议、发言人、时间点、关键词高亮、点击后的片段定位，以及编辑保存后的搜索更新。夹具文字是已提供的转写内容，不运行或验证 ASR：
 
 ```bash
-python scripts/smoke_cross_meeting_transcript_search.py
+uv run --locked python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
 GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium，运行 Ruff、pytest、转写筛选导出/发言人筛选导出/行动项三个浏览器冒烟，再安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；作业超时为 10 分钟，uv 下载缓存由 Actions 缓存复用。音频摘录冒烟的证据目录会作为 Actions 工件上传，即使作业失败也会尝试上传。
