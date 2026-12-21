@@ -1,0 +1,42 @@
+{
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 3.424125,
+      "text": "大家好，会议现在开始。",
+      "speaker": "主持人"
+    },
+    {
+      "start": 3.774125,
+      "end": 8.730875,
+      "text": "我们先确认发布计划，再记录测试结果。",
+      "speaker": "主持人"
+    },
+    {
+      "start": 9.080875,
+      "end": 13.373125,
+      "text": "请研发团队本周五前完成准备。",
+      "speaker": "主持人"
+    },
+    {
+      "start": 13.723125,
+      "end": 14.5978125,
+      "text": "谢谢。",
+      "speaker": "主持人"
+    }
+  ],
+  "chapter_markers": [],
+  "topic_chapters": null,
+  "topic_chapters_generated": false,
+  "speakers": [
+    "主持人"
+  ],
+  "speaker_colors": {},
+  "undo_segments": null,
+  "undo_patches": null,
+  "audio_source": "audio-b93ebf7903674381913542c99564f0d7.wav",
+  "audio_duration": 14.5978125,
+  "meeting_name": "首次体验演示会议",
+  "meeting_date": "2026-12-21",
+  "minutes_summary": ""
+}

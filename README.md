@@ -26,6 +26,23 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 `--locked` 会校验 `uv.lock` 与 `pyproject.toml` 的一致性并安装锁定版本。首次安装需要联网获取依赖。
 浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`；请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中（它们不是 Python 依赖）。仅导入 SRT 或 WebVTT 字幕不需要这两个工具。
 
+## 首次体验
+
+在仓库根目录运行下面这条命令启动本地样例；打开 <http://127.0.0.1:8765>，在页面顶部的“跨会议搜索”输入“发布计划”，再点击标有“预置样例”的结果。工作台会切换到样例会议、定位并高亮原文片段，跳到对应音频时间并开始回听：
+
+```bash
+uv run --locked python scripts/demo_meeting.py --host 127.0.0.1 --port 8765
+```
+
+样例使用本地合成音频和配套稿件；配套稿是预置内容，不是语音识别（ASR）结果。样例只写入退出即清理的隔离临时会议库，不会修改已有会议。此体验不需要下载或运行 ASR 模型，不调用外部转写服务，也不会上传音频。真实转写仍使用下文的音视频导入或“命令行转写”入口，需要原有依赖和 faster-whisper 模型；首次转写需下载模型，网页音视频导入还需 `ffprobe`，试听和音频摘录需 `ffmpeg`。
+
+要在隔离的临时环境中验证安装、启动、搜索、定位和回听，可先安装浏览器测试依赖，再运行冒烟脚本。脚本会复用 `PLAYWRIGHT_BROWSERS_PATH` 指向的 Chromium，不会下载浏览器；日志、退出码和截图保存在 `$TMPDIR` 下：
+
+```bash
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_meeting_first_run.py
+```
+
 ## 样例与复跑速查
 
 ### 样例来源
