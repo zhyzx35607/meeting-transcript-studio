@@ -264,6 +264,12 @@ def test_speaker_merge_browser_workflow_persists_across_refresh_and_restart(
             page.locator("#audio-player").evaluate(
                 "player => { player.pause(); player.currentTime = 0; }"
             )
+            page.wait_for_function(
+                """() => {
+                  const player = document.querySelector('#audio-player');
+                  return !player.seeking && player.currentTime === 0;
+                }"""
+            )
             after_preview = _get_transcript(base_url)
             assert after_preview["speakers"] == original["speakers"]
             assert after_preview["segments"] == original["segments"]
@@ -328,9 +334,9 @@ def test_speaker_merge_browser_workflow_persists_across_refresh_and_restart(
             assert "时长 3.90秒" in target_stat.inner_text()
             page.locator("#audio-player").evaluate(
                 """player => {
-                  player.dataset.statSeekedTime = '';
-                  player.addEventListener('seeked', () => {
-                    player.dataset.statSeekedTime = String(player.currentTime);
+                  player.dataset.statSeekingTime = '';
+                  player.addEventListener('seeking', () => {
+                    player.dataset.statSeekingTime = String(player.currentTime);
                   }, { once: true });
                 }"""
             )
@@ -339,12 +345,12 @@ def test_speaker_merge_browser_workflow_persists_across_refresh_and_restart(
                 """() => {
                   const player = document.querySelector('#audio-player');
                   const row = document.querySelector('#segment-list .segment[data-index="0"]');
-                  return player.dataset.statSeekedTime !== ''
+                  return player.dataset.statSeekingTime !== ''
                     && row?.classList.contains('is-stat-target');
                 }"""
             )
             assert float(
-                page.locator("#audio-player").get_attribute("data-stat-seeked-time") or "nan"
+                page.locator("#audio-player").get_attribute("data-stat-seeking-time") or "nan"
             ) == pytest.approx(0.25, abs=0.1)
 
             page.locator("#export-format").select_option("json")
