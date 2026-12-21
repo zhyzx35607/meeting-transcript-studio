@@ -201,6 +201,31 @@ uv run --locked python scripts/smoke_segment_loop_proofreading.py
 
 会议详情中的“搜索会议原话”可用于在当前会议内查找。输入关键词，并在“筛选发言人”中选择发言人，两项条件会同时生效；选择“全部发言人”可取消发言人限制。结果会显示命中数量、片段时间和带关键词高亮的上下文。点击命中或使用“上一个”和“下一个”按钮，可定位到对应转写片段及其时间戳；会议有源录音且片段时间有效时，也可回听原声。在格式菜单中选择 TXT 或 Markdown，再点击“导出筛选结果”，即可导出当前匹配片段。导出内容仅包含同时符合当前关键词和发言人筛选条件的片段，并保留每段的发言人、起止时间戳和正文。
 
+#### 点击关键词命中片段并回听
+
+先安装锁定依赖并启动工作台：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-search-listen-venv"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
+```
+
+在浏览器打开 `http://127.0.0.1:8000`，进入一场带源录音且转写中包含“发布计划”的会议，在“搜索会议原话”中输入“发布计划”，再点击对应命中项。工作台会定位到该转写片段及录音时间；随后主动点击播放器的播放按钮回听原声。单独导入 SRT 或 WebVTT 不包含源录音，不能用于回听。
+
+可在另一个终端运行真实浏览器冒烟。它会自行启动隔离的工作台，使用两个项目样例会议验证跨会议搜索、点击命中后的定位和播放；示例关键词 `or` 同时命中这两份固定转写：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-search-listen-venv"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv run --locked python scripts/smoke_cross_meeting_search.py --fixtures --query or
+```
+
+`TMPDIR` 用于冒烟运行时的临时会议数据和服务日志目录，脚本结束会清理该目录。`PLAYWRIGHT_BROWSERS_PATH` 应指向已安装 Chromium 的 Playwright 浏览器缓存目录（常见 Linux 默认值如上）；本步骤复用现有浏览器，不安装 Chromium。样例录音配套的是预置转写文本，不代表 ASR 识别结果；脚本不运行 ASR，也不覆盖识别准确率。该脚本不保存截图或持久化完整日志；服务日志临时位于 `$TMPDIR/cross-meeting-search-smoke-*/server.log`，正常结束时随临时目录删除，检测到服务 traceback 时会将完整日志附在错误输出中。
+
 可运行以下回归用例，检查关键词/发言人搜索过滤及筛选导出内容；它们覆盖 HTTP/API 行为，不替代浏览器中的点击定位检查：
 
 ```bash
