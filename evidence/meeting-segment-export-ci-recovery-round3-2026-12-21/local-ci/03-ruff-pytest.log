@@ -1,0 +1,10 @@
+command: uv run --locked ruff check . && uv run --locked pytest -q
+environment: UV_PROJECT_ENVIRONMENT='/data/factory-workspaces/auto-20261220-meeting-segment-export-ci-recovery/.ci-runner-temp/venv' MTS_MODEL_CACHE='/data/factory-workspaces/auto-20261220-meeting-segment-export-ci-recovery/.ci-runner-temp/meeting-transcript-studio/models' MTS_LANGUAGE=en MTS_MODEL=tiny.en MTS_REQUIRE_BROWSER_SMOKE=1
+
+All checks passed!
+........................................................................ [ 33%]
+........................................................................ [ 66%]
+.......................................................................  [100%]
+215 passed in 207.18s (0:03:27)
+
+exit_code: 0

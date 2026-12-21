@@ -1,0 +1,7 @@
+command: uv sync --locked --extra browser-smoke
+environment: UV_PROJECT_ENVIRONMENT='/data/factory-workspaces/auto-20261220-meeting-segment-export-ci-recovery/.ci-runner-temp/venv'
+
+Resolved 52 packages in 3ms
+Checked 34 packages in 11ms
+
+exit_code: 0

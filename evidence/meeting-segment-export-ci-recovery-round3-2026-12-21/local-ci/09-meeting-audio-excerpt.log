@@ -1,0 +1,6 @@
+command: uv run --locked python scripts/smoke_meeting_audio_excerpt.py
+environment: TMPDIR='/data/factory-workspaces/auto-20261220-meeting-segment-export-ci-recovery/.ci-runner-temp' UV_PROJECT_ENVIRONMENT='/data/factory-workspaces/auto-20261220-meeting-segment-export-ci-recovery/.ci-runner-temp/venv'
+
+通过：连续 WAV 浏览器冒烟完成；证据保存在 /data/factory-workspaces/auto-20261220-meeting-segment-export-ci-recovery/.ci-runner-temp/meeting-audio-excerpt-smoke-20261221T053646Z-2018148
+
+exit_code: 0

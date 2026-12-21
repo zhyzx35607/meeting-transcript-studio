@@ -1,0 +1,78 @@
+{
+  "status": "passed",
+  "started_at": "2026-12-21T05:40:27.759666+00:00",
+  "fixture": {
+    "meeting_name": "会议摘录恢复验证（合成音频与人工字幕，非识别结果）",
+    "description": "7秒合成音频与人工配套字幕，非语音识别输出。",
+    "asr_used": false,
+    "source_segments": [
+      {
+        "start": 1.0,
+        "end": 2.0,
+        "text": "发布计划：先完成样例甲。",
+        "speaker": "甲"
+      },
+      {
+        "start": 3.0,
+        "end": 4.0,
+        "text": "无关议题：本段不得出现在导出中。",
+        "speaker": "乙"
+      },
+      {
+        "start": 5.0,
+        "end": 6.0,
+        "text": "发布计划：最后核对样例丙。",
+        "speaker": "丙"
+      }
+    ],
+    "source_frequencies_hz": [
+      220,
+      440,
+      880
+    ]
+  },
+  "selected_indices": [
+    2,
+    0
+  ],
+  "expected_audio_seconds": 2.0,
+  "expected_audio_frequencies_hz": [
+    880,
+    220
+  ],
+  "browser_version": "159.0.8154.6",
+  "audio_validation": {
+    "duration_seconds": 2.0,
+    "decoded_seconds": 2.048,
+    "windows": [
+      {
+        "start": 0.2,
+        "end": 0.8,
+        "frequency_hz": 878.3333333333334,
+        "rms": 6363.500151441488
+      },
+      {
+        "start": 1.2,
+        "end": 1.8,
+        "frequency_hz": 218.33333333333334,
+        "rms": 6363.696539109561
+      }
+    ]
+  },
+  "markdown_validation": {
+    "exact_match": true,
+    "selected_sections": 2
+  },
+  "downloads": [
+    {
+      "path": "downloads/倒序选段丙-2段.m4a",
+      "bytes": 14383
+    },
+    {
+      "path": "downloads/倒序选段丙-2段.md",
+      "bytes": 534
+    }
+  ],
+  "completed_at": "2026-12-21T05:40:47.275493+00:00",
+  "errors": []
+}

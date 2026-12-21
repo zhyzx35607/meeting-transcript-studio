@@ -1,0 +1,7 @@
+使用合成音频和人工配套字幕，不运行 ASR，不下载浏览器或模型。
+已生成配套样例：1–2秒220Hz，3–4秒440Hz，5–6秒880Hz。
+启动正式命令行服务：[项目目录]/.ci-runner-temp/venv/bin/meeting-transcript-studio --host 127.0.0.1 --port 43269
+已搜索发布计划，并按第3段、第1段的顺序勾选不连续发言。
+独立探测下载文件：ffprobe -v error -show_streams -show_format -of json [证据目录]/downloads/倒序选段丙-2段.m4a
+独立解码下载文件：ffmpeg -nostdin -v error -y -i [证据目录]/downloads/倒序选段丙-2段.m4a -ac 1 -ar 16000 -c:a pcm_s16le [证据目录]/decoded-check.wav
+下载音频独立探测及解码通过：先880Hz后220Hz，共2秒；Markdown逐字验证通过。

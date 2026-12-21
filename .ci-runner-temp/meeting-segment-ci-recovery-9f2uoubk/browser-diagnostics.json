@@ -1,0 +1,83 @@
+{
+  "console": [],
+  "page_errors": [],
+  "responses": [
+    {
+      "status": 200,
+      "url": "[本地服务]/"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/static/styles.css"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/static/app.js"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/transcript"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/decisions"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/meetings"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/action-items?status=all"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/minutes"
+    },
+    {
+      "status": 206,
+      "url": "[本地服务]/api/audio"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/action-items?status=all&assignee=all"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/topic-chapters"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/chapter-markers"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/transcript/save"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/search"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/transcript/save"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/audio-quote"
+    },
+    {
+      "status": 206,
+      "url": "blob:[本地服务]/92abb22e-8665-45b4-a254-7579f5f94430"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/transcript/save"
+    },
+    {
+      "status": 200,
+      "url": "[本地服务]/api/audio-quote"
+    }
+  ],
+  "request_failures": []
+}

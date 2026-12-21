@@ -1,0 +1,54 @@
+{
+  "segments": [
+    {
+      "start": 1,
+      "end": 2,
+      "text": "发布计划：先完成样例甲。",
+      "speaker": "甲",
+      "translation": "",
+      "translation_language": ""
+    },
+    {
+      "start": 3,
+      "end": 4,
+      "text": "无关议题：本段不得出现在导出中。",
+      "speaker": "乙",
+      "translation": "",
+      "translation_language": ""
+    },
+    {
+      "start": 5,
+      "end": 6,
+      "text": "发布计划：最后核对样例丙。",
+      "speaker": "丙",
+      "translation": "",
+      "translation_language": ""
+    }
+  ],
+  "chapter_markers": [],
+  "speakers": [
+    "甲",
+    "乙",
+    "丙"
+  ],
+  "speaker_colors": {
+    "甲": "#C96F57",
+    "乙": "#4F7C91",
+    "丙": "#8B6EAD"
+  },
+  "undo_segments": null,
+  "undo_patches": null,
+  "audio_source": "audio-0123456789abcdef0123456789abcdef.wav",
+  "audio_duration": 7.0,
+  "meeting_name": "会议摘录恢复验证（合成音频与人工字幕，非识别结果）",
+  "meeting_date": "2026-12-21",
+  "minutes_summary": "合成音频配套的人工样例字幕，不是语音识别输出。",
+  "topic_chapters": [
+    {
+      "title": "无关议题：本段不得出现在导出中",
+      "start": 1.0,
+      "end": 6.0
+    }
+  ],
+  "topic_chapters_generated": true
+}
