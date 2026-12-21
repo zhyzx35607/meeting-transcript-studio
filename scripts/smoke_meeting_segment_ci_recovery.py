@@ -240,6 +240,8 @@ def download_time_range_txt(
         {"format": "txt", "start": START, "end": END},
         status_log,
     )
+    status_log.append(f"Content-Type: {headers.get('Content-Type')}")
+    status_log.append(f"Content-Disposition: {headers.get('Content-Disposition')}")
     assert status == 200, f"TXT 导出返回 HTTP {status}：{body!r}"
     assert headers.get("Content-Type") == "text/plain; charset=utf-8"
     assert headers.get("Content-Disposition") == (
@@ -312,6 +314,10 @@ def run(artifacts_dir: Path | None = None) -> None:
             artifacts_dir.mkdir(parents=True, exist_ok=True)
             (artifacts_dir / "transcript.txt").write_bytes(download_path.read_bytes())
             (artifacts_dir / "source-transcript.json").write_bytes(transcript_path.read_bytes())
+            (artifacts_dir / "http-status.log").write_text(
+                "\n".join(status_log) + "\n", encoding="utf-8"
+            )
+            (artifacts_dir / "server.log").write_bytes(log_path.read_bytes())
     print("[通过] 服务进程已退出，临时会议和下载文件已清理")
 
 
