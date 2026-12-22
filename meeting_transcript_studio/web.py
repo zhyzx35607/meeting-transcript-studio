@@ -394,13 +394,17 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         root_server = getattr(self, "_base_server", self.server)
         self._base_server = root_server
         if meeting_id is None:
-            cookie = SimpleCookie()
-            try:
-                cookie.load(self.headers.get("Cookie", ""))
-            except (CookieError, TypeError):
+            query_values = parse_qs(urlsplit(self.path).query).get("meeting")
+            if query_values:
+                candidate = query_values[0]
+            else:
                 cookie = SimpleCookie()
-            cookie_value = cookie.get("MTS_MEETING_ID")
-            candidate = cookie_value.value if cookie_value is not None else "legacy"
+                try:
+                    cookie.load(self.headers.get("Cookie", ""))
+                except (CookieError, TypeError):
+                    cookie = SimpleCookie()
+                cookie_value = cookie.get("MTS_MEETING_ID")
+                candidate = cookie_value.value if cookie_value is not None else "legacy"
             meeting_id = candidate if candidate == "legacy" or MEETING_ID_PATTERN.fullmatch(candidate) else "legacy"
 
         data_dir = Path(getattr(root_server, "data_dir", root_server.transcript_path.parent))

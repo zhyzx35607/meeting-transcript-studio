@@ -42,6 +42,10 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+      - run: uv run --locked python scripts/smoke_meeting_result_reopen.py
+        env:
+          TMPDIR: ${{ runner.temp }}
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
       - run: uv run --locked python scripts/smoke_meeting_subtitle_export.py
         env:
           TMPDIR: ${{ runner.temp }}
@@ -80,5 +84,12 @@ jobs:
         with:
           name: meeting-audio-excerpt-smoke-${{ github.run_id }}-${{ github.run_attempt }}
           path: ${{ runner.temp }}/meeting-audio-excerpt-smoke-*
+          if-no-files-found: warn
+          retention-days: 7
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: meeting-result-reopen-smoke-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/meeting-result-reopen-smoke-*
           if-no-files-found: warn
           retention-days: 7
