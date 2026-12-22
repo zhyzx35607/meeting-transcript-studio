@@ -93,6 +93,8 @@ const minutesPreviewTranscriptSection = document.querySelector('#minutes-preview
 const minutesPreviewSegments = document.querySelector('#minutes-preview-segments');
 const exportFormat = document.querySelector('#export-format');
 const markdownExportButton = document.querySelector('#export-markdown');
+const srtExportButton = document.querySelector('#export-srt');
+const vttExportButton = document.querySelector('#export-vtt');
 const translationSourceLanguage = document.querySelector('#translation-source-language');
 const translationLanguage = document.querySelector('#translation-language');
 const translationSelectionCount = document.querySelector('#translation-selection-count');
@@ -5021,6 +5023,8 @@ document.querySelector('#copy-all').addEventListener('click', async () => {
 
 document.querySelector('.export-button').addEventListener('click', () => exportTranscript());
 markdownExportButton.addEventListener('click', () => exportTranscript('md'));
+srtExportButton.addEventListener('click', () => exportTranscript('srt'));
+vttExportButton.addEventListener('click', () => exportTranscript('vtt'));
 speakerExportButton.addEventListener('click', exportSpeakerTranscript);
 timeRangeExportButton.addEventListener('click', exportTimeRangeTranscript);
 
@@ -5331,13 +5335,20 @@ async function exportTranscript(format = exportFormat.value) {
     const url = URL.createObjectURL(blob);
     const download = document.createElement('a');
     download.href = url;
-    const extension = format === 'markdown' || format === 'md' ? 'md' : format;
+    const formatName = String(format).toLowerCase();
+    const extension = formatName === 'markdown' || formatName === 'md' ? 'md' : formatName;
     download.download = `会议记录.${extension}`;
     download.click();
     URL.revokeObjectURL(url);
-    const formatLabel = extension === 'md'
-      ? 'Markdown'
-      : exportFormat.options[exportFormat.selectedIndex].text;
+    const formatLabels = {
+      md: 'Markdown',
+      markdown: 'Markdown',
+      srt: '字幕 SRT',
+      vtt: 'WebVTT 字幕',
+    };
+    const formatLabel = formatLabels[formatName]
+      || exportFormat.options[exportFormat.selectedIndex]?.text
+      || formatName;
     setStatus(`已导出 ${formatLabel}。`);
   } catch (error) {
     setStatus(error.message || '导出失败，请重试。', true);

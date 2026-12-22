@@ -469,10 +469,14 @@ def test_segment_loop_clears_when_switching_to_meeting_without_audio(
             browser.close()
 
 
-def test_editing_saved_example_downloads_srt_and_webvtt(tmp_path: Path) -> None:
+@pytest.mark.parametrize("use_shortcut", [False, True], ids=["format-menu", "download-buttons"])
+def test_editing_saved_example_downloads_srt_and_webvtt(
+    tmp_path: Path, use_shortcut: bool
+) -> None:
     playwright = _load_playwright()
+    segments = [dict(SEGMENTS[0], start=0.125), *SEGMENTS[1:]]
     with (
-        _run_real_app(tmp_path / "meeting-data") as base_url,
+        _run_real_app(tmp_path / "meeting-data", segments) as base_url,
         playwright.sync_playwright() as runtime,
     ):
         browser = _launch_browser(playwright, runtime)
@@ -483,25 +487,30 @@ def test_editing_saved_example_downloads_srt_and_webvtt(tmp_path: Path) -> None:
             page.locator('#segment-list [data-action="edit"]').first.click()
             page.locator('#segment-list [aria-label="校对第 1 段文字"]').fill("已保存的字幕文本")
 
-            for format_name, extension, expected_timestamp in (
-                ("srt", "srt", "00:00:00,000 --> 00:00:01,000"),
-                ("vtt", "vtt", "00:00:00.000 --> 00:00:01.000"),
+            for format_name, format_label, expected_prefix in (
+                ("srt", "字幕 SRT", "1\n00:00:00,125 --> 00:00:01,000"),
+                ("vtt", "WebVTT 字幕", "WEBVTT\n\n00:00:00.125 --> 00:00:01.000"),
             ):
-                page.locator("#export-format").select_option(format_name)
+                if use_shortcut:
+                    export_button = page.locator(f"#export-{format_name}")
+                else:
+                    page.locator("#export-format").select_option(format_name)
+                    export_button = page.locator(".export-button")
                 with page.expect_download() as download_event:
-                    page.locator(".export-button").click()
+                    export_button.click()
                 download = download_event.value
-                assert download.suggested_filename == f"会议记录.{extension}"
+                assert download.suggested_filename == f"会议记录.{format_name}"
                 path = tmp_path / download.suggested_filename
                 download.save_as(path)
                 content = path.read_text(encoding="utf-8")
-                assert expected_timestamp in content
-                assert "甲方：已保存的字幕文本" in content
+                assert content.startswith(f"{expected_prefix}\n甲方：已保存的字幕文本\n\n")
+                assert content.endswith("\n总结\n")
+                playwright.expect(page.locator("#status")).to_have_text(f"已导出 {format_label}。")
 
             with urlopen(f"{base_url}/api/transcript") as response:
                 saved = json.loads(response.read())
             assert saved["segments"][0]["text"] == "已保存的字幕文本"
-            assert saved["segments"][0]["start"] == 0.0
+            assert saved["segments"][0]["start"] == 0.125
             assert saved["segments"][0]["end"] == 1.0
             assert saved["segments"][0]["speaker"] == "甲方"
         finally:
