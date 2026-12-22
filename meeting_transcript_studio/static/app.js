@@ -106,6 +106,8 @@ const speakerFilter = document.querySelector('#speaker-filter');
 const speakerExportFormat = document.querySelector('#speaker-export-format');
 const speakerExportButton = document.querySelector('#speaker-export');
 const speakerExportStatus = document.querySelector('#speaker-export-status');
+const speakerExportStatusText = document.querySelector('#speaker-export-status-message');
+const speakerExportRetryButton = document.querySelector('#speaker-export-retry');
 const timeRangeStartInput = document.querySelector('#time-range-start');
 const timeRangeEndInput = document.querySelector('#time-range-end');
 const timeRangeExportButton = document.querySelector('#time-range-export');
@@ -177,6 +179,9 @@ let speakerMergeLoading = false;
 let speakerMergeSaving = false;
 let speakerExporting = false;
 let speakerExportStatusMessage = '';
+let pendingSubtitleExport = null;
+let subtitleExportInProgress = false;
+let subtitleExportContextVersion = 0;
 let timeRangeExporting = false;
 const speakerColorPalette = ['#C96F57', '#4F7C91', '#8B6EAD', '#7B8E46', '#B2783D', '#4D8A78', '#B15F82', '#6B75A8'];
 let actionItems = [];
@@ -1533,17 +1538,39 @@ function restoreSpeakerColors(value) {
 
 function setSpeakerExportStatus(message, isError = false) {
   speakerExportStatusMessage = message;
-  speakerExportStatus.textContent = message;
+  speakerExportStatusText.textContent = message;
+  speakerExportStatus.hidden = false;
   speakerExportStatus.classList.toggle('error', isError);
   setStatus(message, isError);
 }
 
 function clearSpeakerExportStatus() {
+  if (pendingSubtitleExport) return;
   const previousMessage = speakerExportStatusMessage;
   speakerExportStatusMessage = '';
-  speakerExportStatus.textContent = '';
+  speakerExportStatusText.textContent = '';
+  speakerExportStatus.hidden = true;
   speakerExportStatus.classList.remove('error');
   if (previousMessage && statusBox.textContent === previousMessage) setStatus('');
+}
+
+function clearPendingSubtitleExport() {
+  pendingSubtitleExport = null;
+  speakerExportRetryButton.hidden = true;
+  speakerExportRetryButton.disabled = false;
+  if (!speakerExportStatusText.textContent) speakerExportStatus.hidden = true;
+}
+
+function setPendingSubtitleExport(request) {
+  pendingSubtitleExport = request;
+  speakerExportRetryButton.hidden = false;
+  speakerExportStatus.hidden = false;
+}
+
+function invalidateSubtitleExportContext() {
+  subtitleExportContextVersion += 1;
+  clearPendingSubtitleExport();
+  clearSpeakerExportStatus();
 }
 
 function readTimeRangeFilter() {
@@ -1671,7 +1698,8 @@ function updateSpeakerExportControls(announce = false) {
   if (!canExport) message = `请输入搜索关键词或选择发言人筛选，再导出筛选结果 ${formatLabel}。`;
 
   if (message) {
-    speakerExportStatus.textContent = message;
+    speakerExportStatusText.textContent = message;
+    speakerExportStatus.hidden = false;
     speakerExportStatus.classList.remove('error');
     if (announce || !statusBox.textContent || statusBox.textContent === speakerExportStatusMessage) {
       setSpeakerExportStatus(message);
@@ -1697,6 +1725,7 @@ function renderSpeakerControls() {
   speakerFilter.value = [...speakerFilter.options].some((option) => option.value === previousFilter)
     ? previousFilter
     : 'all';
+  if (speakerFilter.value !== previousFilter) invalidateSubtitleExportContext();
   updateSpeakerExportControls();
 
   speakerList.replaceChildren();
@@ -3718,21 +3747,26 @@ function codePointOffsetToUtf16(value, offset) {
 }
 
 searchInput.addEventListener('input', () => {
+  invalidateSubtitleExportContext();
   updateSpeakerExportControls();
   updateTimeRangeControls(true);
   updateSearchVisibility();
   scheduleSearch();
 });
 speakerFilter.addEventListener('change', () => {
+  invalidateSubtitleExportContext();
   updateSpeakerExportControls(true);
   updateTimeRangeControls(true);
   scheduleSearch();
 });
 speakerExportFormat?.addEventListener('change', () => {
+  invalidateSubtitleExportContext();
   updateSpeakerExportControls(true);
 });
+exportFormat?.addEventListener('change', invalidateSubtitleExportContext);
 for (const input of [timeRangeStartInput, timeRangeEndInput]) {
   input.addEventListener('input', () => {
+    invalidateSubtitleExportContext();
     updateTimeRangeControls(true);
     updateSpeakerExportControls();
     filterSearchResults();
@@ -4678,6 +4712,7 @@ async function selectMeetingForSearch(meetingId) {
     await saveCurrentTranscript();
     if (selectionRequestId !== meetingSelectionRequestId) return;
     await postJson('/api/meetings/select', { meeting_id: meetingId });
+    invalidateSubtitleExportContext();
     activeMeetingId = meetingId;
     if (!await restoreTranscript()) throw new Error('切换会议后无法读取会议记录。');
     if (selectionRequestId !== meetingSelectionRequestId) return;
@@ -4722,6 +4757,7 @@ async function restoreTranscript() {
     const result = await getJson('/api/transcript');
     if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
     rangeWavMeetingLoading = false;
+    if (activeMeetingId !== (result.meeting_id || 'legacy')) invalidateSubtitleExportContext();
     activeMeetingId = result.meeting_id || 'legacy';
     resetTimeRange();
     audioAvailable = result.audio_available === true;
@@ -5227,7 +5263,76 @@ function speakerExportFilename(response, fallbackName, formatName = 'txt') {
   return fallback;
 }
 
+function subtitleContentMatchesFormat(content, format) {
+  if (format === 'srt') {
+    return /^\uFEFF?1\r?\n\d{2,}:\d{2}:\d{2},\d{3} --> \d{2,}:\d{2}:\d{2},\d{3}\r?\n/.test(content);
+  }
+  return /^\uFEFF?WEBVTT(?:[ \t][^\r\n]*)?\r?\n/.test(content);
+}
+
+async function downloadSubtitleExport(request) {
+  if (subtitleExportInProgress) return false;
+  subtitleExportInProgress = true;
+  clearPendingSubtitleExport();
+  speakerExportRetryButton.disabled = true;
+  try {
+    if (request.meetingId !== activeMeetingId) {
+      throw new Error('当前会议已切换，请切回发起导出时的会议后重试。');
+    }
+
+    const response = await fetch('/api/export', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: request.body,
+    });
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.detail || result.error || '字幕导出失败，请重试。');
+    }
+
+    const contentType = (response.headers.get('Content-Type') || '')
+      .split(';', 1)[0]
+      .trim()
+      .toLowerCase();
+    const expectedContentType = request.format === 'srt' ? 'application/x-subrip' : 'text/vtt';
+    if (contentType !== expectedContentType) {
+      throw new Error('服务器返回的字幕格式与所请求的格式不符，请重试。');
+    }
+
+    const blob = await response.blob();
+    if (!blob.size) throw new Error('服务器返回了空字幕文件，请重试。');
+    if (!subtitleContentMatchesFormat(await blob.text(), request.format)) {
+      throw new Error('服务器返回的字幕内容格式无效，请重试。');
+    }
+
+    const filename = request.filenameForResponse
+      ? request.filenameForResponse(response)
+      : request.filename;
+    downloadUrl(URL.createObjectURL(blob), filename, true);
+    if (request.contextVersion === subtitleExportContextVersion) {
+      setSpeakerExportStatus(request.successMessage);
+    }
+    return true;
+  } catch (error) {
+    if (request.contextVersion === subtitleExportContextVersion) {
+      setPendingSubtitleExport(request);
+      setSpeakerExportStatus(error.message || '字幕导出失败，请重试。', true);
+    }
+    return false;
+  } finally {
+    subtitleExportInProgress = false;
+    speakerExportRetryButton.disabled = false;
+  }
+}
+
+speakerExportRetryButton.addEventListener('click', async () => {
+  if (!pendingSubtitleExport || subtitleExportInProgress) return;
+  await downloadSubtitleExport(pendingSubtitleExport);
+});
+
 async function exportSpeakerTranscript() {
+  const requestContextVersion = subtitleExportContextVersion;
+  const meetingId = activeMeetingId;
   const filterValue = speakerFilter.value || 'all';
   const query = searchInput.value.trim();
   const speaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
@@ -5293,6 +5398,18 @@ async function exportSpeakerTranscript() {
       payload.start = range.start;
       payload.end = range.end;
     }
+    if (formatName === 'srt' || formatName === 'vtt') {
+      const fallbackName = speaker || (unlabeled ? 'unlabeled' : 'search-results');
+      await downloadSubtitleExport({
+        meetingId,
+        format: formatName,
+        body: JSON.stringify(payload),
+        filenameForResponse: (response) => speakerExportFilename(response, fallbackName, formatName),
+        successMessage: `已导出（${contextLabel}）${formatLabel}。`,
+        contextVersion: requestContextVersion,
+      });
+      return;
+    }
     const response = await fetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -5335,8 +5452,24 @@ async function exportTranscript(format = exportFormat.value) {
     setStatus('当前会议没有可导出的转录内容。', true);
     return;
   }
+  const formatName = String(format).toLowerCase();
+  const requestContextVersion = subtitleExportContextVersion;
+  const subtitleRequest = formatName === 'srt' || formatName === 'vtt'
+    ? {
+      meetingId: activeMeetingId,
+      format: formatName,
+      body: JSON.stringify({ segments, format: formatName }),
+      filename: `会议记录.${formatName}`,
+      successMessage: formatName === 'srt' ? '已导出 字幕 SRT。' : '已导出 WebVTT 字幕。',
+      contextVersion: requestContextVersion,
+    }
+    : null;
   try {
     await saveCurrentTranscript();
+    if (subtitleRequest) {
+      await downloadSubtitleExport(subtitleRequest);
+      return;
+    }
     const response = await fetch('/api/export', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -5350,7 +5483,6 @@ async function exportTranscript(format = exportFormat.value) {
     const url = URL.createObjectURL(blob);
     const download = document.createElement('a');
     download.href = url;
-    const formatName = String(format).toLowerCase();
     const extension = formatName === 'markdown' || formatName === 'md' ? 'md' : formatName;
     download.download = `会议记录.${extension}`;
     download.click();

@@ -8,4 +8,5 @@ __pycache__/
 .smoke-data/
 .smoke-transcription-response.json
 .tmp/
+.tmp-subtitle-retry/
 *.egg-info/

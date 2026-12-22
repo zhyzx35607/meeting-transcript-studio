@@ -86,7 +86,7 @@ def download_filtered_txt(page: Page, downloads: Path) -> tuple[Path, list[str]]
     download_path = downloads / "filtered-transcript.txt"
     download_event.value.save_as(download_path)
     page.wait_for_function(
-        """() => document.querySelector('#speaker-export-status').textContent.trim()
+        """() => document.querySelector('#speaker-export-status-message').textContent.trim()
           .includes('已导出')""",
         timeout=30_000,
     )
@@ -197,7 +197,7 @@ def run() -> None:
                 assert page.locator("#empty-search").inner_text().strip() == "没有找到符合条件的片段"
                 page.locator("#speaker-export").click()
                 page.wait_for_function(
-                    "expected => document.querySelector('#speaker-export-status').textContent.trim() === expected",
+                    "expected => document.querySelector('#speaker-export-status-message').textContent.trim() === expected",
                     arg=NO_MATCH_EXPORT_MESSAGE,
                     timeout=30_000,
                 )

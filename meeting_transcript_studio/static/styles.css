@@ -243,7 +243,7 @@ h2 { font-family: var(--serif); font-size: 17px; margin: 0; font-weight: 600; }
 .speaker-filter .button { min-height: 31px; padding: 0 9px; font-size: 10px; }
 .speaker-filter .button:disabled { opacity: .55; cursor: not-allowed; }
 .speaker-export-status { flex: 1 1 100%; color: #7c8276; font-size: 9px; line-height: 1.4; }
-.speaker-export-status:empty { display: none; }
+.speaker-export-status[hidden] { display: none; }
 .speaker-export-status.error { color: #a54f40; }
 .speaker-summary { display: grid; gap: 5px; margin-top: 10px; }
 .speaker-stat-item { display: grid; grid-template-columns: 12px minmax(95px, .8fr) repeat(4, minmax(72px, 1fr)); align-items: center; gap: 7px; width: 100%; padding: 7px 9px; border: 1px solid transparent; border-radius: 6px; background: #eff2eb; color: #5f6d57; text-align: left; cursor: pointer; font-size: 9px; font-variant-numeric: tabular-nums; }
