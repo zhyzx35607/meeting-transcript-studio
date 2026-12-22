@@ -50,6 +50,10 @@ jobs:
       - run: uv run --locked python scripts/smoke_meeting_action_items.py
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
+      - run: uv run --locked python scripts/smoke_meeting_action_items_export.py
+        env:
+          TMPDIR: ${{ runner.temp }}
+          UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
       - name: 安装 FFmpeg
         run: |
           set -euo pipefail

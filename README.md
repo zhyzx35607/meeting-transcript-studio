@@ -117,13 +117,20 @@ uv run --locked playwright install --with-deps chromium
 uv run --locked python scripts/smoke_transcript_filtered_export.py
 uv run --locked python scripts/smoke_meeting_speaker_export.py
 uv run --locked python scripts/smoke_meeting_filtered_subtitles.py
-uv run --locked python scripts/smoke_meeting_result_reopen.py
+uv run --locked python scripts/smoke_meeting_subtitle_export.py
 uv run --locked python scripts/smoke_meeting_action_items.py
+uv run --locked python scripts/smoke_meeting_action_items_export.py
 ```
 
 `smoke_meeting_filtered_subtitles.py` 使用 `examples/filtered_subtitles/transcript.json` 的合成预置会议，在真实工作台页面复核筛选字幕导出；脚本无需额外命令行参数，也不调用 ASR。SRT/WebVTT 的筛选导出只包含当前匹配片段并保留原始时间戳；“下载完整 SRT”或“下载完整 WebVTT”用于整场会议，不受页面筛选影响。截图、实际下载和日志保留于输出提示的 `$TMPDIR/meeting-filtered-subtitles-smoke-*` 目录。
 
 `smoke_meeting_result_reopen.py` 通过字幕导入 API 建立两个独立的合成会议（不调用 ASR），并用真实 Chromium 从当前会议跨会议搜索、点击结果重新打开存档会议。它校验重新打开后的会议 ID 和字幕片段，并在刷新后复核记录仍保持一致；截图、服务日志和导入记录保留于 `$TMPDIR/meeting-result-reopen-smoke-*`。
+
+该重开冒烟可单独复跑，不属于当前 CI 的独立冒烟步骤：
+
+```bash
+uv run --locked python scripts/smoke_meeting_result_reopen.py
+```
 
 CI 还会检查本机媒体工具并执行音频摘录冒烟。先安装包含 `ffprobe` 的 FFmpeg（Ubuntu 可运行 `sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg`，其他平台使用各自的包管理器），再执行：
 
@@ -580,6 +587,21 @@ uv run --locked python scripts/smoke_meeting_action_items.py
 
 设置 `MTS_ACTION_ITEMS_SMOKE_ARTIFACTS` 可保留实际下载的 Markdown 和截图。脚本直接读取本地固定转写，并用样例音频验证来源时间定位。
 
+#### 行动项编辑与导出专项浏览器冒烟
+
+`scripts/smoke_meeting_action_items_export.py` 使用真实 Chromium 和隔离的临时会议库，验证读取已保存会议、人工确认候选、编辑保存后持久化，以及实际下载并核对包含时间戳和来源原文的简体中文 Markdown 与 CSV 文件；其中 CSV 还会校验 UTF-8 BOM 和中文字段，并确认两种文件均不导出未人工确认的候选。脚本自行启动本地工作台，使用固定合成转写，不需要语音识别模型或额外服务，也不会修改已有会议。
+
+以下命令将 uv 虚拟环境和下载缓存放在 `$TMPDIR` 下，并复用 `PLAYWRIGHT_BROWSERS_PATH` 指向的已安装 Chromium；不运行浏览器安装命令：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-action-items-export-venv"
+export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-action-items-export-uv-cache"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_meeting_action_items_export.py
+```
+
 ### 生成会议后续跟进草稿
 
 打开会议详情中的“跟进邮件草稿”区域生成草稿。内容基于当前会议名称、日期、已保存的纪要摘要和行动项，可直接编辑，再复制到剪贴板或下载为文本文件。生成时，负责人沿用已保存行动项中的负责人，转录来源时间戳取自该行动项关联转写片段的开始时间。
@@ -777,7 +799,7 @@ uv run --locked python scripts/smoke_transcript_search.py --asr
 uv run --locked python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
-GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium；226 个 pytest 断言按六个分片并行执行，另一个作业运行 Ruff，以及转写筛选导出、发言人筛选、会议筛选字幕、跨会议结果重开、会议字幕导出和行动项六个浏览器冒烟；再安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；每个作业超时为 6 分钟，uv 下载缓存由 Actions 缓存复用。会议筛选字幕、跨会议结果重开和音频摘录冒烟的证据目录会作为 Actions 工件上传，即使作业失败也会尝试上传。
+GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流只有一个 `test` 作业，在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium，依次运行 Ruff、完整 pytest 测试集，以及转写筛选导出、发言人筛选、会议筛选字幕、会议字幕导出、行动项和行动项编辑与导出专项浏览器冒烟；再安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；作业超时为 20 分钟，uv 依赖缓存由 Actions 按 `uv.lock` 复用。会议筛选字幕和音频摘录冒烟的证据目录会作为 Actions 工件上传，保留 7 天，即使前面步骤失败也会尝试上传。
 
 要从干净的临时环境冷启动并复制 CI 检查，可在项目根目录用 Bash 执行：
 
@@ -800,9 +822,9 @@ uv run --locked ruff check . && uv run --locked pytest -q
 uv run --locked python scripts/smoke_transcript_filtered_export.py
 uv run --locked python scripts/smoke_meeting_speaker_export.py
 uv run --locked python scripts/smoke_meeting_filtered_subtitles.py
-uv run --locked python scripts/smoke_meeting_result_reopen.py
 uv run --locked python scripts/smoke_meeting_subtitle_export.py
 uv run --locked python scripts/smoke_meeting_action_items.py
+uv run --locked python scripts/smoke_meeting_action_items_export.py
 sudo apt-get update
 sudo apt-get install --no-install-recommends -y ffmpeg
 command -v ffmpeg
