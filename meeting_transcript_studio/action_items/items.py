@@ -54,7 +54,14 @@ _OWNER_TOKEN = (
     r"[\u4e00-\u9fff][A-Za-z0-9_.-]{1,16}|"
     r"[A-Z][A-Za-z0-9_.-]*(?:\s+[A-Z][A-Za-z0-9_.-]*)?)"
 )
-_NON_OWNER_TOKENS = {"请", "需要", "需", "麻烦", "记得", "务必", "必须", "要"}
+_NON_OWNER_PHRASE = re.compile(
+    r"(?:(?:[我你他她它]们?|大家|各位)|会[前后]|(?:稍|随|之)后|现在|接下来|"
+    r"早上|上午|中午|下午|晚上|"
+    r"(?:在|于|到)?(?:[今明后当]天|[本下]周[一二三四五六日天]?|"
+    r"周[一二三四五六日天])(?:之?[前后])?)*"
+    r"(?:请|需(?:要)?|应(?:该|当)?|麻烦|记得|务必|必须|可以|要|"
+    r"尽[快早]|及时|马上|立即|立刻|先|再)*"
+)
 _OWNER_ASSIGNMENT = re.compile(
     rf"(?:由|请|麻烦|让|交给)\s*(?P<assigned>{_OWNER_TOKEN})"
     rf"(?=(?:来|会|将|帮忙?)?(?:{_OWNER_ACTION})|(?:在|于|到|截至|最迟))|"
@@ -149,7 +156,7 @@ def _candidate_assignee(text: str, segment: dict[str, Any]) -> str:
         owner = explicit.group("assigned") or explicit.group("direct")
         if owner:
             owner = _clean_owner(owner)
-            if owner not in _NON_OWNER_TOKENS:
+            if not _NON_OWNER_PHRASE.fullmatch(owner):
                 return owner
     english = _ENGLISH_OWNER.search(text)
     if english and english.group("name").casefold() not in _ENGLISH_NON_NAMES:

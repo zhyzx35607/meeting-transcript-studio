@@ -1,0 +1,31 @@
+{
+  "segments": [
+    {
+      "start": 4.0,
+      "end": 7.0,
+      "text": "参会者甲负责在2026年12月20日前提交预算方案。",
+      "speaker": "脱敏发言人甲"
+    },
+    {
+      "start": 8.0,
+      "end": 10.0,
+      "text": "普通发言人提到要在周五前更新议程。",
+      "speaker": "脱敏发言人乙"
+    }
+  ],
+  "chapter_markers": [],
+  "topic_chapters": null,
+  "topic_chapters_generated": false,
+  "speakers": [
+    "脱敏发言人甲",
+    "脱敏发言人乙"
+  ],
+  "speaker_colors": {},
+  "undo_segments": null,
+  "undo_patches": null,
+  "audio_source": "audio-0123456789abcdef0123456789abcdef.wav",
+  "audio_duration": 11.0,
+  "meeting_name": "行动项合成样例会议",
+  "meeting_date": "2026-12-14",
+  "minutes_summary": ""
+}

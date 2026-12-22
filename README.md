@@ -9,7 +9,7 @@
 - 导入 WAV、MP3、M4A、MP4、MOV、MKV、FLAC、OGG、WebM、AAC 等常见音视频，也可导入 UTF-8 编码的 SRT 和 WebVTT。
 - 逐段校对文字、调整起止时间、拆分片段和标注发言人。发言统计显示时长、轮次及占比，点击统计项可以定位片段和录音。
 - 在当前会议内搜索原话，并按发言人、关键词和时间范围组合筛选。筛选结果可以导出 TXT 或 Markdown，时间范围入口导出 TXT。
-- 导出完整会议为 Markdown、TXT、SRT、VTT、JSON 或单文件 HTML，也可以生成会议纪要 PDF、行动项和音频摘录。
+- 导出完整会议为 Markdown、TXT、SRT、VTT、JSON 或单文件 HTML，也可以生成会议纪要 PDF、整理行动项并复制或下载 Markdown、制作音频摘录。
 - 支持跨会议搜索、章节标记、议题章节、双语字幕、术语批量修正、行动项、决策记录和跟进邮件草稿。
 
 ## 安装与启动
@@ -162,7 +162,7 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 1. 启动工作台后选择或拖放音视频文件，等待本地转写完成，也可以导入已有的 SRT 或 WebVTT 字幕。
 2. 在“会议记录”中校对文字、时间戳和发言人。会议有源录音时，点击片段文字或时间可以定位和回听。
 3. 使用“搜索会议原话”“筛选发言人”和时间范围控件组合定位内容，按需导出 TXT 或 Markdown。
-4. 在“会议行动项”中生成候选，核对事项、负责人和可选截止日期后保存，再按状态、负责人和截止日期导出 Markdown、CSV 或 `.ics`。
+4. 在“会议行动项”中生成候选，核对事项、负责人和可选截止日期后保存，再按状态、负责人和截止日期筛选，复制 Markdown 或导出 Markdown、CSV、`.ics`。整理已保存会议时，可在页面顶部“跨会议搜索”输入原文关键词，点击结果打开。
 
 ## 导入 SRT 或 WebVTT 字幕
 
@@ -497,52 +497,41 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv
 
 ### 从转写整理会议行动项
 
-打开已有会议，在正式会议详情的“会议行动项”面板点击“从转写生成候选”，即可使用已有转写，无需重新运行语音识别。候选附有来源原文、片段时间戳和可用的发言人信息；点击原文可定位转写，会议有源录音时还可跳转回听，核对上下文。候选须人工确认，不会自动保存；原文未明确的负责人或截止日期保持为空，按未指定处理，不臆造人员或日期，可在核对后手动补充。若没有找到明确的待办表述，候选区域会提示“没有发现明确的待办表述。你可以从某段转写旁手动添加。”；状态提示为“没有发现明确的行动项候选。”。这不代表会议没有后续事项，可从转写中选中文字，点击“添加行动项”手动创建。候选列表为空时也会显示“没有待确认的候选。”。
+在页面顶部“跨会议搜索”输入原文关键词，点击结果打开已保存会议，即可查看转写和行动项。行动项功能直接复用已有转写，候选整理、编辑、复制和导出均在本机完成。
 
-核对后可编辑候选的事项、负责人和可选截止日期，勾选并点击“添加所选”保存。已保存条目仍可编辑、标记完成或删除，并保留来源原文和时间戳；行动项会随会议保存。点击“导出 Markdown”可下载可继续编辑的简体中文 `.md` 清单，包含当前保存的事项、状态、负责人、截止日期及来源原文和起止时间戳；未填写的负责人或日期显示为“未指定”。清单可按状态、负责人和截止日期筛选，Markdown、CSV 和 `.ics` 导出均使用当前筛选结果。清单为空时，默认筛选提示“还没有行动项，从某段转写旁添加一条吧。”；按未完成或已完成状态筛选时，分别提示“没有未完成的行动项。”或“还没有已完成的行动项。”；按负责人或截止日期筛选且无匹配项时，提示“没有符合筛选条件的行动项。”。Markdown 和 CSV 保留来源时间戳；无匹配条目时，Markdown 显示“暂无行动项。”，CSV 仍导出表头。`.ics` 仅将有截止日期的条目导出为全天事件，无日期的条目会跳过并反馈数量；没有可导出条目时，空日历也是正常结果。
+1. 在“会议行动项”面板点击“从转写生成候选”，查看事项建议及来源原文、起止时间戳和可用的发言人信息。
+2. 核对并编辑事项、负责人和可选截止日期，勾选后点击“添加所选”保存。原文未明确的负责人或日期保持留空，界面和 Markdown 显示“未指定”，可在核对后补充。也可在转写片段中划选文字，点击“添加行动项”手动创建。
+3. 在已保存清单中修改内容并点击“保存修改”，或勾选完成、删除条目。行动项随会议保存，刷新页面或重启工作台后可继续整理。点击来源原文可定位对应转写，会议包含源录音时还可跳转回听。
+4. 按状态、负责人和截止日期筛选，再点击“复制 Markdown”复制到剪贴板，或点击“导出 Markdown”下载 `.md` 文件。两种方式都使用当前筛选下已保存的事项，包含完成状态、负责人、截止日期、来源原文和起止时间戳。
 
-### 生成会议后续跟进草稿
+候选需人工确认后加入清单。没有明确待办时可从片段手动添加，空清单的 Markdown 显示“暂无行动项。”。现有 CSV 和日历 `.ics` 导出也沿用当前筛选，CSV 保留来源时间戳，`.ics` 将有截止日期的事项导出为全天事件，并提示跳过的无日期条目数。
 
-打开会议详情中的“跟进邮件草稿”区域生成草稿。内容基于当前会议名称、日期、已保存的纪要摘要和行动项；可直接编辑，再复制到剪贴板或下载为文本文件。生成时，负责人沿用已保存行动项中的负责人，转录来源时间戳取自该行动项关联转写片段的开始时间。
+#### 固定合成转写样例
 
-运行端到端冒烟会启动真实本地工作台和 Chromium，先检查空工作台提示，再载入本地转写样例，验证无候选提示、行动项生成、发言人和时间戳追溯，以及 Markdown 下载内容；数据和导出文件均使用临时目录，不运行语音识别模型：
+在仓库根目录安装依赖后，可直接启动 `examples/action_items/` 中的样例。
 
 ```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-action-items-smoke-venv" UV_CACHE_DIR="$TMPDIR/uv-cache" uv run --locked --extra browser-smoke python scripts/smoke_transcript_action_items.py
+uv sync --locked
+uv run --locked python examples/action_items/demo.py
 ```
 
-原有 HTTP 接口冒烟还可验证候选编辑及 Markdown 导出：
+浏览器打开 <http://127.0.0.1:8765>，在“跨会议搜索”输入“预算方案”，点击结果打开样例，再按上面的步骤生成候选、核对保存、复制或下载 Markdown。`transcript.json` 包含两段固定合成转写，可核对明确负责人和日期，以及缺失字段显示“未指定”的情况。播放器复用 `tests/fixtures/short.wav` 中的 JFK 1961 年英语演讲夹具，中文合成转写与音频独立编写，时间戳用于验证定位与跳转。样例使用退出即清理的临时会议库，直接载入文字稿，整个行动项流程均在本机完成。可用 `--host` 和 `--port` 调整监听地址。样例来源说明见 [SOURCE.md](examples/action_items/SOURCE.md)。
+
+#### 行动项浏览器冒烟
+
+`scripts/smoke_meeting_action_items.py` 启动真实工作台与 Chromium，使用临时预置转写验证查看、候选确认、手动添加、编辑事项和负责人、完成状态、刷新恢复、来源定位，以及 Markdown 复制和实际下载。运行前安装浏览器测试依赖，并将 Playwright 指向已安装的 Chromium。
 
 ```bash
-python scripts/smoke_action_items_export.py
-```
-
-真实浏览器冒烟脚本会启动本地工作台，默认载入脱敏示例转写，再生成候选、修改负责人、点击来源回听并检查 Markdown 下载内容；如需额外验证真实语音识别，可使用 `--online` 上传示例音频并调用 faster-whisper。运行前需安装浏览器依赖，并将 Playwright 指向机器上已安装的 Chromium，不要重复下载浏览器。
-
-```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-export UV_PROJECT_ENVIRONMENT="$TMPDIR/meeting-transcript-studio-smoke-venv"
-export UV_CACHE_DIR="$TMPDIR/meeting-transcript-studio-uv-cache"
 export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
 uv sync --locked --extra browser-smoke
-uv run --locked python scripts/smoke_transcript_action_items.py
-uv run --locked python scripts/smoke_transcript_action_items.py --online
-```
-
-默认脚本用脱敏预置转写与 `tests/fixtures/short.wav`，跳过模型下载和 ASR，但仍通过真实 Chromium 页面验证生成、可见时间戳、原文关联、编辑、勾选完成、重启保留、来源定位/播放及 Markdown 下载。可选 `--online` 使用 `tests/fixtures/search-and-correction.wav` 和真实 faster-whisper 模型；首次运行可能需要下载 `tiny.en`。两种模式的数据目录和下载目录均为临时目录，不会改动现有会议记录；Markdown 断言会对照持久化 `action_items.json` 中的事项、状态、负责人、来源原文及起止时间戳。
-
-如需快速验证从正式会议详情生成行动项候选、核对并保存，以及从选中转写手动创建行动项，可运行 `scripts/smoke_meeting_action_items.py` 真实浏览器冒烟。该脚本使用临时预置会议和 `tests/fixtures/short.wav`，不运行语音识别；还会检查事项、负责人和截止日期编辑、完成状态与刷新持久化、来源原文精确定位、音频跳转、实际 Markdown 下载内容及浏览器错误。候选没有明确负责人或截止日期时，UI 和导出的 Markdown 都显示“未指定”。在仓库根目录安装浏览器冒烟依赖，并复用已安装的 Chromium 后运行：
-
-```bash
-uv sync --locked --extra browser-smoke
-uv run --locked playwright install --with-deps chromium
-uv run --locked ruff check . && uv run --locked pytest -q
-uv run --locked python scripts/smoke_transcript_filtered_export.py
 uv run --locked python scripts/smoke_meeting_action_items.py
 ```
 
-上述命令与 `.github/workflows/ci.yml` 的浏览器冒烟步骤一致（脚本本身也可用 `uv run --locked python scripts/smoke_meeting_action_items.py` 直接运行）。本轮复核的完整差异、命令输出、真实下载 Markdown 和截图见 [`evidence/action-items-round2/`](evidence/action-items-round2/)。示例数据是本地合成且已脱敏的 `transcript.json`，不调用 ASR，也不代表客户会议；远程 CI 若因工作进程超时而中断，不改变已成功的本地验证结论。
+设置 `MTS_ACTION_ITEMS_SMOKE_ARTIFACTS` 可保留实际下载的 Markdown 和截图。脚本直接读取本地固定转写，并用样例音频验证来源时间定位。
+
+### 生成会议后续跟进草稿
+
+打开会议详情中的“跟进邮件草稿”区域生成草稿。内容基于当前会议名称、日期、已保存的纪要摘要和行动项，可直接编辑，再复制到剪贴板或下载为文本文件。生成时，负责人沿用已保存行动项中的负责人，转录来源时间戳取自该行动项关联转写片段的开始时间。
 
 ### 从转写整理会议决策
 
