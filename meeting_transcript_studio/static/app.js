@@ -74,12 +74,17 @@ const undoButton = document.querySelector('#undo-correction');
 const statusBox = document.querySelector('#status');
 const minutesName = document.querySelector('#minutes-name');
 const minutesDate = document.querySelector('#minutes-date');
+const minutesStartTime = document.querySelector('#minutes-start-time');
+const minutesDuration = document.querySelector('#minutes-duration');
+const minutesTimezone = document.querySelector('#minutes-timezone');
 const minutesSummary = document.querySelector('#minutes-summary');
 const minutesShowSpeakers = document.querySelector('#minutes-show-speakers');
 const minutesShowTimestamps = document.querySelector('#minutes-show-timestamps');
 const minutesIncludeTranscript = document.querySelector('#minutes-include-transcript');
 const minutesStatus = document.querySelector('#minutes-status');
 const minutesSaveButton = document.querySelector('#minutes-save');
+const minutesCalendarExportButton = document.querySelector('#minutes-calendar-export');
+const minutesCalendarStatus = document.querySelector('#minutes-calendar-status');
 const minutesExportButton = document.querySelector('#minutes-export');
 const followUpGenerateButton = document.querySelector('#follow-up-generate');
 const followUpDraft = document.querySelector('#follow-up-draft');
@@ -278,7 +283,14 @@ meetingSearchResults.addEventListener('click', (event) => {
   if (result) openMeetingSearchResult(result);
 });
 
-for (const input of [minutesName, minutesDate, minutesSummary]) {
+for (const input of [
+  minutesName,
+  minutesDate,
+  minutesStartTime,
+  minutesDuration,
+  minutesTimezone,
+  minutesSummary,
+]) {
   input.addEventListener('input', renderMinutesPreview);
   input.addEventListener('change', renderMinutesPreview);
 }
@@ -286,6 +298,7 @@ for (const input of [minutesShowSpeakers, minutesShowTimestamps, minutesIncludeT
   input.addEventListener('change', renderMinutesPreview);
 }
 minutesSaveButton.addEventListener('click', saveMinutes);
+minutesCalendarExportButton.addEventListener('click', exportMeetingCalendar);
 minutesExportButton.addEventListener('click', exportMinutes);
 followUpGenerateButton.addEventListener('click', generateFollowUpDraft);
 followUpDraft.addEventListener('input', updateFollowUpActions);
@@ -1305,9 +1318,19 @@ async function loadMinutes() {
     if (requestRevision !== minutesLoadRevision || meetingRevision !== uploadRevision) return;
     minutesName.value = typeof result.meeting_name === 'string' ? result.meeting_name : '';
     minutesDate.value = typeof result.meeting_date === 'string' ? result.meeting_date : '';
+    minutesStartTime.value = typeof result.meeting_start_time === 'string'
+      ? result.meeting_start_time
+      : '';
+    minutesDuration.value = Number.isInteger(result.meeting_duration_minutes)
+      ? String(result.meeting_duration_minutes)
+      : '';
+    minutesTimezone.value = typeof result.meeting_timezone === 'string'
+      ? result.meeting_timezone
+      : '';
     minutesSummary.value = typeof result.summary === 'string' ? result.summary : '';
     renderMinutesPreview();
     setMinutesStatus('');
+    setMinutesCalendarStatus('');
   } catch (error) {
     if (requestRevision !== minutesLoadRevision || meetingRevision !== uploadRevision) return;
     setMinutesStatus(error.message || '读取会议纪要失败。', true);
@@ -1321,10 +1344,24 @@ async function saveMinutes() {
     const result = await postJson('/api/minutes/save', {
       meeting_name: minutesName.value,
       meeting_date: minutesDate.value,
+      meeting_start_time: minutesStartTime.value,
+      meeting_duration_minutes: minutesDuration.value
+        ? Number(minutesDuration.value)
+        : null,
+      meeting_timezone: minutesTimezone.value,
       summary: minutesSummary.value,
     });
     minutesName.value = result.meeting_name;
     minutesDate.value = result.meeting_date;
+    minutesStartTime.value = typeof result.meeting_start_time === 'string'
+      ? result.meeting_start_time
+      : '';
+    minutesDuration.value = Number.isInteger(result.meeting_duration_minutes)
+      ? String(result.meeting_duration_minutes)
+      : '';
+    minutesTimezone.value = typeof result.meeting_timezone === 'string'
+      ? result.meeting_timezone
+      : '';
     minutesSummary.value = result.summary;
     renderMinutesPreview();
     setMinutesStatus('会议纪要已保存。');
@@ -1368,6 +1405,60 @@ async function exportMinutes() {
 function setMinutesStatus(message, isError = false) {
   minutesStatus.textContent = message;
   minutesStatus.classList.toggle('is-error', isError);
+}
+
+function setMinutesCalendarStatus(message, isError = false) {
+  minutesCalendarStatus.textContent = message;
+  minutesCalendarStatus.classList.toggle('is-error', isError);
+}
+
+function meetingCalendarFilename(response) {
+  const disposition = response.headers.get('Content-Disposition') || '';
+  const encodedFilename = disposition.match(/(?:^|;)\s*filename\*\s*=\s*([^;]+)/i)?.[1];
+  if (encodedFilename) {
+    const encodedValue = encodedFilename.trim().replace(/^"|"$/g, '');
+    const encodedParts = encodedValue.match(/^([^']*)'[^']*'(.*)$/);
+    if (encodedParts?.[1].toLowerCase() === 'utf-8') {
+      try {
+        const filename = decodeURIComponent(encodedParts[2])
+          .replace(/[\\/\u0000-\u001f\u007f]/g, '_')
+          .trim();
+        if (filename) return filename;
+      } catch {
+      }
+    }
+  }
+
+  const plainFilename = disposition.match(/(?:^|;)\s*filename\s*=\s*("(?:\\.|[^"])*"|[^;]+)/i)?.[1];
+  if (plainFilename) {
+    const filename = plainFilename.trim().replace(/^"|"$/g, '').replace(/\\(.)/g, '$1');
+    if (filename) return filename;
+  }
+  return '会议日历.ics';
+}
+
+async function exportMeetingCalendar() {
+  minutesCalendarExportButton.disabled = true;
+  setMinutesCalendarStatus('正在保存纪要并生成日历…');
+  try {
+    if (!await saveMinutes()) {
+      setMinutesCalendarStatus(minutesStatus.textContent || '保存会议纪要失败。', true);
+      return;
+    }
+    const response = await fetch(meetingRequestUrl('/api/meeting-calendar/export?format=ics'));
+    if (!response.ok) {
+      const result = await response.json().catch(() => ({}));
+      throw new Error(result.detail || result.error || '日历导出失败。');
+    }
+    const blob = await response.blob();
+    if (!blob.size) throw new Error('服务器返回了空日历文件。');
+    downloadUrl(URL.createObjectURL(blob), meetingCalendarFilename(response), true);
+    setMinutesCalendarStatus('日历已导出。');
+  } catch (error) {
+    setMinutesCalendarStatus(error.message || '日历导出失败，请重试。', true);
+  } finally {
+    minutesCalendarExportButton.disabled = false;
+  }
 }
 
 async function generateFollowUpDraft() {

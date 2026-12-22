@@ -1,0 +1,23 @@
+{
+  "segments": [
+    {
+      "start": 2.0,
+      "end": 5.0,
+      "text": "评审结束后整理新版界面反馈。",
+      "speaker": "记录员"
+    }
+  ],
+  "speakers": [
+    "记录员"
+  ],
+  "chapter_markers": [],
+  "topic_chapters": null,
+  "topic_chapters_generated": false,
+  "speaker_colors": {},
+  "meeting_name": "跨时区界面评审合成会议",
+  "meeting_date": "2027-03-18",
+  "meeting_start_time": "09:30",
+  "meeting_duration_minutes": 60,
+  "meeting_timezone": "America/Los_Angeles",
+  "minutes_summary": "在洛杉矶当地时间召开，整理新版界面反馈。"
+}

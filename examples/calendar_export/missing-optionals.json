@@ -1,0 +1,22 @@
+{
+  "segments": [
+    {
+      "start": 1.5,
+      "end": 4.0,
+      "text": "本次会议确定下周继续核对交付安排。",
+      "speaker": "主持人"
+    }
+  ],
+  "speakers": [
+    "主持人"
+  ],
+  "chapter_markers": [],
+  "topic_chapters": null,
+  "topic_chapters_generated": false,
+  "speaker_colors": {},
+  "meeting_name": "交付安排合成会议",
+  "meeting_date": "2027-03-19",
+  "meeting_start_time": "14:00",
+  "meeting_duration_minutes": 30,
+  "meeting_timezone": "Asia/Shanghai"
+}

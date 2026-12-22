@@ -132,10 +132,12 @@
             </div>
             <div class="minutes-actions">
               <button class="button button-outline" id="minutes-save" type="button">保存纪要</button>
+              <button class="button button-outline" id="minutes-calendar-export" type="button">下载日历 .ics <span aria-hidden="true">↓</span></button>
               <button class="button button-dark" id="minutes-export" type="button">导出 PDF <span aria-hidden="true">↓</span></button>
             </div>
           </div>
           <div class="minutes-status" id="minutes-status" role="status" aria-live="polite"></div>
+          <div class="minutes-calendar-status" id="minutes-calendar-status" role="status" aria-live="polite"></div>
           <div class="minutes-layout">
             <div class="minutes-editor">
               <div class="minutes-fields">
@@ -144,6 +146,15 @@
                 </label>
                 <label>会议日期
                   <input id="minutes-date" type="date" />
+                </label>
+                <label>开始时间
+                  <input id="minutes-start-time" type="time" step="60" />
+                </label>
+                <label>时长（分钟）
+                  <input id="minutes-duration" type="number" min="1" step="1" inputmode="numeric" />
+                </label>
+                <label class="minutes-timezone-field">时区
+                  <input id="minutes-timezone" type="text" maxlength="100" placeholder="Asia/Shanghai" autocomplete="off" />
                 </label>
               </div>
               <label class="minutes-summary-field" for="minutes-summary">会议摘要
