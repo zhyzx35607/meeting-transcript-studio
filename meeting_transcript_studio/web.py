@@ -1896,8 +1896,10 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     raise ValueError("请至少指定一个有效的筛选条件")
                 if speaker is not None and unlabeled:
                     raise ValueError("发言人筛选与未标注筛选不能同时使用")
-                if format_name not in {"txt", "markdown"}:
-                    raise ValueError("按筛选条件导出仅支持 TXT 或 Markdown 格式，请选择 TXT 或 Markdown")
+                if format_name not in {"txt", "markdown", "srt", "vtt"}:
+                    raise ValueError(
+                        "按筛选条件导出仅支持 TXT、Markdown、SRT 或 WebVTT 格式，请选择有效格式"
+                    )
 
                 record = self._load_record()
                 saved_segments = record["segments"]
@@ -1950,7 +1952,11 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 if speaker is not None:
                     safe_speaker = re.sub(r'[\x00-\x1f\x7f/\\:*?"<>|]+', "_", speaker)
                     safe_speaker = safe_speaker.strip(" .")[:120].rstrip(" .") or "speaker"
-                    extension = "md" if format_name == "markdown" else "txt"
+                    extension = {
+                        "markdown": "md",
+                        "srt": "srt",
+                        "vtt": "vtt",
+                    }.get(format_name, "txt")
                     speaker_filename = f"{safe_speaker}-transcript.{extension}"
             else:
                 with self.server.transcript_lock:

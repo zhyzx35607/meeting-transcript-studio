@@ -119,8 +119,8 @@
             </select>
             <button class="button button-outline export-button" type="button">导出 <span aria-hidden="true">↓</span></button>
             <button class="button button-outline" id="export-markdown" type="button">下载 Markdown <span aria-hidden="true">↓</span></button>
-            <button class="button button-outline" id="export-srt" type="button">下载 SRT <span aria-hidden="true">↓</span></button>
-            <button class="button button-outline" id="export-vtt" type="button">下载 WebVTT <span aria-hidden="true">↓</span></button>
+            <button class="button button-outline" id="export-srt" type="button">下载完整 SRT <span aria-hidden="true">↓</span></button>
+            <button class="button button-outline" id="export-vtt" type="button">下载完整 WebVTT <span aria-hidden="true">↓</span></button>
           </div>
         </div>
 
@@ -309,9 +309,11 @@
                 <option value="unlabeled">未标注</option>
               </select>
               <label for="speaker-export-format">格式</label>
-              <select id="speaker-export-format" aria-label="选择发言人导出格式">
+              <select id="speaker-export-format" aria-label="选择筛选结果导出格式">
                 <option value="txt">TXT</option>
                 <option value="markdown">Markdown</option>
+                <option value="srt">SRT</option>
+                <option value="vtt">WebVTT</option>
               </select>
               <button class="button button-outline" id="speaker-export" type="button" disabled>导出筛选结果 TXT</button>
               <span class="speaker-export-status" id="speaker-export-status" role="status" aria-live="polite"></span>
