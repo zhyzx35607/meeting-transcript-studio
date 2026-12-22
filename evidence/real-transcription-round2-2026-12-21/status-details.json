@@ -1,0 +1,9 @@
+{
+  "offline": {
+    "request_id": "7fd76ebf5a3840fe979c36c7818dc6ca",
+    "stage": "failed",
+    "model": "tiny.en",
+    "model_path": "<TMPDIR>/meeting-real-transcription-smoke/model-cache-offline",
+    "message": "本地语音模型“tiny.en”准备失败。模型路径：<TMPDIR>/meeting-real-transcription-smoke/model-cache-offline。首次使用需要联网下载，请检查网络和目录写入权限后重试；若使用本地模型，请确认路径有效。原因：Cannot find an appropriate cached snapshot folder for the specified revision on the local disk and outgoing traffic has been disabled. To enable repo look-ups and downloads online, set 'HF_HUB_OFFLINE=0' as environment variable."
+  }
+}

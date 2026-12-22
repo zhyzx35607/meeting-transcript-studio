@@ -1,0 +1,11 @@
+{
+  "model": "tiny.en",
+  "language": "en",
+  "data_dir": "<TMPDIR>/meeting-real-transcription-smoke/data",
+  "offline_model_cache": "<TMPDIR>/meeting-real-transcription-smoke/model-cache-offline",
+  "online_model_cache": "<TMPDIR>/meeting-real-transcription-smoke/model-cache-online",
+  "browser": "existing Playwright Chromium only",
+  "offline_flags_first_phase": true,
+  "offline_flags_removed_for_retry": true,
+  "secrets_logged": false
+}

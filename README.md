@@ -43,6 +43,17 @@ uv sync --locked --extra browser-smoke
 uv run --locked python scripts/smoke_meeting_first_run.py
 ```
 
+要验证真实音频上传和本机 ASR，请改用真实转写冒烟；它不会用预置稿代替识别。先确保 Playwright 能找到已安装的 Chromium，并将 `ffmpeg`、`ffprobe` 安装到运行脚本的 `PATH` 中。首次运行需要联网下载 faster-whisper 模型；模型下载后会缓存在指定目录。样例体验本身不运行 ASR：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export MTS_MODEL=tiny.en
+export MTS_LANGUAGE=en
+export MTS_MODEL_CACHE="$TMPDIR/meeting-transcript-studio/models"
+uv sync --locked --extra browser-smoke
+python scripts/smoke_meeting_real_transcription.py
+```
+
 ## 样例与复跑速查
 
 ### 样例来源
