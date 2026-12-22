@@ -1,0 +1,20 @@
+会议转写工作台已启动：http://127.0.0.1:53731
+127.0.0.1 - - [22/Dec/2026 12:18:44] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:44] "POST /api/transcript/save HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:47] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:47] "GET /static/styles.css HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:47] "GET /static/app.js HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:48] "GET /api/action-items?status=all HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:48] "GET /api/transcript HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:48] "GET /api/decisions HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:48] "GET /api/meetings HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:48] "GET /api/minutes HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:48] "GET /api/action-items?status=all&assignee=all HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:49] "GET /api/topic-chapters HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:49] "GET /api/chapter-markers HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:50] "GET /api/transcript HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:50] "POST /api/transcript/save HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:52] "POST /api/export HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:55] "POST /api/transcript/save HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:55] "POST /api/export HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 12:18:55] "GET /api/transcript HTTP/1.1" 200 -

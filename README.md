@@ -171,6 +171,8 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 
 在会议详情的“会议记录”区域使用“搜索会议原话”输入关键词，再从“筛选发言人”菜单选择具体发言人、`未标注` 或 `全部发言人`。关键词和发言人条件会同时生效；如果设置了有效时间范围，该范围也会同时筛选结果。选择 TXT、Markdown、SRT 或 WebVTT 后点击“导出筛选结果”，只会导出符合当前关键词、发言人（包括 `未标注`）和时间范围条件的片段。SRT/WebVTT 按匹配片段顺序导出，保留原始起止时间戳，不会把字幕时间轴重新起算或裁切片段。
 
+筛选 SRT 或 WebVTT 下载失败时，状态提示旁会出现“重试字幕下载”。点击后会在当前会议、格式和筛选条件下重试同一只读 `/api/export` 请求。浏览器收到有效字幕内容后开始下载。
+
 如果只需要某段会议内容，在“起始时间（秒）”和“结束时间（秒）”中填写非负有限秒数，再点击“导出时间范围 TXT”，或在格式菜单选择 TXT、Markdown、SRT、WebVTT 后点击“导出筛选结果”。开始时间不能晚于结束时间，范围按闭区间相交筛选片段。跨越边界的片段会完整导出，原始时间戳和正文保持不变。时间范围可以叠加关键词、发言人或 `未标注` 条件，组合条件会同时约束结果。
 
 起止时间缺失、非法、负数、无穷或逆序时，时间范围筛选暂不生效并显示提示。没有符合条件的片段时不会下载文件。单独的“导出时间范围 TXT”只生成 TXT 文字稿，不会修改源录音，也不会剪切音频；SRT/WebVTT 等格式请用“导出筛选结果”。
@@ -708,6 +710,15 @@ python scripts/smoke_transcript_srt_export.py
 ```bash
 uv sync --locked
 uv run --locked python scripts/smoke_meeting_subtitle_export.py
+```
+
+筛选字幕下载重试冒烟通过真实 Chromium 页面和本地故障代理，验证首次 SRT 下载失败后页面显示“重试下载”，并使用原会议和筛选条件重新请求。成功响应后会实际下载并核对字幕。脚本无需额外参数，使用本地预置的临时转写。运行前需准备 `browser-smoke` 依赖和可用的 Playwright Chromium。服务日志、代理日志、失败及恢复截图和下载的 SRT 保存在 `$TMPDIR/meeting-subtitle-retry-smoke-*` 目录中。
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv sync --locked --extra browser-smoke
+uv run --locked python scripts/smoke_meeting_subtitle_retry.py
 ```
 
 转录校对的真实浏览器冒烟会启动本地工作台并载入临时示例会议，验证取消、保存失败提示、校对保存、刷新恢复、关键词搜索和 Markdown 下载，同时检查片段顺序、时间戳及发言人信息未变。脚本不运行语音识别，也不访问外部服务；运行前需安装仓库依赖并准备可用的 Playwright Chromium。截图和导出的 Markdown 会保留在 `$TMPDIR/transcript-corrections-smoke-artifacts/`：

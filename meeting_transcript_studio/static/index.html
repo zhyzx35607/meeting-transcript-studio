@@ -316,7 +316,10 @@
                 <option value="vtt">WebVTT</option>
               </select>
               <button class="button button-outline" id="speaker-export" type="button" disabled>导出筛选结果 TXT</button>
-              <span class="speaker-export-status" id="speaker-export-status" role="status" aria-live="polite"></span>
+              <span class="speaker-export-status" id="speaker-export-status" role="status" aria-live="polite" hidden>
+                <span id="speaker-export-status-message"></span>
+                <button class="quiet-button" id="speaker-export-retry" type="button" hidden>重试字幕下载</button>
+              </span>
             </div>
           </div>
           <div class="speaker-summary" id="speaker-summary" aria-live="polite"></div>

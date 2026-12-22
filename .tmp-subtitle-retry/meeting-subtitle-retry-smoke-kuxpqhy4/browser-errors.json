@@ -1,0 +1,11 @@
+{
+  "console_or_page_errors": [
+    "console.error: Failed to load resource: the server responded with a status of 503 (Service Unavailable)"
+  ],
+  "http_5xx_responses": [
+    {
+      "status": 503,
+      "url": "http://127.0.0.1:40645/api/export"
+    }
+  ]
+}
