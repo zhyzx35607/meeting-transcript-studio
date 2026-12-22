@@ -114,7 +114,7 @@ uv run --locked python scripts/smoke_meeting_transcript_quotes.py
 uv sync --locked --extra browser-smoke
 uv run --locked playwright install --with-deps chromium
 uv run --locked python scripts/smoke_transcript_filtered_export.py
-uv run --locked python scripts/smoke_meeting_speaker_filter_export.py
+uv run --locked python scripts/smoke_meeting_speaker_filter.py
 uv run --locked python scripts/smoke_meeting_action_items.py
 ```
 
@@ -258,6 +258,12 @@ uv run --locked python scripts/smoke_segment_loop_proofreading.py
 没有匹配项时，工作台会显示“没有找到匹配内容。”缺少有效开始时间的结果显示“无时间戳”。会议有可播放的录音时，点击这类结果会提示“该命中片段没有可用的时间戳，无法定位播放。”会议缺少可播放的录音时，点击结果会提示“该会议没有可播放的录音，无法定位命中内容的播放时间。”
 
 会议详情中的“搜索会议原话”可用于在当前会议内查找。输入关键词，并在“筛选发言人”中选择发言人，两项条件会同时生效；选择“全部发言人”可取消发言人限制。结果会显示命中数量、片段时间和带关键词高亮的上下文。点击命中或使用“上一个”和“下一个”按钮，可定位到对应转写片段及其时间戳；会议有源录音且片段时间有效时，也可回听原声。在格式菜单中选择 TXT 或 Markdown，再点击“导出筛选结果”，即可导出当前匹配片段。导出内容仅包含同时符合当前关键词和发言人筛选条件的片段，并保留每段的发言人、起止时间戳和正文。
+
+可直接用 [发言人筛选合成转写样例](examples/speaker_filter/transcript.json) 验证，无需上传真实会议或调用语音服务。运行真实浏览器冒烟会启动临时工作台、打开该样例并核对目标发言人的筛选结果和 TXT 时间戳：
+
+```bash
+uv run --locked python scripts/smoke_meeting_speaker_filter.py
+```
 
 #### 关键词定位与引用导出
 
@@ -754,7 +760,7 @@ uv sync --locked --extra browser-smoke
 uv run --locked playwright install --with-deps chromium
 uv run --locked ruff check . && uv run --locked pytest -q
 uv run --locked python scripts/smoke_transcript_filtered_export.py
-uv run --locked python scripts/smoke_meeting_speaker_filter_export.py
+uv run --locked python scripts/smoke_meeting_speaker_filter.py
 uv run --locked python scripts/smoke_meeting_action_items.py
 sudo apt-get update
 sudo apt-get install --no-install-recommends -y ffmpeg
