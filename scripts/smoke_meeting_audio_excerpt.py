@@ -21,6 +21,7 @@ from datetime import datetime, timezone
 from itertools import pairwise
 from pathlib import Path
 from typing import TYPE_CHECKING
+from urllib.parse import urlsplit
 
 from smoke_transcript_search import start_app, stop_app, unused_port, wait_for_server
 
@@ -517,7 +518,7 @@ def run(evidence_dir: Path | None = None) -> Path:
 
             with page.expect_response(
                 lambda response: response.request.method == "POST"
-                and response.url.endswith("/api/audio-quote/range-wav"),
+                and urlsplit(response.url).path == "/api/audio-quote/range-wav",
                 timeout=60_000,
             ) as preview_response_event:
                 page.locator("#preview-range-wav").click()

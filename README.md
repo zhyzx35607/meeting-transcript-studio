@@ -117,10 +117,13 @@ uv run --locked playwright install --with-deps chromium
 uv run --locked python scripts/smoke_transcript_filtered_export.py
 uv run --locked python scripts/smoke_meeting_speaker_filter.py
 uv run --locked python scripts/smoke_meeting_filtered_subtitles.py
+uv run --locked python scripts/smoke_meeting_result_reopen.py
 uv run --locked python scripts/smoke_meeting_action_items.py
 ```
 
 `smoke_meeting_filtered_subtitles.py` 使用 `examples/filtered_subtitles/transcript.json` 的合成预置会议，在真实工作台页面复核筛选字幕导出；脚本无需额外命令行参数，也不调用 ASR。SRT/WebVTT 的筛选导出只包含当前匹配片段并保留原始时间戳；“下载完整 SRT”或“下载完整 WebVTT”用于整场会议，不受页面筛选影响。截图、实际下载和日志保留于输出提示的 `$TMPDIR/meeting-filtered-subtitles-smoke-*` 目录。
+
+`smoke_meeting_result_reopen.py` 通过字幕导入 API 建立两个独立的合成会议（不调用 ASR），并用真实 Chromium 从当前会议跨会议搜索、点击结果重新打开存档会议。它校验重新打开后的会议 ID 和字幕片段，并在刷新后复核记录仍保持一致；截图、服务日志和导入记录保留于 `$TMPDIR/meeting-result-reopen-smoke-*`。
 
 CI 还会检查本机媒体工具并执行音频摘录冒烟。先安装包含 `ffprobe` 的 FFmpeg（Ubuntu 可运行 `sudo apt-get update && sudo apt-get install --no-install-recommends -y ffmpeg`，其他平台使用各自的包管理器），再执行：
 
@@ -712,14 +715,32 @@ uv sync --locked
 uv run --locked python scripts/smoke_meeting_subtitle_export.py
 ```
 
-筛选字幕下载重试冒烟通过真实 Chromium 页面和本地故障代理，验证首次 SRT 下载失败后页面显示“重试下载”，并使用原会议和筛选条件重新请求。成功响应后会实际下载并核对字幕。脚本无需额外参数，使用本地预置的临时转写。运行前需准备 `browser-smoke` 依赖和可用的 Playwright Chromium。服务日志、代理日志、失败及恢复截图和下载的 SRT 保存在 `$TMPDIR/meeting-subtitle-retry-smoke-*` 目录中。
+在仓库根目录用 Bash 运行以下命令，依次验证跨会议搜索结果重开、筛选字幕导出和字幕下载重试。每次运行都会在 `$TMPDIR`（默认 `/tmp`）下新建目录，用来存放 Python 虚拟环境、uv 缓存和冒烟产物。Playwright 会复用已安装且与锁定版本匹配的 Chromium。如果浏览器安装在自定义缓存目录，请先将 `PLAYWRIGHT_BROWSERS_PATH` 指向该目录。
 
 ```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
-uv sync --locked --extra browser-smoke
-uv run --locked python scripts/smoke_meeting_subtitle_retry.py
+(
+  set -e
+  smoke_tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/meeting-subtitle-smoke.XXXXXX")"
+  export TMPDIR="$smoke_tmpdir"
+  export UV_PROJECT_ENVIRONMENT="$TMPDIR/venv"
+  export UV_CACHE_DIR="$TMPDIR/uv-cache"
+  export PYTHONDONTWRITEBYTECODE=1
+  printf '本次运行目录为 %s\n' "$TMPDIR"
+
+  uv sync --locked --extra browser-smoke
+  uv run --no-sync python scripts/smoke_meeting_result_reopen.py
+  uv run --no-sync python scripts/smoke_meeting_filtered_subtitles.py
+  uv run --no-sync python scripts/smoke_meeting_subtitle_retry.py
+)
 ```
+
+三个脚本会自行启动本地工作台，使用临时字幕或预置转写，无需 ASR 模型。下载重试脚本通过本地代理模拟首次 SRT 下载失败，检查页面提供“重试下载”，并核对重试是否沿用原会议和筛选条件及是否下载了正确的字幕。
+
+脚本会打印产物目录，均位于命令中新建的临时目录下。
+
+- `meeting-result-reopen-smoke-*` 保存截图、服务日志、导入记录和下载的 WebVTT。
+- `meeting-filtered-subtitles-smoke-*` 保存截图、实际下载和服务日志。
+- `meeting-subtitle-retry-smoke-*` 保存失败及恢复截图、服务和代理日志、下载的 SRT。
 
 转录校对的真实浏览器冒烟会启动本地工作台并载入临时示例会议，验证取消、保存失败提示、校对保存、刷新恢复、关键词搜索和 Markdown 下载，同时检查片段顺序、时间戳及发言人信息未变。脚本不运行语音识别，也不访问外部服务；运行前需安装仓库依赖并准备可用的 Playwright Chromium。截图和导出的 Markdown 会保留在 `$TMPDIR/transcript-corrections-smoke-artifacts/`：
 
@@ -756,7 +777,7 @@ uv run --locked python scripts/smoke_transcript_search.py --asr
 uv run --locked python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
-GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium，运行 Ruff、pytest、转写筛选导出/发言人筛选导出/行动项三个浏览器冒烟，再安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；作业超时为 10 分钟，uv 下载缓存由 Actions 缓存复用。音频摘录冒烟的证据目录会作为 Actions 工件上传，即使作业失败也会尝试上传。
+GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium；226 个 pytest 断言按六个分片并行执行，另一个作业运行 Ruff，以及转写筛选导出、发言人筛选、会议筛选字幕、跨会议结果重开、会议字幕导出和行动项六个浏览器冒烟；再安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；每个作业超时为 6 分钟，uv 下载缓存由 Actions 缓存复用。会议筛选字幕、跨会议结果重开和音频摘录冒烟的证据目录会作为 Actions 工件上传，即使作业失败也会尝试上传。
 
 要从干净的临时环境冷启动并复制 CI 检查，可在项目根目录用 Bash 执行：
 
@@ -778,6 +799,9 @@ uv run --locked playwright install --with-deps chromium
 uv run --locked ruff check . && uv run --locked pytest -q
 uv run --locked python scripts/smoke_transcript_filtered_export.py
 uv run --locked python scripts/smoke_meeting_speaker_filter.py
+uv run --locked python scripts/smoke_meeting_filtered_subtitles.py
+uv run --locked python scripts/smoke_meeting_result_reopen.py
+uv run --locked python scripts/smoke_meeting_subtitle_export.py
 uv run --locked python scripts/smoke_meeting_action_items.py
 sudo apt-get update
 sudo apt-get install --no-install-recommends -y ffmpeg

@@ -118,7 +118,7 @@ def test_speaker_labels_survive_restart_and_export_corrected_text(tmp_path: Path
         with urlopen(f"{base_url}/static/app.js") as response:
             app_script = response.read().decode("utf-8")
         assert "restoreSavedPlayer(result.meeting_name)" in app_script
-        assert "activePlayer.src = '/api/audio'" in app_script
+        assert "activePlayer.src = meetingRequestUrl('/api/audio')" in app_script
 
 
 def test_static_app_resources_are_not_cached(tmp_path: Path) -> None:

@@ -49,7 +49,7 @@ def test_uploaded_real_audio_exports_mapped_m4a_quote(tmp_path: Path, monkeypatc
         with urlopen(f"{base_url}/static/app.js") as response:
             app_script = response.read().decode("utf-8")
         assert "function selectedQuoteRange()" in app_script
-        assert "fetch('/api/audio-quote'" in app_script
+        assert "fetch(meetingRequestUrl('/api/audio-quote')" in app_script
 
         boundary = "meeting-audio-quote-smoke"
         body = (
