@@ -51,7 +51,13 @@ export MTS_MODEL=tiny.en
 export MTS_LANGUAGE=en
 export MTS_MODEL_CACHE="$TMPDIR/meeting-transcript-studio/models"
 uv sync --locked --extra browser-smoke
-python scripts/smoke_meeting_real_transcription.py
+uv run --locked python scripts/smoke_meeting_real_transcription.py
+```
+
+如果只需验证模型准备失败后的恢复路径，可运行定向冒烟。它会启动工作台，先制造 `tiny` 模型准备失败，再通过同一任务 ID 调用 `POST /api/transcription/retry?id=...` 恢复原任务；服务端保留原音频，重试不需要重新选择或上传文件。日志、状态和截图会写入 `$TMPDIR/meeting-retry-transcription-smoke-*`。如果 `tiny` 因网络、缓存或权限不可用，模型阶段验证未完成；请先修复环境并重新运行，不能把这次运行宣称为重试通过：
+
+```bash
+uv run --locked python scripts/smoke_meeting_retry_transcription.py --launch --model tiny
 ```
 
 ## 样例与复跑速查
@@ -635,6 +641,8 @@ MTS_MODEL=base MTS_MODEL_CACHE=./models MTS_LANGUAGE=zh \
 ```
 
 `MTS_MODEL` 可设为 faster-whisper 支持的模型名称，例如 `tiny`、`base`、`small` 或 `medium`。模型越大通常需要更多内存、磁盘空间和转写时间。默认模型缓存在系统临时目录下的 `meeting-transcript-studio/models`。
+
+首次使用模型时需要联网下载；遇到模型准备失败，请按错误信息检查网络，并确认模型缓存目录存在且当前用户可写。修复问题后，可在同一页面点击“重试此文件”：服务端会保留失败的原任务和原音频，通过 `POST /api/transcription/retry?id=...` 使用同一任务 ID 继续处理，不会重新创建上传任务，也无需再次选择或上传文件。
 
 ## 文件与隐私
 
