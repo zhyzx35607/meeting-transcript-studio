@@ -1,0 +1,35 @@
+{
+  "meeting_name": "发言人筛选导出示例",
+  "meeting_date": "2026-12-14",
+  "filter_speaker": "林然（产品）",
+  "speakers": [
+    "林然（产品）",
+    "周宁"
+  ],
+  "segments": [
+    {
+      "start": 1.0,
+      "end": 2.5,
+      "text": "确认新版本周五发布。",
+      "speaker": "林然（产品）"
+    },
+    {
+      "start": 3.0,
+      "end": 4.0,
+      "text": "研发团队提交测试结果。",
+      "speaker": "周宁"
+    },
+    {
+      "start": 5.0,
+      "end": 6.0,
+      "text": "开场补充。",
+      "speaker": null
+    },
+    {
+      "start": 7.0,
+      "end": 8.0,
+      "text": "我再补充一项。",
+      "speaker": "林然（产品）"
+    }
+  ]
+}

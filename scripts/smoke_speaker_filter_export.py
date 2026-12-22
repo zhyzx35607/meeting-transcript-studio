@@ -24,20 +24,18 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
-TARGET_SPEAKER = "林然（产品）"
+EXAMPLE_TRANSCRIPT = json.loads(
+    (ROOT / "examples" / "speaker_filter" / "transcript.json").read_text(
+        encoding="utf-8"
+    )
+)
+TARGET_SPEAKER = EXAMPLE_TRANSCRIPT["filter_speaker"]
+MEETING_NAME = EXAMPLE_TRANSCRIPT["meeting_name"]
+MEETING_DATE = EXAMPLE_TRANSCRIPT["meeting_date"]
+SPEAKERS = EXAMPLE_TRANSCRIPT["speakers"]
 NO_MATCH_QUERY = "不存在的会议原话"
 NO_MATCH_EXPORT_MESSAGE = "没有找到符合筛选条件的转写片段，请检查关键词和筛选条件后重试"
-TARGET_SEGMENTS = [
-    {
-        "start": 1.0,
-        "end": 2.5,
-        "text": "确认新版本周五发布。",
-        "speaker": TARGET_SPEAKER,
-    },
-    {"start": 3.0, "end": 4.0, "text": "研发团队提交测试结果。", "speaker": "周宁"},
-    {"start": 5.0, "end": 6.0, "text": "开场补充。", "speaker": None},
-    {"start": 7.0, "end": 8.0, "text": "我再补充一项。", "speaker": TARGET_SPEAKER},
-]
+TARGET_SEGMENTS = EXAMPLE_TRANSCRIPT["segments"]
 
 
 def seed_meeting(
@@ -65,7 +63,7 @@ def seed_meeting(
         "audio_source": audio_name,
         "audio_duration": audio_duration,
         "meeting_name": meeting_name,
-        "meeting_date": "2026-12-14",
+        "meeting_date": MEETING_DATE,
         "minutes_summary": "",
     }
     (meeting_dir / "transcript.json").write_text(
@@ -104,7 +102,7 @@ def verify_meeting_api(page: Page, meeting_id: str) -> None:
     meetings = meetings_response["body"].get("meetings", [])
     selected = next((item for item in meetings if item.get("id") == meeting_id), None)
     assert selected is not None, f"会议列表 API 未返回样例会议：{meetings}"
-    assert selected.get("meeting_name") == "发言人筛选导出冒烟", (
+    assert selected.get("meeting_name") == MEETING_NAME, (
         f"会议列表 API 返回的会议名称不符：{selected}"
     )
 
@@ -195,9 +193,9 @@ def run() -> None:
         data_dir = temp_dir / "meeting-data"
         named_meeting_id = seed_meeting(
             data_dir,
-            meeting_name="发言人筛选导出冒烟",
+            meeting_name=MEETING_NAME,
             segments=TARGET_SEGMENTS,
-            speakers=[TARGET_SPEAKER, "周宁"],
+            speakers=SPEAKERS,
             audio_duration=audio_duration,
         )
 
