@@ -346,7 +346,7 @@ def run() -> Path:
                 assert page.locator("#speaker-filter").input_value() == f"speaker:{SPEAKER}"
                 assert page.locator("#speaker-export-format").input_value() == "srt"
                 page.wait_for_function(
-                    "document.querySelector('#speaker-export-status').textContent.includes('已导出')"
+                    "document.querySelector('#speaker-export-status-message').textContent.includes('已导出')"
                 )
                 assert not retry_button.is_visible(), "成功后仍显示下载重试控件。"
                 page.screenshot(path=str(output_dir / "SRT-重试恢复.png"), full_page=True)
