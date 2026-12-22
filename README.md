@@ -1,8 +1,8 @@
-# 听记：本地会议转写工作台
+# 听记：本地会议转写与字幕工作台
 
-听记（Meeting Transcript Studio）在本机完成会议音视频的转写、校对和整理。导入音视频后使用本地 faster-whisper 模型生成带时间戳的文字稿，也可以直接导入已有的 SRT 或 WebVTT 字幕。网页工作台支持发言人标注、原话搜索、组合筛选和文档导出，会议有源录音时还可以定位回听。
+听记（Meeting Transcript Studio）在本机完成会议音视频的转写、校对和整理。导入音视频后，使用本地 faster-whisper 模型生成带时间戳的文字稿，也可以直接导入已有的 SRT 或 WebVTT 字幕。网页工作台支持发言人标注、原话搜索、组合筛选和文档导出。会议包含源录音时，还可以从文字片段定位并回听。
 
-音视频、字幕、模型缓存和会议库默认在本机处理和保存，网页服务默认只监听 `127.0.0.1`。需要对外提供页面时，请按部署环境配置监听地址和访问控制。
+音视频、字幕、模型缓存和会议库默认在本机处理和保存。网页服务默认只监听 `127.0.0.1`，需要对外提供页面时，请按部署环境配置监听地址和访问控制。
 
 ## 功能概览
 
@@ -14,7 +14,7 @@
 
 ## 安装与启动
 
-需要 Python 3.10 或更新版本以及 [uv](https://docs.astral.sh/uv/getting-started/installation/)。在干净的 Python 环境中，先在仓库根目录执行 `uv sync --locked` 安装锁定依赖，再启动工作台；下面的命令可从仓库根目录复制运行：
+需要 Python 3.10 或更新版本和 uv。下方命令从仓库根目录同步锁定依赖并启动工作台。[uv 安装指南](https://docs.astral.sh/uv/getting-started/installation/)
 
 ```bash
 python3 --version
@@ -23,8 +23,16 @@ uv sync --locked
 uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 ```
 
-`--locked` 会校验 `uv.lock` 与 `pyproject.toml` 的一致性并安装锁定版本。首次安装需要联网获取依赖。
-浏览器打开 <http://127.0.0.1:8000>。默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以使用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`；请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中（它们不是 Python 依赖）。仅导入 SRT 或 WebVTT 字幕不需要这两个工具。
+`--locked` 会校验 `uv.lock` 与 `pyproject.toml` 的一致性并安装锁定版本。首次安装需要联网获取依赖。浏览器打开 <http://127.0.0.1:8000>，按 `Ctrl+C` 可停止服务。
+
+默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`。请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中。它们不是 Python 依赖。只导入 SRT 或 WebVTT 字幕时不需要 `ffmpeg` 和 `ffprobe`。
+
+## SRT 和 WebVTT 快速流程
+
+1. 启动工作台后，在上传区域选择或拖放 `.srt`、`.vtt` 文件。每个文件会创建一场独立会议，会议名称默认使用文件名。
+2. 打开新会议，在“会议记录”中检查片段的正文、起止时间和发言人。可以继续校对文字、补充发言人、搜索原话和筛选片段。
+3. 保存校对结果后，在“会议记录”中点击“下载 SRT”或“下载 WebVTT”。下载的字幕包含正文、起止时间和发言人信息。
+4. 有源音视频的会议还支持回听和制作音频摘录。
 
 ## 首次体验
 
@@ -70,7 +78,7 @@ curl -X POST --data '' "http://127.0.0.1:8000/api/transcription/retry?id=$TRANSC
 ### 导出步骤
 
 1. 导入音视频并等待转写完成，或直接导入 SRT/WebVTT；先在“会议记录”中校对文字、时间戳和发言人，并保存修改。
-2. 在“会议记录”的格式菜单选择 Markdown、离线 HTML、纯文本 TXT、字幕 SRT、WebVTT 字幕或 JSON，再点击“导出”；Markdown 也可以直接点击“下载 Markdown”。
+2. 在“会议记录”中点击“下载 SRT”“下载 WebVTT”或“下载 Markdown”。也可在格式菜单选择 Markdown、离线 HTML、纯文本 TXT、字幕 SRT、WebVTT 字幕或 JSON，再点击“导出”。
 3. 需要会议纪要时，先在“会议纪要”点击“保存纪要”，再点击“导出 PDF”；章节和双语内容分别使用“导出 Markdown”和“导出双语 SRT”。
 4. 关键词、发言人和时间范围筛选后，发言人筛选选择 TXT 或 Markdown 并点击“导出筛选结果”；时间范围入口使用“导出时间范围 TXT”。
 5. 在“会议行动项”核对并保存事项后，可按当前筛选导出 Markdown、CSV 或日历 `.ics`；音频摘录和 WAV 导出仅在会议包含源录音且本机有 `ffmpeg` 时可用。
@@ -88,7 +96,7 @@ uv run --locked ruff check . && uv run --locked pytest -q
 
 ```bash
 uv run --locked python scripts/smoke_transcript_markdown_export.py
-uv run --locked python scripts/smoke_transcript_subtitle_export.py
+uv run --locked python scripts/smoke_meeting_subtitle_export.py
 uv run --locked python scripts/smoke_meeting_segment_ci_recovery.py
 ```
 
@@ -178,7 +186,7 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 
 SRT 正文开头的 `甲方：正文` 或 `甲方: 正文`、WebVTT 的 `<v 甲方>正文</v>` 会识别为发言人信息，并可在导入后统一更名。未带发言人信息的片段可在工作台补充标注。
 
-可在另一个终端创建一份 UTF-8 示例字幕，再从页面选取 `$TMPDIR/fixtures/meeting.vtt` 导入。
+在另一个终端执行以下命令，可生成内容对应的两份 UTF-8 示例字幕。
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -192,7 +200,19 @@ WEBVTT
 00:00:03.500 --> 00:00:06.000
 <v 乙方>我会在周五前完成。</v>
 VTT
+
+cat > "$TMPDIR/fixtures/meeting.srt" <<'SRT'
+1
+00:00:01,000 --> 00:00:03,000
+甲方：请先确认发布计划。
+
+2
+00:00:03,500 --> 00:00:06,000
+乙方：我会在周五前完成。
+SRT
 ```
+
+从页面选择 `$TMPDIR/fixtures/meeting.srt` 或 `$TMPDIR/fixtures/meeting.vtt` 后等待导入完成。导入成功会显示会议记录，校验失败时可按页面提示修正文件。
 
 ### 格式限制与失败恢复
 
@@ -208,7 +228,7 @@ VTT
 
 在“会议记录”中找到要修正的片段，点击“校对”，直接修改文字，再点击“保存”；点击“取消”会丢弃本次未保存的文字。保存成功后页面立即显示新文本，并写入当前会议；刷新或重新打开会议后仍会保留。校对只更新该段文字，不重新转写，也不改变片段顺序、时间戳或已有发言人。若保存失败，页面会保留编辑内容并显示错误，不会提示保存成功；检查会议数据目录的写入权限和可用空间后，可再次点击“保存”。
 
-在会议详情页可将当前会议转写导出为 SRT 或 WebVTT 字幕。导出使用已保存的转写内容；校对片段后先点击“保存”，再导出即可得到更新后的正文，时间戳和发言人信息随片段保留。没有转写片段时，页面会提示当前没有可导出的转写，不会生成空字幕文件。
+校对完成后，可在“会议记录”中点击“下载 SRT”或“下载 WebVTT”。[字幕导出说明](#导出-srt-或-webvtt-字幕)
 
 ### 循环试听片段并校对
 
@@ -411,7 +431,11 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 
 ### 导出 SRT 或 WebVTT 字幕
 
-在会议详情页完成转写校对和发言人标注后，在记录列表右上方的格式菜单选择“字幕 SRT”或“WebVTT 字幕”，点击“导出”即可下载字幕文件。导出前工作台会保存当前编辑，字幕使用最新片段的起止时间和文字；已标注发言人的条目会以“发言人：正文”显示，没有发言人标注时则只显示正文。SRT 文件使用序号和逗号毫秒时间戳，WebVTT 文件以 `WEBVTT` 标记开头并使用点号毫秒时间戳。若当前没有转写片段，导出不会生成文件，并会提示“当前没有可导出的会议记录。”下载的 `.srt` 或 `.vtt` 文件可直接导入支持相应字幕格式的视频播放器或剪辑软件。
+打开会议详情，在“会议记录”中点击“下载 SRT”或“下载 WebVTT”。也可在格式菜单选择“字幕 SRT”或“WebVTT 字幕”，再点击“导出”。工作台会先保存当前转写，再下载本场会议的完整字幕。
+
+字幕按会议记录中的片段顺序排列，包含每段的起止时间和校对后的正文。带发言人标注的条目显示为 `发言人：正文`。SRT 使用序号和逗号毫秒时间戳，WebVTT 以 `WEBVTT` 开头并使用点号毫秒时间戳。下载的 `.srt` 或 `.vtt` 可导入支持该格式的视频播放器或剪辑软件。
+
+导出需要带有效起止时间的转写片段。会议为空或片段时间戳有误时，可按页面提示补充或修正片段后重试。
 
 ### 导出带时间戳的 Markdown 转录
 
@@ -440,7 +464,7 @@ MTS_TRANSLATION_URL=https://translate.example.com/get uv run --locked meeting-tr
 3. 取消勾选一处命中，点击“修正所选内容”。刷新页面或重启服务后重新打开同一会议，确认已选中的命中已修正、排除的命中仍保留原文。
 4. 在“跨会议搜索”中重新搜索修正后的文字，确认命中上下文显示更新后的内容，并能打开正确会议和片段。
 5. 点击已修正片段的文字或时间，确认播放器跳到对应位置并能播放原声；核对该片段的发言人和起止时间与修正前一致。
-6. 从格式菜单分别导出 SRT 和 WebVTT，打开实际下载的文件核对字幕正文：已选中的条目使用修正后的文字，排除项仍为原文，发言人信息不变，两个文件中的片段时间戳都与修正前一致。
+6. 在“会议记录”中分别点击“下载 SRT”和“下载 WebVTT”。打开两个文件，核对已选中的条目使用修正后的文字、排除项使用原文，并逐段核对发言人和起止时间。
 
 ### 批量纠词浏览器冒烟
 
@@ -469,7 +493,7 @@ UV_PROJECT_ENVIRONMENT="${TMPDIR:-/tmp}/meeting-transcript-studio-smoke-venv" uv
 
 ### 发言人更名冒烟流程
 
-手动验证时，在已有转写且至少标注两位发言人的会议中，记下原转写、统计和行动项里的名称；在发言人列表中把两位发言人改为姓名或角色并保存。刷新后确认关联片段、统计和行动项都显示新名称，点击片段仍能定位并播放原音，再导出 SRT 检查名称已更新且时间轴不变。
+手动验证时，在已有转写且至少标注两位发言人的会议中，记下原转写、统计和行动项里的名称。在发言人列表中把两位发言人改为姓名或角色并保存。刷新后确认关联片段、统计和行动项都显示新名称，并点击片段验证原声定位和播放。在“会议记录”中点击“下载 SRT”，核对字幕的发言人姓名和片段起止时间。
 
 也可用真实 Chromium、项目服务和 faster-whisper 执行端到端冒烟。运行前安装浏览器依赖，并将 Playwright 指向机器上已安装的 Chromium：
 
@@ -671,7 +695,7 @@ python scripts/smoke_transcript_srt_export.py
 
 ```bash
 uv sync --locked
-uv run --locked python scripts/smoke_transcript_subtitle_export.py
+uv run --locked python scripts/smoke_meeting_subtitle_export.py
 ```
 
 转录校对的真实浏览器冒烟会启动本地工作台并载入临时示例会议，验证取消、保存失败提示、校对保存、刷新恢复、关键词搜索和 Markdown 下载，同时检查片段顺序、时间戳及发言人信息未变。脚本不运行语音识别，也不访问外部服务；运行前需安装仓库依赖并准备可用的 Playwright Chromium。截图和导出的 Markdown 会保留在 `$TMPDIR/transcript-corrections-smoke-artifacts/`：
