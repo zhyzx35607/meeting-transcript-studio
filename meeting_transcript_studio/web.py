@@ -163,6 +163,72 @@ def _set_transcription_status(
             statuses.pop(next(iter(statuses)))
 
 
+def _transcription_retry_directory(root_server: ThreadingHTTPServer) -> Path:
+    data_dir = Path(getattr(root_server, "data_dir", root_server.transcript_path.parent))
+    return data_dir / "transcription-retries"
+
+
+def _save_transcription_retry_upload(
+    root_server: ThreadingHTTPServer,
+    transcription_id: str,
+    upload_path: Path,
+    meeting_name: str,
+) -> Path:
+    directory = _transcription_retry_directory(root_server) / transcription_id
+    directory.mkdir(parents=True, exist_ok=True)
+    retained_path = directory / f"recording{upload_path.suffix.lower()}"
+    temporary_path: Path | None = None
+    metadata_path = directory / "request.json"
+    metadata_temporary_path: Path | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode="wb", dir=directory, prefix="recording-", delete=False
+        ) as temporary:
+            temporary_path = Path(temporary.name)
+            with upload_path.open("rb") as uploaded:
+                shutil.copyfileobj(uploaded, temporary, length=READ_CHUNK_SIZE)
+        os.replace(temporary_path, retained_path)
+        with tempfile.NamedTemporaryFile(
+            mode="w", encoding="utf-8", dir=directory, prefix="request-", delete=False
+        ) as temporary:
+            metadata_temporary_path = Path(temporary.name)
+            json.dump({"meeting_name": meeting_name}, temporary, ensure_ascii=False)
+            temporary.write("\n")
+        os.replace(metadata_temporary_path, metadata_path)
+    except OSError:
+        if temporary_path is not None:
+            temporary_path.unlink(missing_ok=True)
+        if metadata_temporary_path is not None:
+            metadata_temporary_path.unlink(missing_ok=True)
+        raise
+    return retained_path
+
+
+def _load_transcription_retry_upload(
+    root_server: ThreadingHTTPServer, transcription_id: str
+) -> tuple[Path, str] | None:
+    directory = _transcription_retry_directory(root_server) / transcription_id
+    metadata_path = directory / "request.json"
+    try:
+        metadata = json.loads(metadata_path.read_text(encoding="utf-8"))
+        meeting_name = metadata["meeting_name"]
+    except (OSError, KeyError, TypeError, json.JSONDecodeError):
+        return None
+    if not isinstance(meeting_name, str) or not meeting_name:
+        return None
+    uploads = list(directory.glob("recording.*"))
+    if len(uploads) != 1 or not uploads[0].is_file():
+        return None
+    return uploads[0], meeting_name
+
+
+def _remove_transcription_retry_upload(
+    root_server: ThreadingHTTPServer, transcription_id: str
+) -> None:
+    directory = _transcription_retry_directory(root_server) / transcription_id
+    shutil.rmtree(directory, ignore_errors=True)
+
+
 class _MeetingServerView:
     """Expose a request's selected meeting through the existing server interface."""
 
@@ -591,6 +657,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     },
                 )
                 response = dict(status)
+            response["retry_available"] = (
+                _load_transcription_retry_upload(root_server, transcription_id) is not None
+            )
             self._send_json(HTTPStatus.OK, response)
             return
         if path == "/api/speaker-summary":
@@ -657,6 +726,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._search_all()
         elif path == "/api/transcribe":
             self._transcribe()
+        elif path == "/api/transcription/retry":
+            self._retry_transcription()
         elif path == "/api/transcript/save":
             self._save_transcript()
         elif path == "/api/minutes/save":
@@ -976,6 +1047,30 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         ):
             self._send_error(HTTPStatus.BAD_REQUEST, "转写请求编号无效")
             return
+        update_status = self._transcription_status_updater(transcription_id)
+        update_status("receiving_upload", "正在接收上传文件。")
+        try:
+            content_length = self._content_length(MAX_UPLOAD_SIZE)
+            with tempfile.TemporaryDirectory(prefix="meeting-upload-") as directory:
+                upload_path, meeting_name = self._receive_upload(content_length, Path(directory))
+                retained_path = None
+                if transcription_id is not None:
+                    retained_path = _save_transcription_retry_upload(
+                        self._base_server, transcription_id, upload_path, meeting_name
+                    )
+                self._process_transcription_upload(
+                    upload_path, meeting_name, transcription_id, retained_path
+                )
+        except ValueError as error:
+            error_message = f"上传请求无效：{error}"
+            update_status("failed", error_message)
+            self._send_error(HTTPStatus.BAD_REQUEST, error_message)
+        except OSError as error:
+            error_message = f"无法保留上传文件供任务重试：{error}"
+            update_status("failed", error_message)
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, error_message)
+
+    def _transcription_status_updater(self, transcription_id: str | None):
         model_name, model_path = model_configuration()
 
         def update_status(
@@ -994,38 +1089,75 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                 message=message,
             )
 
-        update_status("receiving_upload", "正在接收上传文件。")
+        return update_status
+
+    def _retry_transcription(self) -> None:
+        values = parse_qs(urlsplit(self.path).query, keep_blank_values=True).get("id", [])
+        transcription_id = values[0] if values else ""
+        if not TRANSCRIPTION_ID_PATTERN.fullmatch(transcription_id):
+            self._send_error(HTTPStatus.BAD_REQUEST, "转写任务编号无效")
+            return
+        root_server = self._base_server
+        retained_upload = _load_transcription_retry_upload(root_server, transcription_id)
+        if retained_upload is None:
+            self._send_error(
+                HTTPStatus.NOT_FOUND,
+                "找不到此任务保留的上传文件，请重新选择音频创建新任务。",
+            )
+            return
+        lock, statuses = _transcription_status_store(root_server)
+        with lock:
+            current_status = statuses.get(transcription_id)
+            if current_status and current_status.get("stage") not in {"failed", "error"}:
+                self._send_error(HTTPStatus.CONFLICT, "此任务当前未处于可重试的失败状态。")
+                return
+            model_name, model_path = model_configuration()
+            statuses[transcription_id] = {
+                "request_id": transcription_id,
+                "stage": "upload_received",
+                "model": model_name,
+                "model_path": model_path,
+                "message": "已找到原任务保留的上传文件，正在重新准备转写。",
+            }
+        upload_path, meeting_name = retained_upload
+        self._process_transcription_upload(
+            upload_path, meeting_name, transcription_id, upload_path
+        )
+
+    def _process_transcription_upload(
+        self,
+        upload_path: Path,
+        meeting_name: str,
+        transcription_id: str | None,
+        retained_path: Path | None,
+    ) -> None:
+        update_status = self._transcription_status_updater(transcription_id)
         try:
-            content_length = self._content_length(MAX_UPLOAD_SIZE)
-            with tempfile.TemporaryDirectory(prefix="meeting-upload-") as directory:
-                upload_path, meeting_name = self._receive_upload(content_length, Path(directory))
-                extension = upload_path.suffix.lower()
-                if extension in SUBTITLE_EXTENSIONS:
-                    update_status("processing_subtitles", "正在读取字幕内容。")
-                    segments = parse_subtitles(
-                        upload_path.read_bytes(), extension.removeprefix(".")
-                    )
-                    duration = None
-                else:
-                    with transcription_stage_reporter(
-                        lambda stage, reported_path: update_status(stage, None, reported_path)
-                    ):
-                        segments = transcribe_audio(upload_path)
-                    duration = probe_duration(upload_path)
-                segments = self._validated_segments(segments)
-                root_server = self._base_server
-                if hasattr(root_server, "data_dir"):
-                    meeting_id = uuid.uuid4().hex
-                    self._bind_meeting_context(meeting_id)
-                else:
-                    meeting_id = self.server.meeting_id
-                update_status("saving", "转写完成，正在保存会议记录。")
-                source_name = None
-                source_path = None
-                if extension not in SUBTITLE_EXTENSIONS:
-                    source_name = f"audio-{uuid.uuid4().hex}{extension}"
-                    source_path = self.server.transcript_path.parent / source_name
-                    self._persist_media(upload_path, source_path)
+            extension = upload_path.suffix.lower()
+            if extension in SUBTITLE_EXTENSIONS:
+                update_status("processing_subtitles", "正在读取字幕内容。")
+                segments = parse_subtitles(upload_path.read_bytes(), extension.removeprefix("."))
+                duration = None
+            else:
+                with transcription_stage_reporter(
+                    lambda stage, reported_path: update_status(stage, None, reported_path)
+                ):
+                    segments = transcribe_audio(upload_path)
+                duration = probe_duration(upload_path)
+            segments = self._validated_segments(segments)
+            root_server = self._base_server
+            if hasattr(root_server, "data_dir"):
+                meeting_id = uuid.uuid4().hex
+                self._bind_meeting_context(meeting_id)
+            else:
+                meeting_id = self.server.meeting_id
+            update_status("saving", "转写完成，正在保存会议记录。")
+            source_name = None
+            source_path = None
+            if extension not in SUBTITLE_EXTENSIONS:
+                source_name = f"audio-{uuid.uuid4().hex}{extension}"
+                source_path = self.server.transcript_path.parent / source_name
+                self._persist_media(upload_path, source_path)
             with self.server.transcript_lock:
                 try:
                     previous_record = self._load_record()
@@ -1070,6 +1202,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     previous_source.unlink(missing_ok=True)
             if hasattr(self._base_server, "data_dir"):
                 self._set_meeting_cookie(meeting_id)
+            if retained_path is not None:
+                _remove_transcription_retry_upload(self._base_server, transcription_id)
             update_status("completed", "转写和保存已完成。")
             response_payload = {
                 "segments": segments,

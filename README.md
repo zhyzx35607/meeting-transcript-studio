@@ -43,15 +43,19 @@ uv sync --locked --extra browser-smoke
 uv run --locked python scripts/smoke_meeting_first_run.py
 ```
 
-要验证真实音频上传和本机 ASR，请改用真实转写冒烟；它不会用预置稿代替识别。先确保 Playwright 能找到已安装的 Chromium，并将 `ffmpeg`、`ffprobe` 安装到运行脚本的 `PATH` 中。首次运行需要联网下载 faster-whisper 模型；模型下载后会缓存在指定目录。样例体验本身不运行 ASR：
+要验证真实音频上传和本机 ASR，请运行真实转写冒烟；它不会用预置稿代替识别。脚本会在临时目录中同步锁定的浏览器测试依赖，但不会安装 Chromium；请确保 Playwright 能找到已安装的 Chromium，并将 `ffmpeg`、`ffprobe` 安装到运行脚本的 `PATH` 中。脚本不会下载模型，需将 `MTS_REAL_TRANSCRIPTION_MODEL_PATH` 指向本机完整的 `Systran/faster-whisper-tiny.en` 模型快照，目录中应有 `model.bin`、`config.json` 和 `tokenizer.json`：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
-export MTS_MODEL=tiny.en
-export MTS_LANGUAGE=en
-export MTS_MODEL_CACHE="$TMPDIR/meeting-transcript-studio/models"
-uv sync --locked --extra browser-smoke
-python scripts/smoke_meeting_real_transcription.py
+export MTS_REAL_TRANSCRIPTION_MODEL_PATH="/absolute/path/to/models--Systran--faster-whisper-tiny.en/snapshots/<snapshot-id>"
+uv run --locked python scripts/smoke_meeting_real_transcription.py
+```
+
+模型准备失败后修复问题，可用原上传请求的 32 位十六进制任务 ID 重试。重试请求不包含文件或其他正文，服务端从保留的上传副本继续处理：
+
+```bash
+TRANSCRIPTION_ID=0123456789abcdef0123456789abcdef
+curl -X POST --data '' "http://127.0.0.1:8000/api/transcription/retry?id=$TRANSCRIPTION_ID"
 ```
 
 ## 样例与复跑速查
@@ -636,9 +640,11 @@ MTS_MODEL=base MTS_MODEL_CACHE=./models MTS_LANGUAGE=zh \
 
 `MTS_MODEL` 可设为 faster-whisper 支持的模型名称，例如 `tiny`、`base`、`small` 或 `medium`。模型越大通常需要更多内存、磁盘空间和转写时间。默认模型缓存在系统临时目录下的 `meeting-transcript-studio/models`。
 
+首次使用模型时需要联网下载；遇到模型准备失败，请按错误信息检查网络，并确认模型缓存目录存在且当前用户可写。重试使用原任务 ID 和 `POST /api/transcription/retry?id=...`，服务端继续处理保留的上传文件，不会新建上传任务。
+
 ## 文件与隐私
 
-语音识别在本机完成。网页上传时使用系统临时目录处理；转写成功后，工作台会在启动目录下的 `.meeting-transcript-studio/` 保存会议库。每场会议都有独立记录，包含自己的文字稿、译文、校对内容和源录音，供重启后继续搜索、校对、预听和生成摘录。导入其他会议会新增记录并保留已有会议。可通过 `MTS_DATA_DIR` 指定会议库及录音的存储目录：
+语音识别在本机完成。网页上传期间先使用系统临时目录处理，转写开始前还会在会议数据目录的 `transcription-retries/<任务 ID>/` 保留一份上传文件，以便失败后重试；失败时该副本会继续保留，成功保存会议记录及源录音后会删除。工作台默认在启动目录下的 `.meeting-transcript-studio/` 保存会议库。每场会议都有独立记录，包含自己的文字稿、译文、校对内容和源录音，供重启后继续搜索、校对、预听和生成摘录。导入其他会议会新增记录并保留已有会议。可通过 `MTS_DATA_DIR` 指定会议库及录音的存储目录：
 
 ```bash
 MTS_DATA_DIR=./会议数据 uv run --locked meeting-transcript-studio

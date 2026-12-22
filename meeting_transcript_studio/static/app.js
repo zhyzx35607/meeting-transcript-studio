@@ -209,7 +209,7 @@ let saveTimer = null;
 let saveQueue = Promise.resolve();
 let savedTranscriptRevision = 0;
 let uploadRevision = 0;
-let lastUploadFile = null;
+let currentTranscriptionRequestId = null;
 let mediaRevision = 0;
 let seekGeneration = 0;
 let pendingSeekCleanup = null;
@@ -287,7 +287,7 @@ fileInput.addEventListener('change', () => {
   fileInput.value = '';
 });
 retryUploadButton.addEventListener('click', () => {
-  if (lastUploadFile) loadFile(lastUploadFile);
+  retryTranscription();
 });
 
 for (const eventName of ['dragenter', 'dragover']) {
@@ -329,7 +329,7 @@ function setTranscriptionProgress(stage, message = '', options = {}) {
   transcriptionProgressDetails.hidden = details.length === 0;
   transcriptionProgressRecovery.textContent = recovery;
   transcriptionProgressRecovery.hidden = !recovery;
-  retryUploadButton.hidden = !retryable || !lastUploadFile;
+  retryUploadButton.hidden = !retryable || !currentTranscriptionRequestId;
 }
 
 function transcriptionStageLabel(stage) {
@@ -362,8 +362,12 @@ function applyTranscriptionStatus(status, revision) {
     state: isError ? 'error' : isComplete ? 'complete' : 'active',
     modelName: status.model_name || status.model || '',
     modelPath: status.model_path || '',
-    recovery: isError ? '请检查错误提示中的网络、模型路径或文件格式问题，然后重试此文件。' : '',
-    retryable: isError,
+    recovery: isError
+      ? status.retry_available
+        ? '请按错误提示修复模型或网络问题，然后使用本任务保留的音频重试；无需重新上传。'
+        : '请按错误提示修复问题；当前任务没有可重试的保留音频，请重新选择文件创建任务。'
+      : '',
+    retryable: isError && status.retry_available === true,
   });
   return isError || isComplete;
 }
@@ -414,7 +418,6 @@ async function loadFile(file) {
     setStatus('文件超过 2 GB 上传限制。', true);
     return;
   }
-  lastUploadFile = file;
   stopSegmentLoop();
   const revision = ++uploadRevision;
   invalidateFollowUpDraft();
@@ -445,12 +448,9 @@ async function loadFile(file) {
   invalidateRangeWavPreview();
   speakerStats = null;
   if (transcriptionAbort) transcriptionAbort.abort();
-  transcriptionAbort = new AbortController();
   if (transcriptionStatusAbort) transcriptionStatusAbort.abort();
-  const statusAbort = new AbortController();
-  transcriptionStatusAbort = statusAbort;
   const requestId = createTranscriptionRequestId();
-  let latestTranscriptionStatus = null;
+  currentTranscriptionRequestId = requestId;
 
   setStatus(isSubtitle ? '正在准备字幕…' : '正在准备录音…');
   if (mediaUrl) URL.revokeObjectURL(mediaUrl);
@@ -492,6 +492,27 @@ async function loadFile(file) {
   formData.append('file', file);
   setStatus(isSubtitle ? '正在读取字幕，请稍候…' : '正在转写录音，请稍候…');
   setTranscriptionProgress('正在上传文件', '正在将文件发送到本地服务。');
+  await submitTranscription(requestId, revision, formData);
+}
+
+async function retryTranscription() {
+  const requestId = currentTranscriptionRequestId;
+  if (!requestId) return;
+
+  const revision = uploadRevision;
+  setStatus('正在重试转写…');
+  setTranscriptionProgress('正在重试转写', '正在继续处理服务端保留的文件，无需重新上传。');
+  await submitTranscription(requestId, revision);
+}
+
+async function submitTranscription(requestId, revision, formData = null) {
+  if (transcriptionAbort) transcriptionAbort.abort();
+  const requestAbort = new AbortController();
+  transcriptionAbort = requestAbort;
+  if (transcriptionStatusAbort) transcriptionStatusAbort.abort();
+  const statusAbort = new AbortController();
+  transcriptionStatusAbort = statusAbort;
+  let latestTranscriptionStatus = null;
   const statusPoll = pollTranscriptionStatus(
     requestId,
     revision,
@@ -499,12 +520,18 @@ async function loadFile(file) {
     (status) => { latestTranscriptionStatus = status; },
   );
   try {
-    const response = await fetch('/api/transcribe', {
+    const endpoint = formData
+      ? '/api/transcribe'
+      : `/api/transcription/retry?id=${encodeURIComponent(requestId)}`;
+    const options = {
       method: 'POST',
-      body: formData,
-      signal: transcriptionAbort.signal,
-      headers: { 'X-MTS-Transcription-Id': requestId },
-    });
+      signal: requestAbort.signal,
+    };
+    if (formData) {
+      options.body = formData;
+      options.headers = { 'X-MTS-Transcription-Id': requestId };
+    }
+    const response = await fetch(endpoint, options);
     const result = await response.json();
     if (revision !== uploadRevision) return;
     if (!response.ok) throw new Error(result.detail || result.error || '转写失败，请检查文件格式后重试。');
@@ -541,6 +568,20 @@ async function loadFile(file) {
     setStatus(`转写完成，共 ${segments.length} 段。`);
   } catch (error) {
     if (revision !== uploadRevision || error.name === 'AbortError') return;
+    if (!latestTranscriptionStatus || !['failed', 'error'].includes(latestTranscriptionStatus.stage)) {
+      try {
+        const statusResponse = await fetch(
+          `/api/transcription/status?id=${encodeURIComponent(requestId)}`,
+        );
+        if (statusResponse.ok) {
+          const status = await statusResponse.json();
+          if (status.request_id === requestId) latestTranscriptionStatus = status;
+        }
+      } catch (statusError) {
+        if (statusError.name === 'AbortError') return;
+      }
+    }
+    if (revision !== uploadRevision) return;
     const failureMessage = latestTranscriptionStatus
       && ['failed', 'error'].includes(latestTranscriptionStatus.stage)
       ? latestTranscriptionStatus.message || error.message
@@ -549,14 +590,17 @@ async function loadFile(file) {
       state: 'error',
       modelName: latestTranscriptionStatus?.model_name || latestTranscriptionStatus?.model || '',
       modelPath: latestTranscriptionStatus?.model_path || '',
-      recovery: '请检查错误提示中的网络、模型路径或文件格式问题，然后重试此文件。',
-      retryable: true,
+      recovery: latestTranscriptionStatus?.retry_available
+        ? '请按错误提示修复模型或网络问题，然后使用本任务保留的音频重试；无需重新上传。'
+        : '请按错误提示修复问题；当前任务没有可重试的保留音频，请重新选择文件创建任务。',
+      retryable: latestTranscriptionStatus?.retry_available === true,
     });
     setStatus(failureMessage, true);
   } finally {
     statusAbort.abort();
     await statusPoll;
     if (transcriptionStatusAbort === statusAbort) transcriptionStatusAbort = null;
+    if (transcriptionAbort === requestAbort) transcriptionAbort = null;
   }
 }
 

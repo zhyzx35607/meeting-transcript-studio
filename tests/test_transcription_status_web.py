@@ -152,6 +152,88 @@ def _upload_result(base_url: str, transcription_id: str) -> dict[str, Any]:
         return json.loads(response.read())
 
 
+def test_failed_transcription_retries_from_retained_upload(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    transcription_id = "d" * 32
+    original_audio = b"fake audio"
+    upload_count = 0
+    transcribed_audio: list[bytes] = []
+    transcribed_paths: list[Path] = []
+
+    receive_upload = web.TranscriptRequestHandler._receive_upload
+
+    def count_uploads(handler, content_length: int, directory: Path) -> tuple[Path, str]:
+        nonlocal upload_count
+        upload_count += 1
+        return receive_upload(handler, content_length, directory)
+
+    def transcribe(path: Path) -> list[dict[str, object]]:
+        transcribed_paths.append(path)
+        transcribed_audio.append(path.read_bytes())
+        if len(transcribed_audio) == 1:
+            raise RuntimeError("temporary model failure")
+        return [{"start": 0.0, "end": 1.0, "text": "完成", "speaker": None}]
+
+    monkeypatch.setattr(web.TranscriptRequestHandler, "_receive_upload", count_uploads)
+    monkeypatch.setattr(web, "transcribe_audio", transcribe)
+    monkeypatch.setattr(web, "probe_duration", lambda _path: 1.0)
+
+    with _serve(tmp_path / "transcript.json") as base_url:
+        with pytest.raises(HTTPError) as raised:
+            urlopen(_multipart_request(base_url, transcription_id), timeout=10)
+        assert raised.value.code == 500
+
+        retained_upload = (
+            tmp_path / "transcription-retries" / transcription_id / "recording.wav"
+        )
+        assert retained_upload.read_bytes() == original_audio
+        assert _status(base_url, transcription_id)["stage"] == "failed"
+
+        request = Request(
+            f"{base_url}/api/transcription/retry?id={transcription_id}",
+            data=b"",
+            method="POST",
+        )
+        with urlopen(request, timeout=10) as response:
+            result = json.loads(response.read())
+
+        assert upload_count == 1
+        assert transcribed_audio == [original_audio, original_audio]
+        assert transcribed_paths[1] == retained_upload
+        assert result["transcription_id"] == transcription_id
+        assert result["meeting_name"] == "meeting.wav"
+        assert result["audio_available"] is True
+        assert result["segments"][0]["text"] == "完成"
+        assert _status(base_url, transcription_id)["stage"] == "completed"
+
+        saved_record = json.loads((tmp_path / "transcript.json").read_text(encoding="utf-8"))
+        assert saved_record["meeting_name"] == "meeting.wav"
+        with urlopen(f"{base_url}/api/audio", timeout=10) as response:
+            assert response.read() == original_audio
+        assert not retained_upload.exists()
+
+
+def test_invalid_upload_request_is_reported_and_has_no_retry_button(
+    tmp_path: Path,
+) -> None:
+    transcription_id = "e" * 32
+    with _serve(tmp_path / "transcript.json") as base_url:
+        request = Request(
+            f"{base_url}/api/transcribe",
+            data=b"not multipart",
+            headers={"Content-Type": "text/plain", "X-MTS-Transcription-Id": transcription_id},
+        )
+        with pytest.raises(HTTPError) as raised:
+            urlopen(request, timeout=10)
+        assert raised.value.code == 400
+        assert "multipart/form-data" in raised.value.read().decode("utf-8")
+
+        status = _status(base_url, transcription_id)
+        assert status["stage"] == "failed"
+        assert status["retry_available"] is False
+
+
 def test_model_preparation_failure_is_available_in_status(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
