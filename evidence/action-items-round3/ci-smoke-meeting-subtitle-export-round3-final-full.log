@@ -1,0 +1,10 @@
+=== ci-smoke-meeting-subtitle-export-round3-final-full ===
+[PASS] 真实 HTTP 网页提供 SRT、WebVTT 格式选择及导出入口
+[PASS] 会议列表、选择 Cookie 和转录稿上下文均正确
+[PASS] SRT 下载保留正文、发言人和毫秒时间轴
+[PASS] VTT 下载保留正文、发言人和毫秒时间轴
+[PASS] 空记录的 SRT、WebVTT 导出均返回清晰 HTTP 400 错误
+[PASS] 缺少开始时间戳时，SRT、WebVTT 导出均拒绝错误时间轴
+[PASS] 缺少结束时间戳时，SRT、WebVTT 导出均拒绝错误时间轴
+
+[exit status: 0]

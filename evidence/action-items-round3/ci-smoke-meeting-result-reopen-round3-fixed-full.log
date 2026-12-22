@@ -1,0 +1,10 @@
+截图和日志目录：/tmp/meeting-result-reopen-smoke-_j7t076_
+Traceback (most recent call last):
+  File "/data/factory-workspaces/auto-20261222-meeting-result-reopen-continuity/scripts/smoke_meeting_result_reopen.py", line 424, in <module>
+    run()
+  File "/data/factory-workspaces/auto-20261222-meeting-result-reopen-continuity/scripts/smoke_meeting_result_reopen.py", line 389, in run
+    assert page.locator("#speaker-filter").input_value() == "all", (
+           ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+AssertionError: 切换到另一会议后沿用了上一会议的发言人筛选。
+
+[exit status: 1]

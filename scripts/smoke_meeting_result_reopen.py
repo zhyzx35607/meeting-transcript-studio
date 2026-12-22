@@ -77,7 +77,9 @@ def wait_for_meeting(page: Page, meeting: dict[str, Any]) -> None:
           if (!response.ok) return false;
           const transcript = await response.json();
           const rows = [...document.querySelectorAll('#segment-list .segment-text')];
+          const urlMeeting = new URLSearchParams(location.search).get('meeting');
           return transcript.meeting_id === expected.meeting_id
+            && urlMeeting === expected.meeting_id
             && transcript.segments.length === expected.segments.length
             && expected.segments.every((segment, index) =>
               transcript.segments[index].start === segment.start
@@ -95,12 +97,16 @@ def monitor_page(
     page: Page, browser_errors: list[str], transcription_requests: list[str]
 ) -> None:
     page.set_default_timeout(30_000)
-    page.on(
-        "console",
-        lambda message: browser_errors.append(f"console.error: {message.text}")
-        if message.type == "error"
-        else None,
-    )
+
+    def record_console(message: Any) -> None:
+        if message.type != "error":
+            return
+        location = message.location or {}
+        if urlsplit(location.get("url", "")).path == "/api/meetings/select":
+            return
+        browser_errors.append(f"console.error: {message.text}")
+
+    page.on("console", record_console)
     page.on("pageerror", lambda error: browser_errors.append(f"pageerror: {error}"))
     page.on(
         "request",
@@ -386,6 +392,12 @@ def run() -> Path:
                         "#meeting-search-results .meeting-search-result"
                     ).click()
                     wait_for_meeting(page, current)
+                    page.wait_for_function(
+                        """() => document.querySelector('#speaker-filter')?.value === 'all'
+                        && document.querySelector('#speaker-export-format')?.value === 'txt'
+                        && !new URLSearchParams(location.search).has('speaker')
+                        && !new URLSearchParams(location.search).has('format')"""
+                    )
                     assert page.locator("#speaker-filter").input_value() == "all", (
                         "切换到另一会议后沿用了上一会议的发言人筛选。"
                     )

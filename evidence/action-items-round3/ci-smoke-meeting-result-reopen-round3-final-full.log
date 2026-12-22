@@ -1,0 +1,5 @@
+=== ci-smoke-meeting-result-reopen-round3-final-full ===
+截图和日志目录：/data/factory-tmp/auto-20261222-meeting-result-reopen-continuity/meeting-result-reopen-smoke-33byz48b
+真实 Chromium 冒烟通过：结果路由可刷新并跨页面恢复，筛选字幕下载保持正文与时间戳，会议隔离及缺失会议返回行为正常。
+
+[exit status: 0]

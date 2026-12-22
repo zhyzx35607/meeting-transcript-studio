@@ -220,6 +220,7 @@ let meetingsRequestId = 0;
 let meetingSearchResultsData = [];
 let activeMeetingId = null;
 let applicationReadyForUrlSync = false;
+let applicationInitialization = Promise.resolve();
 let meetingSelectionQueue = Promise.resolve();
 let saveTimer = null;
 let saveQueue = Promise.resolve();
@@ -259,7 +260,7 @@ segmentLoopToggle.addEventListener('click', () => {
 nextSegmentButton.addEventListener('click', () => navigateSegment(1));
 exitSegmentLoopButton.addEventListener('click', stopSegmentLoop);
 
-initializeApplication();
+applicationInitialization = initializeApplication();
 
 meetingSearchInput.addEventListener('input', scheduleMeetingSearch);
 for (const filter of [
@@ -4811,6 +4812,7 @@ function renderMeetingSearchResults(count) {
 }
 
 async function selectMeetingForSearch(meetingId) {
+  await applicationInitialization;
   if (!meetingId || meetingId === activeMeetingId) return;
   const selectionRequestId = ++meetingSelectionRequestId;
   meetingSelectionPending = true;
@@ -4827,6 +4829,8 @@ async function selectMeetingForSearch(meetingId) {
 
     await postJson('/api/meetings/select', { meeting_id: meetingId });
     if (selectionRequestId !== meetingSelectionRequestId) return;
+    speakerFilter.value = 'all';
+    speakerExportFormat.value = 'txt';
     if (!await restoreTranscript(meetingId, selectionRequestId, targetTranscript)) {
       throw new Error('切换会议后无法读取会议记录。');
     }
@@ -4851,9 +4855,7 @@ async function selectMeetingForSearch(meetingId) {
     cancelPendingSeek();
     activePlayer?.pause();
     clearPlaybackLocation();
-    speakerFilter.value = 'all';
     speakerFilter.dispatchEvent(new Event('change', { bubbles: true }));
-    speakerExportFormat.value = 'txt';
     speakerExportFormat.dispatchEvent(new Event('change', { bubbles: true }));
     syncMeetingResultUrl();
     await Promise.all([

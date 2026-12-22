@@ -1,0 +1,218 @@
+All checks passed!
+.................................................F...................... [ 31%]
+...............................F........................................ [ 63%]
+......................F................................................. [ 95%]
+..........                                                               [100%]
+=================================== FAILURES ===================================
+______________ test_uploaded_real_audio_exports_mapped_m4a_quote _______________
+
+tmp_path = PosixPath('/data/factory-tmp/auto-20261222-meeting-result-reopen-continuity/pytest-of-root/pytest-8/test_uploaded_real_audio_expor0')
+monkeypatch = <_pytest.monkeypatch.MonkeyPatch object at 0x737586da0110>
+
+    @pytest.mark.skipif(
+        shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+        reason="audio quote smoke test requires FFmpeg and ffprobe",
+    )
+    def test_uploaded_real_audio_exports_mapped_m4a_quote(tmp_path: Path, monkeypatch) -> None:
+        monkeypatch.setattr(
+            web,
+            "transcribe_audio",
+            lambda _path: [
+                {"start": 0.0, "end": 2.0, "text": "开场发言", "speaker": "甲"},
+                {"start": 3.0, "end": 5.0, "text": "预算待确认", "speaker": "乙"},
+                {"start": 9.0, "end": 11.0, "text": "会议结束", "speaker": "甲"},
+            ],
+        )
+        transcript_path = tmp_path / "data" / "transcript.json"
+        server = ThreadingHTTPServer(("127.0.0.1", 0), web.TranscriptRequestHandler)
+        server.transcript_path = transcript_path
+        server.transcript_lock = threading.RLock()
+        thread = threading.Thread(target=server.serve_forever, daemon=True)
+        thread.start()
+        base_url = f"http://127.0.0.1:{server.server_port}"
+        try:
+            with urlopen(base_url) as response:
+                page = response.read().decode("utf-8")
+            assert 'id="audio-quote-panel"' in page
+            assert 'id="quote-before"' in page and 'id="quote-after"' in page
+            assert 'id="preview-quote"' in page and 'id="download-quote"' in page
+            assert 'id="download-quote-note"' in page
+            with urlopen(f"{base_url}/static/app.js") as response:
+                app_script = response.read().decode("utf-8")
+            assert "function selectedQuoteRange()" in app_script
+>           assert "fetch('/api/audio-quote'" in app_script
+E           assert "fetch('/api/audio-quote'" in "const fileInput = document.querySelector('#file-input');\nconst importCard = document.querySelector('#import-card');\...(message, isError = false) {\n  statusBox.textContent = message;\n  statusBox.classList.toggle('error', isError);\n}\n"
+
+tests/test_audio_quote_web.py:52: AssertionError
+----------------------------- Captured stderr call -----------------------------
+127.0.0.1 - - [22/Dec/2026 15:56:21] "GET / HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 15:56:21] "GET /static/app.js HTTP/1.1" 200 -
+________ test_speaker_labels_survive_restart_and_export_corrected_text _________
+
+tmp_path = PosixPath('/data/factory-tmp/auto-20261222-meeting-result-reopen-continuity/pytest-of-root/pytest-8/test_speaker_labels_survive_re0')
+
+    def test_speaker_labels_survive_restart_and_export_corrected_text(tmp_path: Path) -> None:
+        transcript_path = tmp_path / "transcript.json"
+        segments = [
+            {"start": 0.0, "end": 1.0, "text": "开场", "speaker": None},
+            {"start": 1.0, "end": 3.0, "text": "校对后的甲方发言", "speaker": "甲方"},
+            {"start": 3.0, "end": 7.0, "text": "乙方确认", "speaker": "乙方"},
+            {"start": 7.0, "end": 7.5, "text": "补充", "speaker": "甲方"},
+        ]
+    
+        with _serve_record(transcript_path) as base_url:
+            saved = _json_request(
+                f"{base_url}/api/transcript/save",
+                {"segments": segments, "speakers": ["甲方", "乙方"]},
+            )
+            assert saved["speakers"] == ["甲方", "乙方"]
+            summary = {row["speaker"]: row for row in saved["speaker_summary"]}
+            assert summary["甲方"]["duration_seconds"] == 2.5
+            assert summary["乙方"]["duration_seconds"] == 4.0
+            assert summary[None]["duration_seconds"] == 1.0
+    
+        audio_name = "audio-0123456789abcdef0123456789abcdef.wav"
+        audio_bytes = b"0123456789"
+        (tmp_path / audio_name).write_bytes(audio_bytes)
+        stored_record = json.loads(transcript_path.read_text(encoding="utf-8"))
+        stored_record["audio_source"] = audio_name
+        stored_record["audio_duration"] = 7.5
+        transcript_path.write_text(
+            json.dumps(stored_record, ensure_ascii=False), encoding="utf-8"
+        )
+    
+        # A new HTTP server instance reads the same on-disk meeting record.
+        with _serve_record(transcript_path) as base_url:
+            restored = _json_request(f"{base_url}/api/transcript")
+            assert restored["segments"] == segments
+            assert restored["speakers"] == ["甲方", "乙方"]
+            assert restored["audio_available"] is True
+    
+            audio_request = Request(f"{base_url}/api/audio", headers={"Range": "bytes=2-5"})
+            with urlopen(audio_request) as response:
+                assert response.status == 206
+                assert response.headers["Content-Range"] == "bytes 2-5/10"
+                assert response.read() == audio_bytes[2:6]
+    
+            by_speaker = _json_request(
+                f"{base_url}/api/transcript?{urlencode({'speaker': '甲方'})}"
+            )
+            assert [segment["text"] for segment in by_speaker["segments"]] == [
+                "校对后的甲方发言",
+                "补充",
+            ]
+            assert {row["speaker"]: row["duration_seconds"] for row in by_speaker[
+                "speaker_summary"
+            ]}["甲方"] == 2.5
+    
+            unlabelled = _json_request(
+                f"{base_url}/api/transcript?{urlencode({'speaker': ''})}"
+            )
+            assert [segment["text"] for segment in unlabelled["segments"]] == ["开场"]
+            assert unlabelled["speaker_summary"] == [
+                {"speaker": None, "count": 1, "duration_seconds": 1.0}
+            ]
+    
+            for format_name in ("markdown", "txt"):
+                request = Request(
+                    f"{base_url}/api/export",
+                    data=json.dumps({"format": format_name}).encode("utf-8"),
+                    headers={"Content-Type": "application/json"},
+                    method="POST",
+                )
+                with urlopen(request) as response:
+                    content = response.read().decode("utf-8")
+                assert "00:00:01:000–00:00:03:000" in content
+                assert "甲方：校对后的甲方发言" in content
+                assert "未标注：开场" in content
+    
+            with urlopen(f"{base_url}/static/app.js") as response:
+                app_script = response.read().decode("utf-8")
+            assert "restoreSavedPlayer(result.meeting_name)" in app_script
+>           assert "activePlayer.src = '/api/audio'" in app_script
+E           assert "activePlayer.src = '/api/audio'" in "const fileInput = document.querySelector('#file-input');\nconst importCard = document.querySelector('#import-card');\...(message, isError = false) {\n  statusBox.textContent = message;\n  statusBox.classList.toggle('error', isError);\n}\n"
+
+tests/test_speaker_labels_web.py:121: AssertionError
+----------------------------- Captured stderr call -----------------------------
+127.0.0.1 - - [22/Dec/2026 15:57:17] "POST /api/transcript/save HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 15:57:18] "GET /api/transcript HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 15:57:18] "GET /api/audio HTTP/1.1" 206 -
+127.0.0.1 - - [22/Dec/2026 15:57:18] "GET /api/transcript?speaker=%E7%94%B2%E6%96%B9 HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 15:57:18] "GET /api/transcript?speaker= HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 15:57:18] "POST /api/export HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 15:57:18] "POST /api/export HTTP/1.1" 200 -
+127.0.0.1 - - [22/Dec/2026 15:57:18] "GET /static/app.js HTTP/1.1" 200 -
+___ test_editing_segment_invalidates_preview_and_keeps_latest_selected_text ____
+
+tmp_path = PosixPath('/data/factory-tmp/auto-20261222-meeting-result-reopen-continuity/pytest-of-root/pytest-8/test_editing_segment_invalidat0')
+
+    def test_editing_segment_invalidates_preview_and_keeps_latest_selected_text(
+        tmp_path: Path,
+    ) -> None:
+        playwright = _load_playwright()
+        with _run_real_app(tmp_path / "meeting-data") as base_url, playwright.sync_playwright() as runtime:
+            browser = _launch_browser(playwright, runtime)
+            try:
+                page = browser.new_page()
+                page.goto(base_url)
+                page.locator("#segment-list .segment").first.wait_for()
+    
+                page.locator("#replace-find").fill("乙方")
+                page.locator("#replace-with").fill("合作方")
+                page.locator("#preview-replacement").click()
+                page.wait_for_function(
+                    "document.querySelector('#replacement-status').textContent.includes('找到 2 处匹配')"
+                )
+                matches = page.locator("#correction-preview input[data-match-id]")
+                assert matches.count() == 2
+                matches.nth(1).uncheck()
+    
+                page.locator('#segment-list [data-action="edit"]').nth(1).click()
+                editor = page.locator('#segment-list [aria-label="校对第 2 段文字"]')
+                editor.fill("乙方说明更新后的背景")
+                assert page.locator("#correction-preview").is_hidden()
+                assert page.locator("#correction-preview input[data-match-id]").count() == 0
+                assert page.locator("#correction-actions").is_hidden()
+    
+                page.locator("#preview-replacement").click()
+                page.wait_for_function(
+                    "document.querySelector('#replacement-status').textContent.includes('找到 2 处匹配')"
+                )
+                matches = page.locator("#correction-preview input[data-match-id]")
+                matches.nth(1).uncheck()
+    
+                page.evaluate("""() => {
+                    const originalFetch = window.fetch.bind(window);
+                    window.fetch = async (input, options) => {
+                        if (String(input).includes('/api/replace/apply')) {
+                            await new Promise((resolve) => setTimeout(resolve, 400));
+                        }
+                        return originalFetch(input, options);
+                    };
+                }""")
+                apply_requests: list[str] = []
+                page.on(
+                    "request",
+                    lambda request: apply_requests.append(request.url)
+                    if request.url.endswith("/api/replace/apply")
+                    else None,
+                )
+                apply_button = page.locator("#apply-corrections")
+                apply_button.click()
+                assert apply_button.is_disabled()
+                page.evaluate("""() => document.querySelector('#apply-corrections').dispatchEvent(
+                    new MouseEvent('click', { bubbles: true })
+                )""")
+                page.wait_for_function(
+                    "document.querySelector('#replacement-status').textContent.includes('已修正 1 处')"
+                )
+>               assert len(apply_requests) == 1
+E               assert 0 == 1
+E                +  where 0 = len([])
+
+tests/test_terminology_correction_web.py:292: AssertionError
+=========================== short test summary info ============================
+FAILED tests/test_audio_quote_web.py::test_uploaded_real_audio_exports_mapped_m4a_quote
+FAILED tests/test_speaker_labels_web.py::test_speaker_labels_survive_restart_and_export_corrected_text
+FAILED tests/test_terminology_correction_web.py::test_editing_segment_invalidates_preview_and_keeps_latest_selected_text
+3 failed, 223 passed in 403.90s (0:06:43)
