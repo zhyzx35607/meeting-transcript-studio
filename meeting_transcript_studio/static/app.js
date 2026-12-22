@@ -43,6 +43,12 @@ const saveChaptersButton = document.querySelector('#save-chapters');
 const searchInput = document.querySelector('#search-input');
 const searchCount = document.querySelector('#search-count');
 const searchResultsBox = document.querySelector('#search-results');
+const transcriptQuotePanel = document.querySelector('#transcript-quote-panel');
+const transcriptQuoteCount = document.querySelector('#transcript-quote-count');
+const transcriptQuotePreviewText = document.querySelector('#quote-preview');
+const transcriptQuoteCopyButton = document.querySelector('#quote-copy');
+const transcriptQuoteDownloadButton = document.querySelector('#quote-download');
+const transcriptQuoteStatus = document.querySelector('#transcript-quote-status');
 const clearSearchButton = document.querySelector('#search-clear');
 const searchPrevious = document.querySelector('#search-prev');
 const searchNext = document.querySelector('#search-next');
@@ -191,6 +197,7 @@ let transcriptSourceAnchor = null;
 let searchMatches = [];
 let allSearchMatches = [];
 let activeSearchIndex = -1;
+const transcriptSelectedQuoteSegments = new Set();
 let previewMatches = [];
 let replacementPreviewMeetingId = null;
 let searchRequestId = 0;
@@ -3640,6 +3647,7 @@ async function splitSegment(index, editor) {
 
   invalidateQuotePreview();
   selectedQuoteSegments.clear();
+  transcriptSelectedQuoteSegments.clear();
   invalidateSpeakerStats();
   invalidateReplacementPreview();
   const splitBase = { ...current };
@@ -3761,6 +3769,8 @@ function scheduleSearch() {
   allSearchMatches = [];
   searchMatches = [];
   activeSearchIndex = -1;
+  transcriptSelectedQuoteSegments.clear();
+  updateQuoteExportUI();
   renderSearchResults(0);
   updateSearchVisibility();
   clearTimeout(searchTimer);
@@ -3816,6 +3826,10 @@ function filterSearchResults() {
         && normalizedSpeakerName(result.speaker) === filterValue.slice(8)))
     && segmentMatchesTimeRange(segments[result.segment_index], range)
   ));
+  const matchingSegments = new Set(searchMatches.map(({ segment_index }) => segment_index));
+  for (const index of transcriptSelectedQuoteSegments) {
+    if (!matchingSegments.has(index)) transcriptSelectedQuoteSegments.delete(index);
+  }
   activeSearchIndex = searchMatches.length ? Math.min(Math.max(activeSearchIndex, 0), searchMatches.length - 1) : -1;
   renderSearchResults(searchMatches.length);
 }
@@ -3826,8 +3840,18 @@ function renderSearchResults(count) {
   clearSearchButton.hidden = !searchInput.value.trim();
   searchResultsBox.hidden = !searchMatches.length;
   searchMatches.forEach((result, index) => {
+    const row = document.createElement('article');
+    row.className = `search-result-row${index === activeSearchIndex ? ' is-current' : ''}`;
+    const selection = document.createElement('label');
+    selection.className = 'search-result-selection';
+    const checkbox = document.createElement('input');
+    checkbox.type = 'checkbox';
+    checkbox.checked = transcriptSelectedQuoteSegments.has(result.segment_index);
+    checkbox.dataset.quoteSelect = String(result.segment_index);
+    checkbox.setAttribute('aria-label', `选择第 ${result.segment_index + 1} 段作为引用`);
+    selection.append(checkbox, document.createTextNode('引用'));
     const button = document.createElement('button');
-    button.className = `search-result${index === activeSearchIndex ? ' is-current' : ''}`;
+    button.className = 'search-result';
     button.type = 'button';
     button.dataset.resultIndex = String(index);
     const timestamp = document.createElement('time');
@@ -3840,11 +3864,38 @@ function renderSearchResults(count) {
     const context = document.createElement('span');
     appendContextMarkup(context, result.context || result.text || '');
     button.append(timestamp, context);
-    searchResultsBox.append(button);
+    row.append(selection, button);
+    searchResultsBox.append(row);
   });
   searchPrevious.disabled = searchMatches.length < 2;
   searchNext.disabled = searchMatches.length < 2;
   updateSearchVisibility();
+  updateQuoteExportUI();
+}
+
+function selectedQuoteText() {
+  return [...transcriptSelectedQuoteSegments]
+    .sort((left, right) => left - right)
+    .map((index) => segments[index])
+    .filter(Boolean)
+    .map((segment) => {
+      const start = formatTimestamp(segment.start);
+      const end = formatTimestamp(segment.end);
+      const timestamp = isValidTimestamp(segment.end) ? `${start}–${end}` : start;
+      const speaker = normalizedSpeakerName(segment.speaker) || '未标注';
+      return `[${timestamp}] ${speaker}：${segment.text}`;
+    })
+    .join('\n');
+}
+
+function updateQuoteExportUI() {
+  const quoteText = selectedQuoteText();
+  const selectedCount = transcriptSelectedQuoteSegments.size;
+  transcriptQuotePreviewText.value = quoteText;
+  transcriptQuotePanel.hidden = selectedCount === 0;
+  transcriptQuoteCount.textContent = `已选择 ${selectedCount} 段`;
+  transcriptQuoteCopyButton.disabled = !quoteText;
+  transcriptQuoteDownloadButton.disabled = !quoteText;
 }
 
 function appendContextMarkup(parent, context) {
@@ -4429,6 +4480,7 @@ function replaceCurrentSegments(receivedSegments, { restoreDrafts = false } = {}
   invalidateSpeakerMergePreview();
   invalidateSpeakerStats();
   selectedQuoteSegments.clear();
+  transcriptSelectedQuoteSegments.clear();
   selectedTranslationSegments.clear();
   if (!restoreDrafts) writeTranscriptDrafts([]);
   segments.splice(0, segments.length, ...receivedSegments.map((segment) => ({
@@ -4923,6 +4975,28 @@ clearSearchButton.addEventListener('click', () => {
 searchResultsBox.addEventListener('click', (event) => {
   const resultButton = event.target.closest('[data-result-index]');
   if (resultButton) focusSearchResult(Number(resultButton.dataset.resultIndex));
+});
+searchResultsBox.addEventListener('change', (event) => {
+  const checkbox = event.target.closest('[data-quote-select]');
+  if (!checkbox) return;
+  const index = Number(checkbox.dataset.quoteSelect);
+  if (checkbox.checked) transcriptSelectedQuoteSegments.add(index);
+  else transcriptSelectedQuoteSegments.delete(index);
+  transcriptQuoteStatus.textContent = '';
+  updateQuoteExportUI();
+});
+transcriptQuoteCopyButton.addEventListener('click', async () => {
+  try {
+    await copyText(transcriptQuotePreviewText.value);
+    transcriptQuoteStatus.textContent = '已复制所选引用。';
+  } catch (error) {
+    transcriptQuoteStatus.textContent = error.message || '复制引用失败，请重试。';
+  }
+});
+transcriptQuoteDownloadButton.addEventListener('click', () => {
+  const blob = new Blob([transcriptQuotePreviewText.value], { type: 'text/plain;charset=utf-8' });
+  downloadUrl(URL.createObjectURL(blob), '会议关键词引用.txt', true);
+  transcriptQuoteStatus.textContent = '已下载所选引用。';
 });
 
 document.addEventListener('keydown', (event) => {

@@ -8,7 +8,7 @@
 
 - 导入 WAV、MP3、M4A、MP4、MOV、MKV、FLAC、OGG、WebM、AAC 等常见音视频，也可导入 UTF-8 编码的 SRT 和 WebVTT。
 - 逐段校对文字、调整起止时间、拆分片段和标注发言人。发言统计显示时长、轮次及占比，点击统计项可以定位片段和录音。
-- 在当前会议内搜索原话，并按发言人、关键词和时间范围组合筛选。筛选结果可以导出 TXT 或 Markdown，时间范围入口导出 TXT。
+- 在当前会议内搜索原话，并按发言人、关键词和时间范围组合筛选。筛选结果可以导出 TXT 或 Markdown，时间范围入口导出 TXT；也可在已保存转写结果中定位关键词命中，选择片段后复制或下载带时间戳和发言人的引用。
 - 导出完整会议为 Markdown、TXT、SRT、VTT、JSON 或单文件 HTML，也可以生成会议纪要 PDF、整理行动项并复制或下载 Markdown、制作音频摘录。
 - 支持跨会议搜索、章节标记、议题章节、双语字幕、术语批量修正、行动项、决策记录和跟进邮件草稿。
 
@@ -90,6 +90,12 @@ uv run --locked ruff check . && uv run --locked pytest -q
 uv run --locked python scripts/smoke_transcript_markdown_export.py
 uv run --locked python scripts/smoke_transcript_subtitle_export.py
 uv run --locked python scripts/smoke_meeting_segment_ci_recovery.py
+```
+
+关键词定位与引用导出冒烟：
+
+```bash
+uv run --locked python scripts/smoke_meeting_transcript_quotes.py
 ```
 
 会议片段恢复冒烟会真实启动服务，选择临时预置的合成会议，通过 `/api/export` 下载并校验与 2–5 秒闭区间相交的片段，包括恰好在起点结束或从终点开始的片段。它保留原始时间戳，不裁剪文本或音频，不调用 ASR，并在退出时清理临时文件和服务进程。需要另存真实下载文件和合成源记录用于复核时，可添加 `--artifacts-dir "$TMPDIR/meeting-segment-evidence"`。
@@ -232,6 +238,10 @@ uv run --locked python scripts/smoke_segment_loop_proofreading.py
 没有匹配项时，工作台会显示“没有找到匹配内容。”缺少有效开始时间的结果显示“无时间戳”。会议有可播放的录音时，点击这类结果会提示“该命中片段没有可用的时间戳，无法定位播放。”会议缺少可播放的录音时，点击结果会提示“该会议没有可播放的录音，无法定位命中内容的播放时间。”
 
 会议详情中的“搜索会议原话”可用于在当前会议内查找。输入关键词，并在“筛选发言人”中选择发言人，两项条件会同时生效；选择“全部发言人”可取消发言人限制。结果会显示命中数量、片段时间和带关键词高亮的上下文。点击命中或使用“上一个”和“下一个”按钮，可定位到对应转写片段及其时间戳；会议有源录音且片段时间有效时，也可回听原声。在格式菜单中选择 TXT 或 Markdown，再点击“导出筛选结果”，即可导出当前匹配片段。导出内容仅包含同时符合当前关键词和发言人筛选条件的片段，并保留每段的发言人、起止时间戳和正文。
+
+#### 关键词定位与引用导出
+
+打开已保存会议的转写结果页，在关键词定位区域输入要查找的词语，再从命中结果中选择需要引用的片段。可复制引用内容，或下载所选片段；引用保留每段的起止时间戳、发言人和正文，便于在会议记录之外引用与核对。
 
 #### 点击关键词命中片段并回听
 
