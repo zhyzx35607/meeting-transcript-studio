@@ -715,14 +715,32 @@ uv sync --locked
 uv run --locked python scripts/smoke_meeting_subtitle_export.py
 ```
 
-筛选字幕下载重试冒烟通过真实 Chromium 页面和本地故障代理，验证首次 SRT 下载失败后页面显示“重试下载”，并使用原会议和筛选条件重新请求。成功响应后会实际下载并核对字幕。脚本无需额外参数，使用本地预置的临时转写。运行前需准备 `browser-smoke` 依赖和可用的 Playwright Chromium。服务日志、代理日志、失败及恢复截图和下载的 SRT 保存在 `$TMPDIR/meeting-subtitle-retry-smoke-*` 目录中。
+在仓库根目录用 Bash 运行以下命令，依次验证跨会议搜索结果重开、筛选字幕导出和字幕下载重试。每次运行都会在 `$TMPDIR`（默认 `/tmp`）下新建目录，用来存放 Python 虚拟环境、uv 缓存和冒烟产物。Playwright 会复用已安装且与锁定版本匹配的 Chromium。如果浏览器安装在自定义缓存目录，请先将 `PLAYWRIGHT_BROWSERS_PATH` 指向该目录。
 
 ```bash
-export TMPDIR="${TMPDIR:-/tmp}"
-export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
-uv sync --locked --extra browser-smoke
-uv run --locked python scripts/smoke_meeting_subtitle_retry.py
+(
+  set -e
+  smoke_tmpdir="$(mktemp -d "${TMPDIR:-/tmp}/meeting-subtitle-smoke.XXXXXX")"
+  export TMPDIR="$smoke_tmpdir"
+  export UV_PROJECT_ENVIRONMENT="$TMPDIR/venv"
+  export UV_CACHE_DIR="$TMPDIR/uv-cache"
+  export PYTHONDONTWRITEBYTECODE=1
+  printf '本次运行目录为 %s\n' "$TMPDIR"
+
+  uv sync --locked --extra browser-smoke
+  uv run --no-sync python scripts/smoke_meeting_result_reopen.py
+  uv run --no-sync python scripts/smoke_meeting_filtered_subtitles.py
+  uv run --no-sync python scripts/smoke_meeting_subtitle_retry.py
+)
 ```
+
+三个脚本会自行启动本地工作台，使用临时字幕或预置转写，无需 ASR 模型。下载重试脚本通过本地代理模拟首次 SRT 下载失败，检查页面提供“重试下载”，并核对重试是否沿用原会议和筛选条件及是否下载了正确的字幕。
+
+脚本会打印产物目录，均位于命令中新建的临时目录下。
+
+- `meeting-result-reopen-smoke-*` 保存截图、服务日志、导入记录和下载的 WebVTT。
+- `meeting-filtered-subtitles-smoke-*` 保存截图、实际下载和服务日志。
+- `meeting-subtitle-retry-smoke-*` 保存失败及恢复截图、服务和代理日志、下载的 SRT。
 
 转录校对的真实浏览器冒烟会启动本地工作台并载入临时示例会议，验证取消、保存失败提示、校对保存、刷新恢复、关键词搜索和 Markdown 下载，同时检查片段顺序、时间戳及发言人信息未变。脚本不运行语音识别，也不访问外部服务；运行前需安装仓库依赖并准备可用的 Playwright Chromium。截图和导出的 Markdown 会保留在 `$TMPDIR/transcript-corrections-smoke-artifacts/`：
 

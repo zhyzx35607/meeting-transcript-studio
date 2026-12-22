@@ -10,7 +10,7 @@ import tempfile
 import urllib.request
 from pathlib import Path
 from typing import TYPE_CHECKING, Any
-from urllib.parse import urlencode
+from urllib.parse import urlencode, urlsplit
 
 from smoke_meeting_transcript_quotes import start_app, stop_app, unused_port, wait_for_server
 
@@ -110,12 +110,16 @@ def monitor_page(
         )
         else None,
     )
-    page.on(
-        "response",
-        lambda response: browser_errors.append(f"HTTP {response.status}: {response.url}")
-        if response.status >= 500
-        else None,
-    )
+    def record_response(response: Any) -> None:
+        expected_missing_selection = (
+            response.status == 404
+            and response.request.method == "POST"
+            and urlsplit(response.url).path == "/api/meetings/select"
+        )
+        if response.status >= 400 and not expected_missing_selection:
+            browser_errors.append(f"HTTP {response.status}: {response.url}")
+
+    page.on("response", record_response)
 
 
 def meeting_result_url(

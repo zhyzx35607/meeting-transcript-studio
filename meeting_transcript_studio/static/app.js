@@ -550,6 +550,11 @@ async function submitTranscription(requestId, revision, formData = null) {
     if (!response.ok) throw new Error(result.detail || result.error || '转写失败，请检查文件格式后重试。');
     const receivedSegments = Array.isArray(result) ? result : result.segments;
     if (!Array.isArray(receivedSegments)) throw new Error('服务返回了无法识别的转写结果。');
+    if (!Array.isArray(result) && typeof result.meeting_id === 'string' && result.meeting_id) {
+      if (activeMeetingId !== result.meeting_id) invalidateSubtitleExportContext();
+      activeMeetingId = result.meeting_id;
+      syncMeetingResultUrl();
+    }
     receivedSegments.forEach((segment) => segments.push({
       start: Number(segment.start ?? segment.start_time ?? 0),
       end: Number(segment.end ?? segment.end_time ?? segment.start ?? 0),
@@ -1336,7 +1341,7 @@ async function exportMinutes() {
   minutesExportButton.disabled = true;
   setMinutesStatus('正在生成 PDF…');
   try {
-    const response = await fetch('/api/minutes/export', {
+    const response = await fetch(meetingRequestUrl('/api/minutes/export'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -1645,7 +1650,7 @@ async function exportTimeRangeTranscript() {
     if (speaker) payload.speaker = speaker;
     if (filterValue === 'unlabeled') payload.unlabeled = true;
 
-    const response = await fetch('/api/export', {
+    const response = await fetch(meetingRequestUrl('/api/export'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -3006,7 +3011,7 @@ function actionItemsExportUrl(format) {
     assignee: actionItemsAssigneeFilter.value,
   });
   if (actionItemsDueDateFilter.value) query.set('due_date', actionItemsDueDateFilter.value);
-  return `/api/action-items/export?${query}`;
+  return meetingRequestUrl(`/api/action-items/export?${query}`);
 }
 
 function updateActionItemExportLinks() {
@@ -3347,7 +3352,7 @@ async function createRangeWavPreview() {
   try {
     await saveCurrentTranscript();
     if (requestRevision !== rangeWavRequestRevision) return;
-    const response = await fetch('/api/audio-quote/range-wav', {
+    const response = await fetch(meetingRequestUrl('/api/audio-quote/range-wav'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -3474,7 +3479,7 @@ async function createAudioQuotePreview() {
   try {
     await saveCurrentTranscript();
     if (requestRevision !== quoteRequestRevision) return;
-    const response = await fetch('/api/audio-quote', {
+    const response = await fetch(meetingRequestUrl('/api/audio-quote'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -3538,7 +3543,7 @@ async function downloadAudioQuoteNote(selection = selectedQuoteRange(), filename
   try {
     await saveCurrentTranscript();
     if (requestRevision !== quoteRequestRevision) return;
-    const response = await fetch('/api/audio-quote', {
+    const response = await fetch(meetingRequestUrl('/api/audio-quote'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -4541,18 +4546,20 @@ function replaceCurrentSegments(receivedSegments, { restoreDrafts = false } = {}
   if (restoreDrafts) restoreTranscriptDrafts();
 }
 
-async function getJson(path) {
-  const response = await fetch(meetingRequestUrl(path));
+async function getJson(path, meetingId = undefined) {
+  const response = await fetch(meetingRequestUrl(path, meetingId));
   const result = await response.json();
   if (!response.ok) throw new Error(result.detail || result.error || '请求失败。');
   return result;
 }
 
-function meetingRequestUrl(path) {
-  const meetingId = activeMeetingId || readMeetingResultUrlState().meetingId;
-  if (!meetingId || meetingId === 'legacy' || path === '/api/meetings/select') return path;
+function meetingRequestUrl(path, meetingId = undefined) {
+  const targetMeetingId = meetingId === undefined
+    ? activeMeetingId ?? readMeetingResultUrlState().meetingId
+    : meetingId;
+  if (!targetMeetingId || path === '/api/meetings/select') return path;
   const requestUrl = new URL(path, window.location.origin);
-  requestUrl.searchParams.set('meeting', meetingId);
+  requestUrl.searchParams.set('meeting', targetMeetingId);
   return `${requestUrl.pathname}${requestUrl.search}${requestUrl.hash}`;
 }
 
@@ -4576,7 +4583,7 @@ async function initializeApplication() {
     }
   }
 
-  const transcriptPromise = restoreTranscript();
+  const transcriptPromise = restoreTranscript(urlState.meetingId || undefined);
   refreshActionItems({ refreshAssignees: true });
   refreshDecisions();
   refreshMeetings();
@@ -4588,10 +4595,14 @@ async function initializeApplication() {
 }
 
 function applyMeetingResultUrlState(urlState) {
-  if (urlState.speaker === 'unlabeled') {
+  const speakerIsEncodedName = urlState.speaker?.startsWith('name:') === true;
+  const speakerName = speakerIsEncodedName
+    ? urlState.speaker.slice(5)
+    : urlState.speaker;
+  if (!speakerIsEncodedName && speakerName === 'unlabeled') {
     speakerFilter.value = 'unlabeled';
-  } else if (urlState.speaker && urlState.speaker !== 'all') {
-    const speakerValue = `speaker:${urlState.speaker}`;
+  } else if (speakerName && (speakerIsEncodedName || speakerName !== 'all')) {
+    const speakerValue = `speaker:${speakerName}`;
     speakerFilter.value = [...speakerFilter.options]
       .some((option) => option.value === speakerValue) ? speakerValue : 'all';
   } else {
@@ -4620,7 +4631,13 @@ function syncMeetingResultUrl() {
   if (filterValue === 'unlabeled') {
     parameters.set('speaker', 'unlabeled');
   } else if (filterValue.startsWith('speaker:')) {
-    parameters.set('speaker', filterValue.slice(8));
+    const speakerName = filterValue.slice(8);
+    parameters.set(
+      'speaker',
+      ['all', 'unlabeled'].includes(speakerName) || speakerName.startsWith('name:')
+        ? `name:${speakerName}`
+        : speakerName,
+    );
   }
 
   if (speakerExportFormat.value && speakerExportFormat.value !== 'txt') {
@@ -4795,25 +4812,45 @@ function renderMeetingSearchResults(count) {
 
 async function selectMeetingForSearch(meetingId) {
   if (!meetingId || meetingId === activeMeetingId) return;
-  stopSegmentLoop();
-  resetChapterMarkerCreationTime();
   const selectionRequestId = ++meetingSelectionRequestId;
-  invalidateFollowUpDraft();
   meetingSelectionPending = true;
-  invalidateReplacementPreview();
-  mediaRevision += 1;
-  cancelPendingSeek();
-  activePlayer?.pause();
-  clearPlaybackLocation();
   meetingSelectionQueue = meetingSelectionQueue.catch(() => {}).then(async () => {
     if (selectionRequestId !== meetingSelectionRequestId || meetingId === activeMeetingId) return;
     await saveCurrentTranscript();
     if (selectionRequestId !== meetingSelectionRequestId) return;
-    await postJson('/api/meetings/select', { meeting_id: meetingId });
-    invalidateSubtitleExportContext();
-    activeMeetingId = meetingId;
-    if (!await restoreTranscript()) throw new Error('切换会议后无法读取会议记录。');
+
+    const targetTranscript = await getJson('/api/transcript', meetingId);
+    if (!Array.isArray(targetTranscript.segments)) {
+      throw new Error('已保存的会议记录格式无效。');
+    }
     if (selectionRequestId !== meetingSelectionRequestId) return;
+
+    await postJson('/api/meetings/select', { meeting_id: meetingId });
+    if (selectionRequestId !== meetingSelectionRequestId) return;
+    if (!await restoreTranscript(meetingId, selectionRequestId, targetTranscript)) {
+      throw new Error('切换会议后无法读取会议记录。');
+    }
+
+    stopSegmentLoop();
+    resetChapterMarkerCreationTime();
+    invalidateFollowUpDraft();
+    invalidateReplacementPreview();
+    searchRequestId += 1;
+    clearTimeout(searchTimer);
+    searchPending = false;
+    allSearchMatches = [];
+    searchMatches = [];
+    activeSearchIndex = -1;
+    transcriptSelectedQuoteSegments.clear();
+    renderSearchResults(0);
+    updateQuoteExportUI();
+    updateSearchVisibility();
+    updateSpeakerExportControls();
+    invalidateSubtitleExportContext();
+    mediaRevision += 1;
+    cancelPendingSeek();
+    activePlayer?.pause();
+    clearPlaybackLocation();
     speakerFilter.value = 'all';
     speakerFilter.dispatchEvent(new Event('change', { bubbles: true }));
     speakerExportFormat.value = 'txt';
@@ -4848,17 +4885,27 @@ async function openMeetingSearchResult(result) {
     seekTo(result.start);
     meetingSearchStatus.textContent = `已定位到“${result.meeting_name || '未命名会议'}”的 ${formatTimestamp(result.start)}。`;
   } catch (error) {
-    meetingSearchStatus.textContent = error.message || '打开搜索结果失败。';
+    const message = error.message || '打开搜索结果失败。';
+    meetingSearchStatus.textContent = message;
+    if (message === '未找到该会议') showMeetingLinkError(error);
   }
 }
 
-async function restoreTranscript() {
+async function restoreTranscript(meetingId = undefined, selectionRequestId = null, loadedTranscript = null) {
   invalidateRangeWavPreview();
   rangeWavMeetingLoading = true;
   updateRangeWavUI();
   try {
-    const result = await getJson('/api/transcript');
+    const result = loadedTranscript || await getJson('/api/transcript', meetingId);
     if (!Array.isArray(result.segments)) throw new Error('已保存的会议记录格式无效。');
+    if (selectionRequestId !== null && selectionRequestId !== meetingSelectionRequestId) {
+      rangeWavMeetingLoading = false;
+      updateRangeWavUI();
+      return false;
+    }
+    if (meetingId !== undefined && (result.meeting_id || 'legacy') !== meetingId) {
+      throw new Error('会议记录与所选会议不匹配。');
+    }
     rangeWavMeetingLoading = false;
     if (activeMeetingId !== (result.meeting_id || 'legacy')) invalidateSubtitleExportContext();
     activeMeetingId = result.meeting_id || 'legacy';
@@ -4896,7 +4943,7 @@ function restoreSavedPlayer(meetingName) {
   activePlayer = isVideo ? videoPlayer : audioPlayer;
   audioPlayer.hidden = isVideo;
   videoPlayer.hidden = !isVideo;
-  activePlayer.src = '/api/audio';
+  activePlayer.src = meetingRequestUrl('/api/audio');
   activePlayer.load();
   playerCard.hidden = false;
   fileName.textContent = name;
@@ -5048,14 +5095,14 @@ function flushPendingTranscriptSave() {
   const body = JSON.stringify(transcriptSaveSnapshot().payload);
   try {
     if (navigator.sendBeacon?.(
-      '/api/transcript/save',
+      meetingRequestUrl('/api/transcript/save'),
       new Blob([body], { type: 'application/json' }),
     )) return;
   } catch {}
 
   try {
     const request = new XMLHttpRequest();
-    request.open('POST', '/api/transcript/save', false);
+    request.open('POST', meetingRequestUrl('/api/transcript/save'), false);
     request.setRequestHeader('Content-Type', 'application/json');
     request.send(body);
   } catch {}
@@ -5184,7 +5231,7 @@ chapterList.addEventListener('click', (event) => {
 
 document.querySelector('#export-chapters')?.addEventListener('click', async () => {
   try {
-    const response = await fetch('/api/chapter-markers.md');
+    const response = await fetch(meetingRequestUrl('/api/chapter-markers.md'));
     if (!response.ok) {
       const body = await response.text();
       let message = body;
@@ -5278,7 +5325,7 @@ async function exportBilingualSubtitles() {
   }
   try {
     await saveCurrentTranscript();
-    const response = await fetch('/api/export/bilingual', {
+    const response = await fetch(meetingRequestUrl('/api/export/bilingual'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -5513,7 +5560,7 @@ async function exportSpeakerTranscript() {
       });
       return;
     }
-    const response = await fetch('/api/export', {
+    const response = await fetch(meetingRequestUrl('/api/export', meetingId), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -5573,7 +5620,7 @@ async function exportTranscript(format = exportFormat.value) {
       await downloadSubtitleExport(subtitleRequest);
       return;
     }
-    const response = await fetch('/api/export', {
+    const response = await fetch(meetingRequestUrl('/api/export'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ segments, format }),
