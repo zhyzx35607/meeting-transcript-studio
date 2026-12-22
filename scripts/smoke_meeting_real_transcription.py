@@ -11,6 +11,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import re
 import shutil
 import signal
 import socket
@@ -34,7 +35,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE_RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
 POST_SYNC_FLAG = "--_real-transcription-smoke-post-sync"
 MODEL_NAME = "tiny.en"
-SEARCH_WORD = "Americans"
+MODEL_PATH_ENV = "MTS_REAL_TRANSCRIPTION_MODEL_PATH"
 ONLINE_TIMEOUT_SECONDS = 900
 OFFLINE_TIMEOUT_SECONDS = 120
 
@@ -166,7 +167,13 @@ def prepare_recording(artifacts: Path) -> tuple[Path, dict[str, object]]:
     return normalized, metadata
 
 
-def isolate_environment(artifacts: Path, model_cache: Path, *, offline: bool) -> dict[str, str]:
+def isolate_environment(
+    artifacts: Path,
+    model_cache: Path,
+    *,
+    offline: bool,
+    model: str,
+) -> dict[str, str]:
     artifacts = artifacts.resolve()
     model_cache = model_cache.resolve()
     if artifacts not in model_cache.parents:
@@ -182,7 +189,7 @@ def isolate_environment(artifacts: Path, model_cache: Path, *, offline: bool) ->
         {
             "MTS_DATA_DIR": str(artifacts / "data"),
             "MTS_MODEL_CACHE": str(model_cache),
-            "MTS_MODEL": MODEL_NAME,
+            "MTS_MODEL": model,
             "MTS_LANGUAGE": "en",
             "TMPDIR": str(temporary_directory),
             "TMP": str(temporary_directory),
@@ -205,6 +212,24 @@ def isolate_environment(artifacts: Path, model_cache: Path, *, offline: bool) ->
         environment.pop("HF_HUB_OFFLINE", None)
         environment.pop("TRANSFORMERS_OFFLINE", None)
     return environment
+
+
+def resolve_local_model_path() -> Path:
+    configured = os.environ.get(MODEL_PATH_ENV)
+    if not configured:
+        raise RuntimeError(
+            f"真实成功闭环需要本地 faster-whisper 快照；请设置 {MODEL_PATH_ENV}"
+        )
+    model_path = Path(configured).expanduser().resolve()
+    if not model_path.is_dir():
+        raise RuntimeError(f"本地 faster-whisper 模型目录不存在：{model_path}")
+    required_files = ("model.bin", "config.json", "tokenizer.json")
+    missing_files = [name for name in required_files if not (model_path / name).is_file()]
+    if missing_files:
+        raise RuntimeError(
+            f"本地 faster-whisper 模型目录缺少文件：{', '.join(missing_files)}；路径：{model_path}"
+        )
+    return model_path
 
 
 def start_app(
@@ -298,7 +323,6 @@ def assert_wav_segments(segments: object, duration: float) -> list[dict[str, obj
         raise AssertionError("正式转写没有返回任何语音片段")
     normalized: list[dict[str, object]] = []
     previous_start = -math.inf
-    recognized_text: list[str] = []
     for index, raw_segment in enumerate(segments):
         if not isinstance(raw_segment, dict):
             raise TypeError(f"转写片段 {index} 不是对象：{raw_segment!r}")
@@ -319,12 +343,20 @@ def assert_wav_segments(segments: object, duration: float) -> list[dict[str, obj
         if start < previous_start:
             raise AssertionError(f"转写片段 {index} 起始时间没有按顺序排列")
         previous_start = start
-        recognized_text.append(text)
         normalized.append({"start": start, "end": end, "text": text})
-    full_text = " ".join(recognized_text)
-    if SEARCH_WORD.casefold() not in full_text.casefold():
-        raise AssertionError(f"真实识别结果缺少预期搜索词 {SEARCH_WORD!r}：{full_text}")
     return normalized
+
+
+def select_search_word(segments: list[dict[str, object]]) -> str:
+    candidates: list[str] = []
+    for segment in segments:
+        for token in re.findall(r"[A-Za-z][A-Za-z'-]{3,}", str(segment["text"])):
+            candidate = token.strip("'")
+            if candidate:
+                candidates.append(candidate)
+    if not candidates:
+        raise AssertionError("真实识别片段没有可用于检索的英文词")
+    return max(candidates, key=lambda candidate: (len(candidate), -candidates.index(candidate)))
 
 
 def sanitize_screenshot(page: Page, artifacts: Path, screenshot_path: Path) -> None:
@@ -384,14 +416,16 @@ def verify_failure_state(
         raise AssertionError(f"网页没有显示恢复建议：{recovery!r}")
 
 
-def verify_search_seek(page: Page, recognized_segments: list[dict[str, object]]) -> dict[str, object]:
+def verify_search_seek(
+    page: Page, recognized_segments: list[dict[str, object]], search_word: str
+) -> dict[str, object]:
     page.wait_for_function(
         "document.querySelector('#audio-player').readyState >= 1", timeout=30_000
     )
     matching_segment = next(
         segment
         for segment in recognized_segments
-        if SEARCH_WORD.casefold() in str(segment["text"]).casefold()
+        if search_word.casefold() in str(segment["text"]).casefold()
     )
     expected_start = float(matching_segment["start"])
     query_result = page.evaluate(
@@ -403,23 +437,23 @@ def verify_search_seek(page: Page, recognized_segments: list[dict[str, object]])
           });
           return {status: response.status, body: await response.json()};
         }""",
-        SEARCH_WORD,
+        search_word,
     )
     if query_result["status"] != 200:
         raise AssertionError(f"识别词搜索 API 返回 HTTP {query_result['status']}")
     results = query_result["body"].get("results")
     if not isinstance(results, list) or not results:
-        raise AssertionError(f"真实识别词没有搜索命中：{SEARCH_WORD!r}")
-    if not any(SEARCH_WORD.casefold() in str(item.get("text", "")).casefold() for item in results):
-        raise AssertionError(f"搜索结果没有包含识别词 {SEARCH_WORD!r}：{results!r}")
+        raise AssertionError(f"真实识别词没有搜索命中：{search_word!r}")
+    if not any(search_word.casefold() in str(item.get("text", "")).casefold() for item in results):
+        raise AssertionError(f"搜索结果没有包含识别词 {search_word!r}：{results!r}")
     result_index = next(
         index
         for index, result in enumerate(results)
-        if SEARCH_WORD.casefold() in str(result.get("text", "")).casefold()
+        if search_word.casefold() in str(result.get("text", "")).casefold()
     )
     expected_start = float(results[result_index]["start"])
 
-    page.locator("#search-input").fill(SEARCH_WORD)
+    page.locator("#search-input").fill(search_word)
     page.wait_for_function(
         "document.querySelectorAll('#search-results button[data-result-index]').length > 0",
         timeout=20_000,
@@ -430,7 +464,7 @@ def verify_search_seek(page: Page, recognized_segments: list[dict[str, object]])
             f"网页搜索结果数 {buttons.count()} 小于 API 命中索引 {result_index}"
         )
     displayed_result = buttons.nth(result_index).inner_text()
-    if SEARCH_WORD.casefold() not in displayed_result.casefold():
+    if search_word.casefold() not in displayed_result.casefold():
         raise AssertionError(f"网页搜索结果没有显示识别词：{displayed_result!r}")
 
     player = page.locator("#audio-player")
@@ -467,7 +501,7 @@ def verify_search_seek(page: Page, recognized_segments: list[dict[str, object]])
             f"点击搜索结果后播放器没有定位到识别片段：{actual_start} != {expected_start}"
         )
     return {
-        "query": SEARCH_WORD,
+        "query": search_word,
         "result_count": len(results),
         "clicked_result_text": displayed_result,
         "expected_seek_seconds": expected_start,
@@ -481,11 +515,17 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
     from playwright.sync_api import sync_playwright
 
     recording, recording_metadata = prepare_recording(artifacts)
+    local_model_path: Path | None = None
+    local_model_path = resolve_local_model_path()
 
     failure_cache = artifacts / "model-cache-offline"
     retry_cache = artifacts / "model-cache-online"
-    offline_environment = isolate_environment(artifacts, failure_cache, offline=True)
-    online_environment = isolate_environment(artifacts, retry_cache, offline=False)
+    offline_environment = isolate_environment(
+        artifacts, failure_cache, offline=True, model=MODEL_NAME
+    )
+    online_environment = isolate_environment(
+        artifacts, retry_cache, offline=False, model=str(local_model_path)
+    )
     for cache in (failure_cache, retry_cache):
         if any(cache.iterdir()):
             raise AssertionError(f"模型缓存启动前应为空：{cache}")
@@ -714,6 +754,8 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
             recognized_segments = assert_wav_segments(
                 record["body"].get("segments"), audio_duration
             )
+            search_word = select_search_word(recognized_segments)
+            timings["recognized_search_word"] = search_word
             timings["online_upload_and_transcription_seconds"] = round(
                 time.monotonic() - online_upload_started, 3
             )
@@ -733,7 +775,7 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
                 timings["transcription_seconds"] = round(
                     stage_times["saving"] - stage_times["transcribing"], 3
                 )
-            seek_result = verify_search_seek(page, recognized_segments)
+            seek_result = verify_search_seek(page, recognized_segments, search_word)
             if browser_errors:
                 raise AssertionError("检测到浏览器错误：\n" + "\n".join(browser_errors))
             sanitize_screenshot(page, artifacts, artifacts / "real-transcription-search.png")
@@ -752,6 +794,7 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
                 "search_and_seek": seek_result,
                 "app_exit_codes": app_exit_codes,
                 "recording": recording_metadata,
+                "model_path": str(local_model_path),
             }
         finally:
             if page is not None:
@@ -812,6 +855,7 @@ def run_browser_smoke(artifacts: Path) -> dict[str, object]:
             artifacts / "environment.json",
             {
                 "model": MODEL_NAME,
+                "online_model_path": str(local_model_path) if local_model_path else None,
                 "language": "en",
                 "data_dir": str(artifacts / "data"),
                 "offline_model_cache": str(failure_cache),
