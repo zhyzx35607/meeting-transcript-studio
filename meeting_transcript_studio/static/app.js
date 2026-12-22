@@ -1651,10 +1651,17 @@ function updateSpeakerExportControls(announce = false) {
   const filterValue = speakerFilter.value || 'all';
   const selectedSpeaker = filterValue.startsWith('speaker:') ? filterValue.slice(8).trim() : '';
   const query = searchInput.value.trim();
+  const { range } = readTimeRangeFilter();
   const canExport = Boolean(query)
+    || Boolean(range)
     || filterValue === 'unlabeled'
     || namedSpeakers.includes(selectedSpeaker);
-  const formatLabel = speakerExportFormat?.value === 'markdown' ? 'Markdown' : 'TXT';
+  const formatLabel = ({
+    txt: 'TXT',
+    markdown: 'Markdown',
+    srt: 'SRT',
+    vtt: 'WebVTT',
+  })[speakerExportFormat?.value] || 'TXT';
   speakerExportButton.textContent = `导出筛选结果 ${formatLabel}`;
   speakerExportButton.disabled = !canExport || speakerExporting;
 
@@ -5193,7 +5200,8 @@ function sanitizeSpeakerExportFilename(value, fallback) {
 }
 
 function speakerExportFilename(response, fallbackName, formatName = 'txt') {
-  const extension = formatName === 'markdown' || formatName === 'md' ? 'md' : 'txt';
+  const extension = ({ markdown: 'md', md: 'md', srt: 'srt', vtt: 'vtt' })[formatName]
+    || 'txt';
   const fallback = sanitizeSpeakerExportFilename(
     `${fallbackName || 'search-results'}-transcript.${extension}`,
     `search-results-transcript.${extension}`,
@@ -5227,9 +5235,15 @@ async function exportSpeakerTranscript() {
   const { range } = readTimeRangeFilter();
   const timeRangeStart = timeRangeStartInput.value.trim();
   const timeRangeEnd = timeRangeEndInput.value.trim();
-  const formatName = speakerExportFormat?.value === 'markdown' ? 'markdown' : 'txt';
-  const formatLabel = formatName === 'markdown' ? 'Markdown' : 'TXT';
+  const formatName = speakerExportFormat?.value || 'txt';
+  const formatLabel = ({
+    txt: 'TXT',
+    markdown: 'Markdown',
+    srt: 'SRT',
+    vtt: 'WebVTT',
+  })[formatName] || 'TXT';
   const canExport = Boolean(query)
+    || Boolean(range)
     || unlabeled
     || (Boolean(speaker) && speakers.includes(speaker));
   if (!canExport) {
@@ -5306,6 +5320,7 @@ async function exportSpeakerTranscript() {
       const currentSpeaker = currentFilter.startsWith('speaker:') ? currentFilter.slice(8).trim() : '';
       speakerExportButton.disabled = !(
         searchInput.value.trim()
+        || Boolean(readTimeRangeFilter().range)
         || currentFilter === 'unlabeled'
         || speakers.includes(currentSpeaker)
       );

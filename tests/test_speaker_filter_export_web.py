@@ -1,4 +1,4 @@
-"""发言人筛选 TXT 导出的 HTTP 持久化验证。"""
+"""筛选转写文档与字幕导出的 HTTP 持久化验证。"""
 
 from __future__ import annotations
 
@@ -54,6 +54,7 @@ def _assert_bad_request(url: str, payload: dict[str, object], expected_detail: s
             response.read()
     except HTTPError as error:
         assert error.code == 400
+        assert error.headers.get("Content-Disposition") is None
         response = json.loads(error.read().decode("utf-8"))
         assert isinstance(response.get("error"), str)
         assert expected_detail in response["error"]
@@ -198,6 +199,203 @@ def test_markdown_export_includes_speaker_heading_timestamps_and_md_filename(
         filename = unquote(disposition.split("filename*=UTF-8''", 1)[1])
         assert filename == "林然（产品）-transcript.md"
         assert "\r" not in disposition and "\n" not in disposition
+
+
+def test_subtitle_exports_filter_speaker_and_preserve_original_timestamps_and_order(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "segments": [
+                    {
+                        "start": 63.25,
+                        "end": 68.5,
+                        "text": "确认新版本周五发布。",
+                        "speaker": "林然（产品）",
+                    },
+                    {
+                        "start": 70.0,
+                        "end": 74.0,
+                        "text": "研发团队提交测试结果。",
+                        "speaker": "周宁",
+                    },
+                    {
+                        "start": 91.125,
+                        "end": 92.0,
+                        "text": "我再补充一项。",
+                        "speaker": "林然（产品）",
+                    },
+                ],
+                "speakers": ["林然（产品）", "周宁"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    saved_record = transcript_path.read_bytes()
+    expected_content = {
+        "srt": (
+            "1\n00:01:03,250 --> 00:01:08,500\n林然（产品）：确认新版本周五发布。\n\n"
+            "2\n00:01:31,125 --> 00:01:32,000\n林然（产品）：我再补充一项。\n"
+        ),
+        "vtt": (
+            "WEBVTT\n\n00:01:03.250 --> 00:01:08.500\n"
+            "林然（产品）：确认新版本周五发布。\n\n"
+            "00:01:31.125 --> 00:01:32.000\n林然（产品）：我再补充一项。\n"
+        ),
+    }
+    expected_full_content = {
+        "srt": (
+            "1\n00:01:03,250 --> 00:01:08,500\n林然（产品）：确认新版本周五发布。\n\n"
+            "2\n00:01:10,000 --> 00:01:14,000\n周宁：研发团队提交测试结果。\n\n"
+            "3\n00:01:31,125 --> 00:01:32,000\n林然（产品）：我再补充一项。\n"
+        ),
+        "vtt": (
+            "WEBVTT\n\n00:01:03.250 --> 00:01:08.500\n"
+            "林然（产品）：确认新版本周五发布。\n\n"
+            "00:01:10.000 --> 00:01:14.000\n周宁：研发团队提交测试结果。\n\n"
+            "00:01:31.125 --> 00:01:32.000\n林然（产品）：我再补充一项。\n"
+        ),
+    }
+
+    with _serve_record(transcript_path) as base_url:
+        url = f"{base_url}/api/export"
+        for format_name, expected in expected_content.items():
+            full_before, _headers = _post_export(url, {"format": format_name})
+            content, headers = _post_export(
+                url,
+                {"format": format_name, "speaker": "林然（产品）"},
+            )
+            full_after, full_headers = _post_export(url, {"format": format_name})
+
+            assert content == expected
+            assert full_before == full_after == expected_full_content[format_name]
+            assert full_headers["Content-Disposition"] == (
+                f'attachment; filename="transcript.{format_name}"'
+            )
+            assert headers["Content-Type"] == (
+                "application/x-subrip; charset=utf-8"
+                if format_name == "srt"
+                else "text/vtt; charset=utf-8"
+            )
+            disposition = headers["Content-Disposition"]
+            filename = unquote(disposition.split("filename*=UTF-8''", 1)[1])
+            assert filename == f"林然（产品）-transcript.{format_name}"
+            assert "\r" not in disposition and "\n" not in disposition
+
+    assert transcript_path.read_bytes() == saved_record
+
+
+def test_subtitle_exports_combine_filters_without_clipping_or_reordering(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "segments": [
+                    {"start": 1, "end": 2, "text": "周五提前讨论。", "speaker": "林然"},
+                    {"start": 3, "end": 4, "text": "周五发布。", "speaker": "林然"},
+                    {"start": 4, "end": 5, "text": "预算待确认。", "speaker": "林然"},
+                    {"start": 5, "end": 6, "text": "周五测试。", "speaker": "周宁"},
+                    {"start": 7, "end": 9, "text": "周五补充结论。"},
+                    {"start": 6, "end": 7, "text": "周五更新议程。", "speaker": None},
+                    {"start": 8, "end": 8.25, "text": "其他未标注发言。"},
+                    {"start": 9, "end": 10, "text": "周五稍后补充。"},
+                    {"start": 11, "end": 12, "text": "周五稍后确认。", "speaker": "林然"},
+                ],
+                "speakers": ["林然", "周宁"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    saved_record = transcript_path.read_bytes()
+    expected_captions = [
+        ("00:00:03.000 --> 00:00:04.000", "林然：周五发布。"),
+        ("00:00:04.000 --> 00:00:05.000", "林然：预算待确认。"),
+        ("00:00:05.000 --> 00:00:06.000", "周宁：周五测试。"),
+        ("00:00:07.000 --> 00:00:09.000", "周五补充结论。"),
+        ("00:00:06.000 --> 00:00:07.000", "周五更新议程。"),
+        ("00:00:08.000 --> 00:00:08.250", "其他未标注发言。"),
+    ]
+    filter_cases = (
+        ({}, (0, 1, 2, 3, 4, 5)),
+        ({"query": "周五"}, (0, 2, 3, 4)),
+        ({"query": "周五", "speaker": "林然"}, (0,)),
+        ({"unlabeled": True}, (3, 4, 5)),
+        ({"query": "周五", "unlabeled": True}, (3, 4)),
+    )
+
+    with _serve_record(transcript_path) as base_url:
+        for format_name in ("srt", "vtt"):
+            for filters, positions in filter_cases:
+                content, _headers = _post_export(
+                    f"{base_url}/api/export",
+                    {
+                        "format": format_name,
+                        "start": 3.5,
+                        "end": 8.5,
+                        **filters,
+                    },
+                )
+                expected_cues = []
+                for cue_number, position in enumerate(positions, start=1):
+                    timestamp, text = expected_captions[position]
+                    if format_name == "srt":
+                        expected_cues.append(
+                            f"{cue_number}\n{timestamp.replace('.', ',')}\n{text}"
+                        )
+                    else:
+                        expected_cues.append(f"{timestamp}\n{text}")
+                prefix = "WEBVTT\n\n" if format_name == "vtt" else ""
+                assert content == prefix + "\n\n".join(expected_cues) + "\n"
+
+    assert transcript_path.read_bytes() == saved_record
+
+
+def test_subtitle_exports_reject_empty_filtered_results_without_download(
+    tmp_path: Path,
+) -> None:
+    transcript_path = tmp_path / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "产品评审",
+                "segments": [
+                    {
+                        "start": 1.0,
+                        "end": 2.0,
+                        "text": "讨论发布计划。",
+                        "speaker": "林然",
+                    }
+                ],
+                "speakers": ["林然"],
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    saved_record = transcript_path.read_bytes()
+
+    with _serve_record(transcript_path) as base_url:
+        url = f"{base_url}/api/export"
+        for format_name in ("srt", "vtt"):
+            for filters, detail in (
+                ({"speaker": "林然", "query": "不存在的关键词"}, "没有找到符合筛选条件"),
+                ({"start": 8.1, "end": 8.9}, "时间范围内没有找到符合条件"),
+                ({"unlabeled": True}, "没有找到符合筛选条件"),
+            ):
+                _assert_bad_request(url, {"format": format_name, **filters}, detail)
+        for format_name in ("json", "html", "pdf", "unsupported"):
+            _assert_bad_request(
+                url, {"format": format_name, "speaker": "林然"}, "仅支持"
+            )
+
+    assert transcript_path.read_bytes() == saved_record
 
 
 def test_txt_export_rejects_empty_unknown_and_unlabelled_speakers(tmp_path: Path) -> None:
