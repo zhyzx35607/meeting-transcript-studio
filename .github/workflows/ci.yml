@@ -35,8 +35,9 @@ jobs:
       - run: uv run --locked python scripts/smoke_transcript_filtered_export.py
         env:
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
-      - run: uv run --locked python scripts/smoke_meeting_speaker_filter.py
+      - run: uv run --locked python scripts/smoke_meeting_speaker_export.py
         env:
+          TMPDIR: ${{ runner.temp }}
           UV_PROJECT_ENVIRONMENT: ${{ runner.temp }}/venv
       - run: uv run --locked python scripts/smoke_meeting_filtered_subtitles.py
         env:

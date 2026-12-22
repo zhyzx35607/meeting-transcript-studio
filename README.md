@@ -115,7 +115,7 @@ uv run --locked python scripts/smoke_meeting_transcript_quotes.py
 uv sync --locked --extra browser-smoke
 uv run --locked playwright install --with-deps chromium
 uv run --locked python scripts/smoke_transcript_filtered_export.py
-uv run --locked python scripts/smoke_meeting_speaker_filter.py
+uv run --locked python scripts/smoke_meeting_speaker_export.py
 uv run --locked python scripts/smoke_meeting_filtered_subtitles.py
 uv run --locked python scripts/smoke_meeting_result_reopen.py
 uv run --locked python scripts/smoke_meeting_action_items.py
@@ -268,10 +268,10 @@ uv run --locked python scripts/smoke_segment_loop_proofreading.py
 
 会议详情中的“搜索会议原话”可用于在当前会议内查找。输入关键词，并在“筛选发言人”中选择发言人，两项条件会同时生效；选择“全部发言人”可取消发言人限制。结果会显示命中数量、片段时间和带关键词高亮的上下文。点击命中或使用“上一个”和“下一个”按钮，可定位到对应转写片段及其时间戳；会议有源录音且片段时间有效时，也可回听原声。在筛选结果格式菜单中选择 TXT、Markdown、SRT 或 WebVTT，再点击“导出筛选结果”，即可导出当前匹配片段。导出内容仅包含同时符合当前关键词、发言人和有效时间范围的片段，并保留每段的发言人、起止时间戳和正文。
 
-可直接用 [发言人筛选合成转写样例](examples/speaker_filter/transcript.json) 验证，无需上传真实会议或调用语音服务。运行真实浏览器冒烟会启动临时工作台、打开该样例并核对目标发言人的筛选结果和 TXT 时间戳：
+可直接用 [发言人筛选合成转写样例](examples/speaker_filter/transcript.json) 验证，无需上传真实会议或调用语音服务。在“会议记录”区域选择目标发言人，将格式切换为“Markdown”，再点击“导出筛选结果”，即可下载只含该发言人发言的 `.md` 文稿；每段均保留原始起止时间戳、发言人和正文。真实浏览器冒烟会启动临时工作台并读取该脱敏样例，核对页面筛选结果以及 TXT、Markdown 下载内容和时间戳：
 
 ```bash
-uv run --locked python scripts/smoke_meeting_speaker_filter.py
+uv run --locked python scripts/smoke_meeting_speaker_export.py
 ```
 
 #### 关键词定位与引用导出
@@ -798,7 +798,7 @@ uv sync --locked --extra browser-smoke
 uv run --locked playwright install --with-deps chromium
 uv run --locked ruff check . && uv run --locked pytest -q
 uv run --locked python scripts/smoke_transcript_filtered_export.py
-uv run --locked python scripts/smoke_meeting_speaker_filter.py
+uv run --locked python scripts/smoke_meeting_speaker_export.py
 uv run --locked python scripts/smoke_meeting_filtered_subtitles.py
 uv run --locked python scripts/smoke_meeting_result_reopen.py
 uv run --locked python scripts/smoke_meeting_subtitle_export.py
