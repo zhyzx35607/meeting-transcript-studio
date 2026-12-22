@@ -1,4 +1,4 @@
-"""通过真实浏览器验证按发言人筛选片段并下载 TXT。
+"""通过真实浏览器验证按发言人筛选并下载带时间戳的 TXT 和 Markdown。
 
 运行前准备 browser-smoke 依赖，并将 PLAYWRIGHT_BROWSERS_PATH 指向已有 Chromium 缓存。
 
@@ -155,6 +155,22 @@ def verify_speaker_filter_and_export(page: Page, downloads: Path) -> None:
         f"按发言人下载的 TXT 内容不符：{actual_lines} != {expected_lines}"
     )
 
+    page.locator("#speaker-export-format").select_option("markdown")
+    with page.expect_download(timeout=30_000) as download_event:
+        page.locator("#speaker-export").click()
+    markdown_path = downloads / "speaker-filter.md"
+    download_event.value.save_as(markdown_path)
+    actual_markdown = markdown_path.read_text(encoding="utf-8")
+    expected_markdown = (
+        f"# 发言人摘要：{TARGET_SPEAKER}\n\n"
+        f"**00:00:01:000–00:00:02:500** {TARGET_SPEAKER}：确认新版本周五发布。\n\n"
+        f"**00:00:07:000–00:00:08:000** {TARGET_SPEAKER}：我再补充一项。\n"
+    )
+    assert actual_markdown == expected_markdown, (
+        f"按发言人下载的 Markdown 内容或时间戳不符：\n{actual_markdown}"
+    )
+
+    page.locator("#speaker-export-format").select_option("txt")
     page.locator("#time-range-start").fill("6.5")
     page.locator("#time-range-end").fill("7.5")
     page.wait_for_function(
@@ -291,7 +307,7 @@ def run() -> None:
                     if "Traceback" in log:
                         raise RuntimeError(f"网页服务日志包含异常：\n{log}")
 
-    print("通过：发言人和时间范围筛选、TXT 下载内容及无匹配提示均符合预期。")
+    print("通过：发言人和时间范围筛选、TXT 与 Markdown 下载内容及无匹配提示均符合预期。")
 
 
 if __name__ == "__main__":
