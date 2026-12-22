@@ -365,6 +365,21 @@
           <div class="decision-list" id="decision-list" aria-live="polite"></div>
         </section>
         <div class="search-results" id="search-results" aria-label="搜索结果" hidden></div>
+        <section class="transcript-quote-panel" id="transcript-quote-panel" aria-labelledby="transcript-quote-title" hidden>
+          <div class="transcript-quote-heading">
+            <div>
+              <h3 id="transcript-quote-title">所选关键词引用</h3>
+              <p>引用包含起止时间、发言人和原文，可直接复制或下载。</p>
+            </div>
+            <span id="transcript-quote-count" aria-live="polite"></span>
+          </div>
+          <textarea id="quote-preview" readonly aria-label="所选片段引用预览"></textarea>
+          <div class="transcript-quote-actions">
+            <button class="button button-outline" id="quote-copy" type="button" disabled>复制引用</button>
+            <button class="button button-dark" id="quote-download" type="button" disabled>下载引用 TXT</button>
+            <span id="transcript-quote-status" role="status" aria-live="polite"></span>
+          </div>
+        </section>
         <section class="correction-panel" aria-labelledby="correction-title">
           <div class="correction-heading">
             <div>
