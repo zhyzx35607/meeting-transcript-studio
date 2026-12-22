@@ -10,7 +10,6 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from http.server import ThreadingHTTPServer
 from pathlib import Path
-from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 import pytest
@@ -278,7 +277,7 @@ def test_editing_segment_invalidates_preview_and_keeps_latest_selected_text(
             page.on(
                 "request",
                 lambda request: apply_requests.append(request.url)
-                if urlsplit(request.url).path.endswith("/api/replace/apply")
+                if request.url.endswith("/api/replace/apply")
                 else None,
             )
             apply_button = page.locator("#apply-corrections")

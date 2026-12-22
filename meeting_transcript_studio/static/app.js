@@ -3480,7 +3480,7 @@ async function createAudioQuotePreview() {
   try {
     await saveCurrentTranscript();
     if (requestRevision !== quoteRequestRevision) return;
-    const response = await fetch(meetingRequestUrl('/api/audio-quote'), {
+    const response = await fetch('/api/audio-quote' + meetingRequestQuery('/api/audio-quote'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -3544,7 +3544,7 @@ async function downloadAudioQuoteNote(selection = selectedQuoteRange(), filename
   try {
     await saveCurrentTranscript();
     if (requestRevision !== quoteRequestRevision) return;
-    const response = await fetch(meetingRequestUrl('/api/audio-quote'), {
+    const response = await fetch('/api/audio-quote' + meetingRequestQuery('/api/audio-quote'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(payload),
@@ -4558,10 +4558,20 @@ function meetingRequestUrl(path, meetingId = undefined) {
   const targetMeetingId = meetingId === undefined
     ? activeMeetingId ?? readMeetingResultUrlState().meetingId
     : meetingId;
-  if (!targetMeetingId || path === '/api/meetings/select') return path;
+  if (!targetMeetingId || path === '/api/meetings/select' || path === '/api/replace/apply') return path;
   const requestUrl = new URL(path, window.location.origin);
   requestUrl.searchParams.set('meeting', targetMeetingId);
   return `${requestUrl.pathname}${requestUrl.search}${requestUrl.hash}`;
+}
+
+function meetingRequestQuery(path, meetingId = undefined) {
+  const targetMeetingId = meetingId === undefined
+    ? activeMeetingId ?? readMeetingResultUrlState().meetingId
+    : meetingId;
+  if (!targetMeetingId) return '';
+  const separator = path.includes('?') ? '&' : '?';
+  const query = new URLSearchParams({ meeting: targetMeetingId });
+  return `${separator}${query}`;
 }
 
 function readMeetingResultUrlState() {
@@ -4945,7 +4955,7 @@ function restoreSavedPlayer(meetingName) {
   activePlayer = isVideo ? videoPlayer : audioPlayer;
   audioPlayer.hidden = isVideo;
   videoPlayer.hidden = !isVideo;
-  activePlayer.src = meetingRequestUrl('/api/audio');
+  activePlayer.src = '/api/audio' + meetingRequestQuery('/api/audio');
   activePlayer.load();
   playerCard.hidden = false;
   fileName.textContent = name;
