@@ -243,3 +243,34 @@ def test_create_item_requires_anchor_when_source_quote_is_repeated(tmp_path: Pat
         quote_start,
         quote_start + len("预算"),
     )
+
+
+@pytest.mark.parametrize(
+    ("text", "assignee"),
+    [
+        ("会后整理会议纪要。", ""),
+        ("请尽快整理会议纪要。", ""),
+        ("我们需要整理会议纪要。", ""),
+        ("请在周五前整理会议纪要。", ""),
+        ("明天提交预算方案。", ""),
+        ("下周一整理会议材料。", ""),
+        ("大家确认预算。", ""),
+        ("你们整理会议材料。", ""),
+        ("请大家明天提交预算方案。", ""),
+        ("明天上午整理会议纪要。", ""),
+        ("会前确认预算。", ""),
+        ("明天大家提交预算方案。", ""),
+        ("需要尽快整理会议材料。", ""),
+        ("请及时确认预算。", ""),
+        ("于敏整理会议纪要。", "于敏"),
+        ("请于敏确认预算。", "于敏"),
+        ("会后由张三负责整理会议纪要。", "张三"),
+        ("会前由李华确认预算。", "李华"),
+    ],
+)
+def test_candidate_assignee_distinguishes_grammar_from_named_owners(
+    text: str, assignee: str
+) -> None:
+    candidate = extract_candidates([{"text": text, "speaker": "主持人"}])[0]
+
+    assert candidate["assignee"] == assignee

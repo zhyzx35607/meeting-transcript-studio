@@ -149,6 +149,7 @@ const actionItemsList = document.querySelector('#action-items-list');
 const actionItemsFilter = document.querySelector('#action-items-filter');
 const actionItemsAssigneeFilter = document.querySelector('#action-items-assignee-filter');
 const actionItemsDueDateFilter = document.querySelector('#action-items-due-date-filter');
+const actionItemsCopyMarkdown = document.querySelector('#action-items-copy-markdown');
 const actionItemsExportMarkdown = document.querySelector('#action-items-export-markdown');
 const actionItemsExportCsv = document.querySelector('#action-items-export-csv');
 const actionItemsExportIcs = document.querySelector('#action-items-export-ics');
@@ -2426,8 +2427,12 @@ segmentList.addEventListener('click', async (event) => {
   } else if (button.dataset.action === 'split') {
     await splitSegment(index, row.querySelector('.segment-editor'));
   } else if (button.dataset.action === 'copy') {
-    await copyText(segment.text);
-    setStatus('已复制这一段。');
+    try {
+      await copyText(segment.text);
+      setStatus('已复制这一段。');
+    } catch (error) {
+      setStatus(error.message || '复制这一段失败，请重试。', true);
+    }
   }
 });
 
@@ -2459,6 +2464,7 @@ actionItemCandidatesList.addEventListener('click', (event) => {
   focusTranscriptSource(candidate.segment_index, candidate);
   seekTo(segment.start);
 });
+actionItemsCopyMarkdown.addEventListener('click', copyActionItemsMarkdown);
 for (const [link, format] of [[actionItemsExportMarkdown, 'markdown'], [actionItemsExportCsv, 'csv']]) {
   link.addEventListener('click', () => {
     link.href = actionItemsExportUrl(format);
@@ -2964,6 +2970,34 @@ function updateActionItemExportLinks() {
   actionItemsExportMarkdown.href = actionItemsExportUrl('markdown');
   actionItemsExportCsv.href = actionItemsExportUrl('csv');
   actionItemsExportIcs.href = actionItemsExportUrl('ics');
+}
+
+async function copyActionItemsMarkdown() {
+  const selectionRequestId = meetingSelectionRequestId;
+  actionItemsCopyMarkdown.disabled = true;
+  actionItemsExportStatus.hidden = false;
+  actionItemsExportStatus.textContent = '正在复制行动项…';
+  try {
+    if (meetingSelectionPending) await meetingSelectionQueue;
+    if (selectionRequestId !== meetingSelectionRequestId || meetingSelectionPending) {
+      throw new Error('会议已切换，请重新复制行动项。');
+    }
+    const response = await fetch(actionItemsExportUrl('markdown'));
+    if (!response.ok) {
+      const result = await response.json();
+      throw new Error(result.detail || result.error || '复制行动项失败。');
+    }
+    const markdown = await response.text();
+    if (selectionRequestId !== meetingSelectionRequestId || meetingSelectionPending) {
+      throw new Error('会议已切换，请重新复制行动项。');
+    }
+    await copyText(markdown);
+    actionItemsExportStatus.textContent = '当前筛选的行动项已复制为 Markdown。';
+  } catch (error) {
+    actionItemsExportStatus.textContent = error.message || '复制行动项失败，请重试。';
+  } finally {
+    actionItemsCopyMarkdown.disabled = false;
+  }
 }
 
 async function exportActionItemsIcs() {
@@ -4903,8 +4937,12 @@ document.querySelector('#copy-all').addEventListener('click', async () => {
     const speaker = segment.speaker ? `${segment.speaker}：` : '';
     return `[${formatTimestamp(segment.start)}] ${speaker}${segment.text}`;
   }).join('\n');
-  await copyText(text);
-  setStatus('已复制全部会议记录。');
+  try {
+    await copyText(text);
+    setStatus('已复制全部会议记录。');
+  } catch (error) {
+    setStatus(error.message || '复制会议记录失败，请重试。', true);
+  }
 });
 
 document.querySelector('.export-button').addEventListener('click', () => exportTranscript());
@@ -5321,8 +5359,11 @@ async function copyText(value) {
     temporary.style.opacity = '0';
     document.body.append(temporary);
     temporary.select();
-    document.execCommand('copy');
-    temporary.remove();
+    try {
+      if (!document.execCommand('copy')) throw new Error('复制失败，请重试。');
+    } finally {
+      temporary.remove();
+    }
   }
 }
 

@@ -1,6 +1,9 @@
-"""通过真实 Chromium UI 验证本地转写的候选确认、行动项维护与 Markdown 下载。
+"""通过真实 Chromium UI 验证合成样例的候选确认、行动项维护与 Markdown 导出。
 
 运行前安装浏览器冒烟依赖，并将 Playwright 指向已安装的 Chromium：
+    export TMPDIR="${TMPDIR:-/tmp}"
+    export UV_PROJECT_ENVIRONMENT="$TMPDIR/venv"
+    export UV_CACHE_DIR="$TMPDIR/uv-cache"
     uv sync --locked --extra browser-smoke
     export PLAYWRIGHT_BROWSERS_PATH="$HOME/.cache/ms-playwright"
     uv run --locked python scripts/smoke_meeting_action_items.py
@@ -21,6 +24,7 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -30,18 +34,16 @@ if TYPE_CHECKING:
 
 ROOT = Path(__file__).resolve().parents[1]
 RECORDING = ROOT / "tests" / "fixtures" / "short.wav"
-SOURCE_TEXT = "参会者甲负责在2026年12月20日前提交预算方案。"
-UNASSIGNED_TEXT = "普通发言人提到要在周五前更新议程。"
+EXAMPLE = ROOT / "examples" / "action_items" / "transcript.json"
+SOURCE_SEGMENTS = json.loads(EXAMPLE.read_text(encoding="utf-8"))["segments"]
+SOURCE_TEXT = SOURCE_SEGMENTS[0]["text"]
+UNASSIGNED_TEXT = SOURCE_SEGMENTS[1]["text"]
 INITIAL_ASSIGNEE = "参会者甲"
 INITIAL_DUE_DATE = "2026-12-20"
 CANDIDATE_TEXT = "提交预算方案并附上明细。"
 EDITED_TEXT = "提交修订后的预算方案。"
 EDITED_ASSIGNEE = "会议行动项验证人"
 EDITED_DUE_DATE = "2026-12-21"
-SOURCE_SEGMENTS = [
-    {"start": 4.0, "end": 7.0, "text": SOURCE_TEXT, "speaker": "脱敏发言人甲"},
-    {"start": 8.0, "end": 10.0, "text": UNASSIGNED_TEXT, "speaker": "脱敏发言人乙"},
-]
 
 
 def unused_port() -> int:
@@ -97,25 +99,10 @@ def prepare_offline_meeting(data_dir: Path) -> str:
     meeting_id = uuid.uuid4().hex
     meeting_dir = data_dir / "meetings" / meeting_id
     meeting_dir.mkdir(parents=True)
-    audio_name = f"audio-{uuid.uuid4().hex}.wav"
-    shutil.copyfile(RECORDING, meeting_dir / audio_name)
-    transcript = {
-        "segments": SOURCE_SEGMENTS,
-        "chapter_markers": [],
-        "topic_chapters": None,
-        "topic_chapters_generated": False,
-        "speakers": [segment["speaker"] for segment in SOURCE_SEGMENTS],
-        "speaker_colors": {},
-        "undo_segments": None,
-        "undo_patches": None,
-        "audio_source": audio_name,
-        "audio_duration": 11.0,
-        "meeting_name": "会议行动项离线冒烟",
-        "meeting_date": "2026-12-14",
-        "minutes_summary": "",
-    }
+    transcript = json.loads(EXAMPLE.read_text(encoding="utf-8"))
+    shutil.copyfile(RECORDING, meeting_dir / transcript["audio_source"])
     (meeting_dir / "transcript.json").write_text(
-        json.dumps(transcript, ensure_ascii=False, indent=2), encoding="utf-8"
+        json.dumps(transcript, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
     return meeting_id
 
@@ -185,6 +172,7 @@ def create_from_selection(page: Page) -> dict[str, object]:
     )
     assert len(items) == 1, f"应创建 1 条行动项，实际为 {len(items)} 条。"
     item = items[0]
+    verify_item_metadata(item)
     assert item["text"] == selected_text
     assert item["assignee"] == INITIAL_ASSIGNEE
     assert item["due_date"] == INITIAL_DUE_DATE
@@ -194,8 +182,32 @@ def create_from_selection(page: Page) -> dict[str, object]:
     assert item["segment_index"] == 0
     assert item["char_start"] == 0
     assert item["char_end"] == len(SOURCE_TEXT)
+    assert item["speaker"] == SOURCE_SEGMENTS[0]["speaker"]
     assert item["start"] == 4.0 and item["end"] == 7.0
     return item
+
+
+def verify_item_metadata(item: dict[str, object]) -> None:
+    assert {
+        "id",
+        "text",
+        "assignee",
+        "due_date",
+        "status",
+        "source_text",
+        "segment_text",
+        "segment_index",
+        "char_start",
+        "char_end",
+        "speaker",
+        "start",
+        "end",
+        "created_at",
+    } <= item.keys(), "行动项缺少完整字段。"
+    assert isinstance(item["id"], str) and uuid.UUID(item["id"]).hex == item["id"]
+    created_at = datetime.fromisoformat(str(item["created_at"]))
+    assert created_at.utcoffset() == timezone.utc.utcoffset(created_at)
+    assert abs((datetime.now(timezone.utc) - created_at).total_seconds()) < 300
 
 
 def verify_unspecified_fields(row: Locator) -> None:
@@ -238,6 +250,7 @@ def wait_for_persisted_item(
             && saved.start === expected.start && saved.end === expected.end
             && saved.char_start === expected.char_start
             && saved.char_end === expected.char_end
+            && saved.created_at === expected.created_at
             && row.querySelector('[name="text"]')?.value === expected.text
             && row.querySelector('[name="assignee"]')?.value === expected.assignee
             && row.querySelector('[name="due_date"]')?.value === expected.due_date
@@ -328,8 +341,11 @@ def edit_item(page: Page, item: dict[str, object]) -> dict[str, object]:
     edited = page.evaluate(
         """async () => (await (await fetch('/api/action-items?status=all')).json()).items[0]"""
     )
-    for field in ("id", "source_text", "segment_index", "char_start", "char_end", "start", "end"):
-        assert edited[field] == item[field], f"编辑后原文锚点字段发生变化：{field}"
+    for field in (
+        "id", "source_text", "segment_text", "segment_index", "speaker", "char_start", "char_end",
+        "start", "end", "created_at", "status",
+    ):
+        assert edited[field] == item[field], f"编辑后来源或元数据发生变化：{field}"
     assert edited["text"] == EDITED_TEXT
     assert edited["assignee"] == EDITED_ASSIGNEE
     assert edited["due_date"] == EDITED_DUE_DATE
@@ -362,6 +378,7 @@ def mark_done(page: Page, item: dict[str, object]) -> dict[str, object]:
     assert done["due_date"] == item["due_date"]
     assert done["status"] == "done"
     assert done["source_text"] == item["source_text"]
+    assert done == {**item, "status": "done"}, "完成状态更新应保留所有其他字段。"
     return done
 
 
@@ -401,7 +418,9 @@ def confirm_candidates(page: Page, existing: dict[str, object]) -> list[dict[str
     )
     assert len(items) == 3 and items[0] == existing, "确认候选不应修改已有行动项。"
     generated = items[1:]
+    assert len({item["id"] for item in items}) == len(items), "行动项标识应唯一。"
     for candidate_index, item in enumerate(generated):
+        verify_item_metadata(item)
         segment = SOURCE_SEGMENTS[candidate_index]
         assert item["text"] == (CANDIDATE_TEXT if candidate_index == 0 else UNASSIGNED_TEXT)
         assert item["assignee"] == (INITIAL_ASSIGNEE if candidate_index == 0 else "")
@@ -434,6 +453,14 @@ def verify_markdown_download(page: Page, download_dir: Path, items: list[dict[st
         assert f"转写片段 {item['segment_index'] + 1}：{item['source_text']}\n" in markdown
     assert "00:00:04–00:00:07" in markdown
     assert "00:00:08–00:00:10" in markdown
+    page.locator("#action-items-copy-markdown").click()
+    page.wait_for_function(
+        "document.querySelector('#action-items-export-status').textContent"
+        ".includes('当前筛选的行动项已复制为 Markdown')",
+        timeout=30_000,
+    )
+    copied_markdown = page.evaluate("() => navigator.clipboard.readText()")
+    assert copied_markdown == markdown, "复制的 Markdown 与实际下载内容不一致。"
     return export_path
 
 
@@ -467,7 +494,9 @@ def run() -> None:
 
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)
-            context = browser.new_context(accept_downloads=True)
+            context = browser.new_context(
+                accept_downloads=True, permissions=["clipboard-read", "clipboard-write"]
+            )
             page = context.new_page()
             page.set_default_timeout(30_000)
             browser_errors: list[str] = []
@@ -511,7 +540,7 @@ def run() -> None:
                 print("通过：确认后共 3 条行动项；刷新后缺失字段仍显示“未指定”，不臆造负责人或日期。")
                 print("通过：精确高亮两段来源原文，播放器分别跳转至 00:04 和 00:08。")
                 download_path = verify_markdown_download(page, artifact_dir or temp_dir, items)
-                print(f"通过：实际下载 {download_path.name}，核对 3 条事项、状态、原文和起止时间戳。")
+                print(f"通过：下载并复制 {download_path.name}，核对事项、状态、原文和起止时间戳。")
                 print("下载内容：\n" + download_path.read_text(encoding="utf-8"))
                 if artifact_dir is not None:
                     page.locator(".action-items-panel").screenshot(
@@ -540,7 +569,7 @@ def run() -> None:
     print(
         "通过：真实 Chromium UI 选区创建含负责人和截止日的行动项、刷新持久化、"
         "编辑内容/负责人/日期、标记完成、从本地转写生成并确认候选、缺失字段不臆造、"
-        "原文音频定位及简体中文 Markdown 下载内容。"
+        "原文音频定位及简体中文 Markdown 下载与剪贴板内容。"
     )
 
 
