@@ -194,6 +194,29 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 3. 使用“搜索会议原话”“筛选发言人”和时间范围控件组合定位内容，可将当前匹配结果导出为 TXT、Markdown、SRT 或 WebVTT；需要整场字幕时，使用“下载完整 SRT”或“下载完整 WebVTT”，该操作不受页面筛选影响。
 4. 在“会议行动项”中生成候选，核对事项、负责人和可选截止日期后保存，再按状态、负责人和截止日期筛选，复制 Markdown 或导出 Markdown、CSV、`.ics`。整理已保存会议时，可在页面顶部“跨会议搜索”输入原文关键词，点击结果打开。
 
+## 导出会议日历
+
+在已保存会议的“会议纪要”区域填写或核对会名、日期、开始时间、时长和时区，再点击“下载日历 ICS”。这会为整场会议生成一个有明确起止时间的 `.ics` 日历事件。导出的文件是下载副本，不会修改原会议记录。它与“会议行动项”中的 `.ics` 导出用途不同，后者会将带截止日期的行动项生成为全天事件。
+
+日历事件使用保存字段 `meeting_date`、`meeting_start_time`、`meeting_duration_minutes` 和 `meeting_timezone`。开始时间采用 24 小时制 `HH:MM`，时长为正整数分钟，时区采用 IANA 名称，例如 `Asia/Shanghai`。日历结束时间由开始时间和时长计算。缺少开始时间或有效时长时，导出会显示错误，不会猜测时间。事件摘要使用会议名称，可选纪要摘要可作为事件说明；来源链接由当前会议结果路由生成。
+
+也可从命令行启动工作台，再在浏览器中打开会议结果并下载日历文件。
+
+```bash
+uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
+```
+
+如果需要直接从命令行调用下载接口，可在 URL 中传入当前会议的 `meeting` ID。ID 可从会议结果页地址中取得。
+
+```bash
+MEETING_ID=0123456789abcdef0123456789abcdef
+curl --fail --location \
+  --output "meeting-calendar.ics" \
+  "http://127.0.0.1:8000/api/meeting-calendar/export?format=ics&meeting=$MEETING_ID"
+```
+
+在常用日历应用中选择导入或添加日历文件，再选取下载的 `.ics`。示例会议记录及其加载步骤见 [会议日历导出样例](examples/calendar_export/README.md)。
+
 ## 导入 SRT 或 WebVTT 字幕
 
 在工作台的文件选择入口选取 `.srt` 或 `.vtt` 文件，也可拖放到上传区域。每次成功导入会创建一场独立会议，名称默认使用文件名。导入后可在“会议记录”中查看片段起止时间、正文和发言人，继续校对、修改发言人姓名、搜索原话并导出 Markdown、TXT、SRT、WebVTT 或 JSON。

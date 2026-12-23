@@ -1,0 +1,23 @@
+{
+  "segments": [
+    {
+      "start": 3.0,
+      "end": 6.0,
+      "text": "确认春季版本范围，并安排后续测试计划。",
+      "speaker": "主持人"
+    }
+  ],
+  "speakers": [
+    "主持人"
+  ],
+  "chapter_markers": [],
+  "topic_chapters": null,
+  "topic_chapters_generated": false,
+  "speaker_colors": {},
+  "meeting_name": "产品路线评审合成会议",
+  "meeting_date": "2027-03-18",
+  "meeting_start_time": "09:30",
+  "meeting_duration_minutes": 45,
+  "meeting_timezone": "Asia/Shanghai",
+  "minutes_summary": "确认春季版本范围，整理后续测试计划。"
+}

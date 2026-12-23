@@ -66,6 +66,7 @@ from .decision_log import (
 )
 from .exporters import render_bilingual_subtitles, render_export, render_speaker_markdown
 from .follow_up_draft import render_follow_up_draft
+from .meeting_calendar_export import export_meeting_calendar
 from .minutes_export import render_minutes_pdf
 from .selected_audio_clips import (
     SelectedAudioClipError,
@@ -684,9 +685,15 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "meeting_name": record["meeting_name"],
                     "meeting_date": record["meeting_date"],
                     "summary": record["minutes_summary"],
+                    "meeting_start_time": record["meeting_start_time"],
+                    "meeting_duration_minutes": record["meeting_duration_minutes"],
+                    "meeting_timezone": record["meeting_timezone"],
                     "segments": record["segments"],
                 },
             )
+            return
+        if path == "/api/meeting-calendar/export":
+            self._export_meeting_calendar(parse_qs(request_url.query, keep_blank_values=True))
             return
         if path == "/api/follow-up-draft":
             self._follow_up_draft()
@@ -1044,6 +1051,34 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出行动项失败：{error}")
 
+    def _export_meeting_calendar(self, query: dict[str, list[str]]) -> None:
+        try:
+            format_name = query.get("format", ["ics"])[0]
+            if format_name != "ics":
+                raise ValueError("会议日历导出格式仅支持 ICS")
+            with self.server.transcript_lock:
+                record = self._load_record()
+                source_url = (
+                    f"http://{self.headers.get('Host', '')}/?meeting="
+                    f"{quote(self.server.meeting_id)}"
+                )
+                content = export_meeting_calendar(record, source_url)
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "text/calendar; charset=utf-8")
+            self.send_header(
+                "Content-Disposition",
+                'attachment; filename="meeting-calendar.ics"; '
+                f"filename*=UTF-8''{quote('会议日历.ics')}",
+            )
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.end_headers()
+            self.wfile.write(content)
+        except (TypeError, ValueError) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, f"导出会议日历失败：{error}")
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"导出会议日历失败：{error}")
+
     def _transcribe(self) -> None:
         transcription_id = self.headers.get("X-MTS-Transcription-Id")
         if transcription_id is not None and not TRANSCRIPTION_ID_PATTERN.fullmatch(
@@ -1295,11 +1330,26 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             if len(summary) > 30000:
                 raise ValueError("会议摘要不能超过 30000 个字符")
 
+            calendar_values: dict[str, object] = {}
+            if "meeting_start_time" in request:
+                calendar_values["meeting_start_time"] = self._validated_meeting_start_time(
+                    request["meeting_start_time"]
+                )
+            if "meeting_duration_minutes" in request:
+                calendar_values["meeting_duration_minutes"] = self._validated_meeting_duration(
+                    request["meeting_duration_minutes"]
+                )
+            if "meeting_timezone" in request:
+                calendar_values["meeting_timezone"] = self._validated_meeting_timezone(
+                    request["meeting_timezone"]
+                )
+
             with self.server.transcript_lock:
                 record = self._load_record()
                 record["meeting_name"] = meeting_name.strip()
                 record["meeting_date"] = meeting_date
                 record["minutes_summary"] = summary.strip()
+                record.update(calendar_values)
                 self._save_record(record)
             self._send_json(
                 HTTPStatus.OK,
@@ -1307,12 +1357,44 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "meeting_name": record["meeting_name"],
                     "meeting_date": record["meeting_date"],
                     "summary": record["minutes_summary"],
+                    "meeting_start_time": record["meeting_start_time"],
+                    "meeting_duration_minutes": record["meeting_duration_minutes"],
+                    "meeting_timezone": record["meeting_timezone"],
                 },
             )
         except (json.JSONDecodeError, UnicodeDecodeError, TypeError, ValueError) as error:
             self._send_error(HTTPStatus.BAD_REQUEST, f"纪要保存失败：{error}")
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"纪要保存失败：{error}")
+
+    @staticmethod
+    def _validated_meeting_start_time(value: object) -> str:
+        if not isinstance(value, str):
+            raise TypeError("会议开始时间格式无效")
+        value = value.strip()
+        if not re.fullmatch(r"\d{2}:\d{2}", value):
+            raise ValueError("会议开始时间格式应为 HH:MM")
+        hour, minute = (int(part) for part in value.split(":"))
+        if hour > 23 or minute > 59:
+            raise ValueError("会议开始时间应为 00:00 至 23:59")
+        return value
+
+    @staticmethod
+    def _validated_meeting_duration(value: object) -> int:
+        if not isinstance(value, int) or isinstance(value, bool):
+            raise TypeError("会议时长必须是整数分钟")
+        if value <= 0:
+            raise ValueError("会议时长必须大于 0 分钟")
+        return value
+
+    @staticmethod
+    def _validated_meeting_timezone(value: object) -> str:
+        if not isinstance(value, str):
+            raise TypeError("会议时区格式无效")
+        value = value.strip()
+        if not value:
+            raise ValueError("会议时区不能为空")
+        return value
 
     def _export_minutes(self) -> None:
         try:
@@ -2479,6 +2561,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "meeting_name": "未命名会议",
                     "meeting_date": date.today().isoformat(),
                     "minutes_summary": "",
+                    "meeting_start_time": "",
+                    "meeting_duration_minutes": None,
+                    "meeting_timezone": "",
                     "topic_chapters": None,
                     "topic_chapters_generated": False,
                 }
@@ -2496,6 +2581,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     "meeting_name": "未命名会议",
                     "meeting_date": date.today().isoformat(),
                     "minutes_summary": "",
+                    "meeting_start_time": "",
+                    "meeting_duration_minutes": None,
+                    "meeting_timezone": "",
                     "topic_chapters": None,
                     "topic_chapters_generated": False,
                 }
@@ -2539,6 +2627,9 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
                     if isinstance(record.get("minutes_summary", ""), str)
                     else ""
                 ),
+                "meeting_start_time": record.get("meeting_start_time", ""),
+                "meeting_duration_minutes": record.get("meeting_duration_minutes"),
+                "meeting_timezone": record.get("meeting_timezone", ""),
                 "topic_chapters": (
                     self._validated_topic_chapters(
                         record["topic_chapters"],
