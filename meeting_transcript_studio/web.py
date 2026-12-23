@@ -12,6 +12,7 @@ import shutil
 import tempfile
 import threading
 import uuid
+import zipfile
 from datetime import date
 from difflib import SequenceMatcher
 from email.message import Message
@@ -85,6 +86,7 @@ from .speaker_labels import (
 )
 from .speaker_names import merge_speakers, rename_speaker_segments, rename_speakers
 from .speaker_stats import summarize_speaker_stats
+from .subtitle_export import render_subtitles
 from .subtitle_import import parse_subtitles
 from .terminology_correction import (
     apply_selected_replacements,
@@ -773,6 +775,8 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._audio_quote()
         elif path == "/api/audio-quote/range-wav":
             self._audio_quote_range_wav()
+        elif path == "/api/audio-quote/range-zip":
+            self._audio_quote_range_zip()
         elif path == "/api/action-items":
             self._create_action_item()
         elif path == "/api/decisions":
@@ -2338,6 +2342,101 @@ class TranscriptRequestHandler(BaseHTTPRequestHandler):
             self._send_error(HTTPStatus.BAD_REQUEST, str(error))
         except OSError as error:
             self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"连续 WAV 摘录导出失败：{error}")
+
+    def _audio_quote_range_zip(self) -> None:
+        try:
+            request = self._read_json_request()
+            start_index = request.get("start_index")
+            end_index = request.get("end_index")
+            if (
+                not isinstance(start_index, int)
+                or isinstance(start_index, bool)
+                or not isinstance(end_index, int)
+                or isinstance(end_index, bool)
+            ):
+                raise TypeError("请选择有效的连续转写范围。")
+            before = self._quote_padding(request.get("before_seconds", 0), "起点")
+            after = self._quote_padding(request.get("after_seconds", 0), "终点")
+
+            transcript_dir = self.server.transcript_path.parent
+            transcript_dir.mkdir(parents=True, exist_ok=True)
+            with tempfile.TemporaryDirectory(
+                prefix="meeting-audio-range-export-", dir=transcript_dir
+            ) as directory:
+                output_path = Path(directory) / "range.wav"
+                archive_path = Path(directory) / "range-export.zip"
+                with self.server.transcript_lock:
+                    record = self._load_record()
+                    source_path = self._audio_source_path(record)
+                    if source_path is None:
+                        raise ValueError("当前会议没有可用的源音频，无法导出连续摘录。")
+                    if not source_path.is_file():
+                        raise ValueError("当前会议的源音频文件不存在，无法导出连续摘录。")
+                    quote_start, quote_end = map_segments_to_range(
+                        record["segments"],
+                        start_index,
+                        end_index,
+                        record["audio_duration"],
+                        before,
+                        after,
+                    )
+                    segments = [
+                        dict(segment)
+                        for segment in record["segments"][start_index : end_index + 1]
+                    ]
+                    snapshot_path = Path(directory) / source_path.name
+                    os.link(source_path, snapshot_path)
+                    meeting_name = str(record.get("meeting_name") or "未命名会议")
+
+                render_audio_interval_wav(snapshot_path, quote_start, quote_end, output_path)
+                audio_duration = probe_duration(output_path)
+                clipped_segments = []
+                for segment in segments:
+                    start = max(0.0, float(segment["start"]) - quote_start)
+                    end = min(audio_duration, float(segment["end"]) - quote_start)
+                    if end > start:
+                        segment["start"] = start
+                        segment["end"] = end
+                        clipped_segments.append(segment)
+                subtitles = render_subtitles(clipped_segments, "srt")
+                with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_STORED) as archive:
+                    archive.write(output_path, "audio.wav")
+                    archive.writestr("subtitles.srt", subtitles.encode("utf-8"))
+
+                meeting_stem = Path(meeting_name.replace("\\", "/")).stem
+                meeting_stem = re.sub(r'[\x00-\x1f\x7f<>:"/\\|?*]+', "-", meeting_stem)
+                meeting_stem = meeting_stem.strip(" .-")[:80] or "未命名会议"
+                filename = (
+                    f"{meeting_stem}-第{start_index + 1:03d}至{end_index + 1:03d}段-"
+                    f"{quote_start:.3f}s至{quote_end:.3f}s.zip"
+                )
+                fallback_filename = (
+                    f"meeting-range-{start_index + 1:03d}-{end_index + 1:03d}.zip"
+                )
+                self.send_response(HTTPStatus.OK)
+                self.send_header("Content-Type", "application/zip")
+                self.send_header(
+                    "Content-Disposition",
+                    f'attachment; filename="{fallback_filename}"; '
+                    f"filename*=UTF-8''{quote(filename.encode('utf-8'), safe='')}",
+                )
+                self.send_header("Content-Length", str(archive_path.stat().st_size))
+                self.send_header("X-Content-Type-Options", "nosniff")
+                self.send_header("Cache-Control", "private, no-store")
+                self.end_headers()
+                with archive_path.open("rb") as archive_file:
+                    shutil.copyfileobj(archive_file, self.wfile, length=READ_CHUNK_SIZE)
+        except (
+            SelectedAudioClipError,
+            AudioQuoteError,
+            json.JSONDecodeError,
+            UnicodeDecodeError,
+            ValueError,
+            TypeError,
+        ) as error:
+            self._send_error(HTTPStatus.BAD_REQUEST, str(error))
+        except OSError as error:
+            self._send_error(HTTPStatus.INTERNAL_SERVER_ERROR, f"连续音频摘录导出失败：{error}")
 
     def _send_quote_range_headers(self, clips: list[SelectedClip]) -> None:
         boundaries = [

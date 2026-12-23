@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import array
+import io
 import json
 import math
 import shutil
 import threading
+import wave
+import zipfile
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from urllib.error import HTTPError
@@ -205,18 +208,134 @@ def test_contiguous_wav_endpoint_explains_missing_meeting_audio_in_chinese(
     server.transcript_lock = threading.RLock()
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
+    try:
+        for endpoint in ("range-wav", "range-zip"):
+            request = Request(
+                f"http://127.0.0.1:{server.server_port}/api/audio-quote/{endpoint}",
+                data=json.dumps({"start_index": 0, "end_index": 0}).encode(),
+                headers={"Content-Type": "application/json"},
+            )
+            with pytest.raises(HTTPError) as error:
+                urlopen(request)
+            assert error.value.code == 400
+            message = error.value.read().decode("utf-8")
+            assert "当前会议没有可用的源音频" in message
+            assert "Content-Disposition" not in error.value.headers
+    finally:
+        server.shutdown()
+        server.server_close()
+        thread.join()
+
+
+@pytest.mark.skipif(
+    shutil.which("ffmpeg") is None or shutil.which("ffprobe") is None,
+    reason="音频摘录导出需要 FFmpeg 和 ffprobe",
+)
+def test_range_zip_exports_bound_meeting_audio_and_saved_subtitles(tmp_path: Path) -> None:
+    meeting_id = "b" * 32
+    other_meeting_id = "a" * 32
+    data_dir = tmp_path / "data"
+    root_transcript_path = data_dir / "transcript.json"
+    root_transcript_path.parent.mkdir(parents=True)
+    root_transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "未选择会议",
+                "segments": [],
+                "audio_source": None,
+                "audio_duration": None,
+            }
+        ),
+        encoding="utf-8",
+    )
+
+    other_dir = data_dir / "meetings" / other_meeting_id
+    other_dir.mkdir(parents=True)
+    other_audio_name = f"audio-{other_meeting_id}.wav"
+    shutil.copyfile(FIXTURE, other_dir / other_audio_name)
+    (other_dir / "transcript.json").write_text(
+        json.dumps(
+            {
+                "meeting_name": "另一场会议",
+                "segments": [{"start": 1.0, "end": 2.0, "text": "其他会议的内容"}],
+                "audio_source": other_audio_name,
+                "audio_duration": probe_duration(other_dir / other_audio_name),
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+
+    meeting_dir = data_dir / "meetings" / meeting_id
+    meeting_dir.mkdir(parents=True)
+    audio_name = f"audio-{meeting_id}.wav"
+    audio_path = meeting_dir / audio_name
+    shutil.copyfile(Path(__file__).parent / "fixtures" / "search-and-correction.wav", audio_path)
+    transcript_path = meeting_dir / "transcript.json"
+    transcript_path.write_text(
+        json.dumps(
+            {
+                "meeting_name": "已保存校正稿",
+                "segments": [
+                    {"start": 0.5, "end": 1.0, "text": "上一段"},
+                    {
+                        "start": 1.6,
+                        "end": 2.8,
+                        "speaker": "周宁",
+                        "text": "校正后的保存文本。",
+                    },
+                ],
+                "audio_source": audio_name,
+                "audio_duration": 2.2,
+            },
+            ensure_ascii=False,
+        ),
+        encoding="utf-8",
+    )
+    saved_transcript = transcript_path.read_bytes()
+    saved_audio = audio_path.read_bytes()
+
+    server = ThreadingHTTPServer(("127.0.0.1", 0), web.TranscriptRequestHandler)
+    server.data_dir = data_dir
+    server.transcript_path = root_transcript_path
+    server.transcript_lock = threading.RLock()
+    server.meeting_locks = {}
+    server.meeting_locks_lock = threading.Lock()
+    thread = threading.Thread(target=server.serve_forever, daemon=True)
+    thread.start()
     request = Request(
-        f"http://127.0.0.1:{server.server_port}/api/audio-quote/range-wav",
-        data=json.dumps({"start_index": 0, "end_index": 0}).encode(),
+        f"http://127.0.0.1:{server.server_port}/api/audio-quote/range-zip?meeting={meeting_id}",
+        data=json.dumps(
+            {
+                "start_index": 1,
+                "end_index": 1,
+                "before_seconds": 0.2,
+                "after_seconds": 0.4,
+            }
+        ).encode(),
         headers={"Content-Type": "application/json"},
     )
     try:
-        with pytest.raises(HTTPError) as error:
-            urlopen(request)
-        assert error.value.code == 400
-        message = error.value.read().decode("utf-8")
-        assert "当前会议没有可用的源音频" in message
-        assert "Content-Disposition" not in error.value.headers
+        with urlopen(request) as response:
+            assert response.headers["Content-Type"] == "application/zip"
+            assert response.headers["Cache-Control"] == "private, no-store"
+            archive_bytes = response.read()
+
+        with zipfile.ZipFile(io.BytesIO(archive_bytes)) as archive:
+            assert archive.namelist() == ["audio.wav", "subtitles.srt"]
+            assert archive.testzip() is None
+            subtitles = archive.read("subtitles.srt").decode("utf-8")
+            with wave.open(io.BytesIO(archive.read("audio.wav"))) as audio_file:
+                duration = audio_file.getnframes() / audio_file.getframerate()
+
+        assert duration == pytest.approx(0.8, abs=0.03)
+        assert subtitles == (
+            "1\n"
+            "00:00:00,200 --> 00:00:00,800\n"
+            "周宁：校正后的保存文本。\n"
+        )
+        assert transcript_path.read_bytes() == saved_transcript
+        assert audio_path.read_bytes() == saved_audio
     finally:
         server.shutdown()
         server.server_close()

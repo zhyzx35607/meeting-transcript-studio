@@ -17,6 +17,7 @@ import subprocess
 import sys
 import tempfile
 import wave
+import zipfile
 from datetime import datetime, timezone
 from itertools import pairwise
 from pathlib import Path
@@ -39,6 +40,7 @@ EXPECTED_SEGMENTS = [
     {"start": 4.0, "end": 4.8, "text": "研发团队完成测试。", "speaker": "乙"},
     {"start": 6.0, "end": 6.8, "text": "下周同步最终结果。", "speaker": "丙"},
 ]
+EXPECTED_CORRECTED_TEXT = "确认本周产品发布计划。"
 SEGMENT_FREQUENCIES = [220, 220, 440, 440, 660, 660, 880, 880, 1100, 1100]
 TRANSCRIPT_BODY_FIELDS = ("start", "end", "text", "speaker")
 
@@ -137,6 +139,32 @@ def content_hash(value: object) -> str:
         value, ensure_ascii=False, sort_keys=True, separators=(",", ":")
     ).encode("utf-8")
     return hashlib.sha256(serialized).hexdigest()
+
+
+def srt_timestamp(seconds: float) -> str:
+    milliseconds = round(seconds * 1000)
+    hours, remainder = divmod(milliseconds, 3_600_000)
+    minutes, remainder = divmod(remainder, 60_000)
+    whole_seconds, milliseconds = divmod(remainder, 1000)
+    return f"{hours:02}:{minutes:02}:{whole_seconds:02},{milliseconds:03}"
+
+
+def expected_srt_from_saved_segments(
+    segments: list[dict[str, object]], start_seconds: float, end_seconds: float
+) -> str:
+    blocks = []
+    for index, segment in enumerate(segments, start=1):
+        start = max(0.0, float(segment["start"]) - start_seconds)
+        end = min(end_seconds - start_seconds, float(segment["end"]) - start_seconds)
+        if end <= start:
+            continue
+        speaker = str(segment.get("speaker") or "").strip()
+        text = str(segment.get("text") or "").strip()
+        caption = f"{speaker}：{text}" if speaker else text
+        blocks.append(
+            f"{index}\n{srt_timestamp(start)} --> {srt_timestamp(end)}\n{caption}"
+        )
+    return "\n\n".join(blocks) + "\n"
 
 
 def file_hash(path: Path) -> str:
@@ -492,6 +520,45 @@ def run(evidence_dir: Path | None = None) -> Path:
             )
             log_run("已建立章节书签并记录转录正文、书签和原录音基线哈希。")
 
+            page.locator('[data-index="0"] [data-action="edit"]').click()
+            editor = page.locator('[data-index="0"] textarea[aria-label="校对第 1 段文字"]')
+            editor.fill(EXPECTED_CORRECTED_TEXT)
+            with page.expect_response(
+                lambda response: response.request.method == "POST"
+                and urlsplit(response.url).path == "/api/transcript/save",
+                timeout=30_000,
+            ) as save_response_event:
+                page.locator('[data-index="0"] [data-action="save-text"]').click()
+            save_response = save_response_event.value
+            if save_response.status != 200:
+                raise AssertionError(
+                    f"保存校对后的转写失败：HTTP {save_response.status}，{save_response.text()}"
+                )
+            page.wait_for_function(
+                "document.querySelector('#status').textContent.includes('段落文字已保存')",
+                timeout=10_000,
+            )
+            corrected_segments = [dict(segment) for segment in EXPECTED_SEGMENTS]
+            corrected_segments[0]["text"] = EXPECTED_CORRECTED_TEXT
+            corrected_api = browser_json(page, "/api/transcript")
+            corrected_record = json.loads(transcript_path.read_text(encoding="utf-8"))
+            corrected_body = transcript_body(corrected_api["segments"])
+            corrected_disk_body = transcript_body(corrected_record["segments"])
+            if corrected_body != transcript_body(corrected_segments):
+                raise AssertionError("保存后的 API 转写与预期校对内容不符。")
+            if corrected_disk_body != corrected_body:
+                raise AssertionError("保存后的 API 转写与会议磁盘记录不一致。")
+            page.screenshot(path=str(evidence_dir / "corrected-transcript-saved.png"))
+            log_run("已通过浏览器校对并保存首段；API 与 transcript.json 均确认使用保存文本。")
+            baseline = capture_meeting_state(
+                page,
+                transcript_path,
+                source_audio_path,
+                file_hash(source_path),
+                corrected_segments,
+                expected_markers,
+            )
+
             page.wait_for_function(
                 """() => {
                   const start = document.querySelector('#range-wav-start');
@@ -507,8 +574,12 @@ def run(evidence_dir: Path | None = None) -> Path:
             page.locator("#range-wav-after").fill("0")
             range_summary = page.locator("#range-wav-summary").inner_text()
             if (
-                "预计截取 00:00:02.000–00:00:06.800" not in range_summary
-                or "预计时长 4.8 秒" not in range_summary
+                page.locator("#range-wav-start-time").inner_text().strip()
+                != "00:00:02.000"
+                or page.locator("#range-wav-end-time").inner_text().strip()
+                != "00:00:06.800"
+                or page.locator("#range-wav-duration").inner_text().strip() != "4.80秒"
+                or "ZIP 包含 WAV 音频和对应 SRT 字幕。" not in range_summary
             ):
                 raise AssertionError(f"页面显示的选择范围或预计时长错误：{range_summary}")
             page.locator("#range-wav-panel").screenshot(
@@ -559,12 +630,52 @@ def run(evidence_dir: Path | None = None) -> Path:
             )
 
             with page.expect_download(timeout=30_000) as download_event:
-                page.locator("#download-range-wav").click()
+                page.locator("#download-range-zip").click()
             downloaded = download_event.value
+            zip_download_path = downloads_dir / "continuous-range.zip"
+            downloaded.save_as(zip_download_path)
+            if not zip_download_path.is_file() or zip_download_path.stat().st_size <= 44:
+                raise AssertionError("浏览器没有保存有效的 WAV 与 SRT ZIP 下载文件。")
+            with zipfile.ZipFile(zip_download_path) as archive:
+                archive_members = archive.namelist()
+                if archive_members != ["audio.wav", "subtitles.srt"]:
+                    raise AssertionError(f"摘录 ZIP 成员错误：{archive_members}")
+                if archive.testzip() is not None:
+                    raise AssertionError("摘录 ZIP 完整性检查失败。")
+                zip_audio_bytes = archive.read("audio.wav")
+                subtitle_text = archive.read("subtitles.srt").decode("utf-8")
             download_path = downloads_dir / "continuous-range.wav"
-            downloaded.save_as(download_path)
+            download_path.write_bytes(zip_audio_bytes)
             if not download_path.is_file() or download_path.stat().st_size <= 44:
-                raise AssertionError("浏览器没有保存有效的连续 WAV 下载文件。")
+                raise AssertionError("ZIP 中没有可播放的连续 WAV 音频。")
+            saved_segments = transcript_body(
+                json.loads(transcript_path.read_text(encoding="utf-8"))["segments"]
+            )
+            expected_srt = expected_srt_from_saved_segments(
+                saved_segments, EXPECTED_START, EXPECTED_END
+            )
+            subtitle_checks = {
+                "content_matches_saved_corrected_transcript": subtitle_text == expected_srt,
+                "relative_timeline_starts_at_excerpt_zero": "00:00:00,000 --> 00:00:00,800"
+                in subtitle_text,
+                "relative_timeline_preserves_later_segment_offsets": (
+                    "00:00:02,000 --> 00:00:02,800" in subtitle_text
+                    and "00:00:04,000 --> 00:00:04,800" in subtitle_text
+                ),
+                "first_caption_uses_saved_correction": (
+                    f"甲：{EXPECTED_CORRECTED_TEXT}" in subtitle_text
+                ),
+            }
+            failed_subtitle_checks = [
+                name for name, passed in subtitle_checks.items() if not passed
+            ]
+            if failed_subtitle_checks:
+                raise AssertionError(f"ZIP SRT 字幕核验失败：{failed_subtitle_checks}")
+            (evidence_dir / "subtitles.srt").write_text(subtitle_text, encoding="utf-8")
+            log_run(
+                "浏览器实际下载 ZIP 含 audio.wav 与 subtitles.srt；字幕与已保存校对稿一致，"
+                "时间轴相对摘录起点为 0.000、2.000、4.000 秒。"
+            )
 
             ffprobe_result = subprocess.run(
                 [
@@ -608,10 +719,10 @@ def run(evidence_dir: Path | None = None) -> Path:
                 timeout=30_000,
             )
             no_audio_status = page.locator("#range-wav-status").inner_text().strip()
-            expected_no_audio_status = "当前会议没有可用的源音频，不能试听或下载连续 WAV。"
+            expected_no_audio_status = "当前会议没有可用的源音频，不能试听或下载连续片段。"
             no_audio_controls = page.evaluate(
                 """() => {
-                  const download = document.querySelector('#download-range-wav');
+                  const download = document.querySelector('#download-range-zip');
                   const preview = document.querySelector('#preview-range-wav');
                   return {
                     download_hidden: download.hidden,
@@ -623,10 +734,12 @@ def run(evidence_dir: Path | None = None) -> Path:
             no_audio_checks = {
                 "status_is_explicit_chinese_message": no_audio_status
                 == expected_no_audio_status,
-                "download_button_hidden": no_audio_controls["download_hidden"],
+                "download_button_visible": not no_audio_controls["download_hidden"],
+                "download_control_unavailable": no_audio_controls["download_hidden"]
+                or no_audio_controls["download_disabled"],
                 "download_button_disabled": no_audio_controls["download_disabled"],
                 "preview_button_disabled": no_audio_controls["preview_disabled"],
-                "no_false_download_success_message": "已下载当前连续 WAV。"
+                "no_false_download_success_message": "已下载连续片段 ZIP"
                 not in no_audio_status,
             }
             failed_no_audio_checks = [
@@ -653,7 +766,10 @@ def run(evidence_dir: Path | None = None) -> Path:
                 evidence_dir / "range-wav-selected-range.png",
                 evidence_dir / "range-wav-preview-ready.png",
                 evidence_dir / "range-wav-no-source-audio.png",
+                evidence_dir / "corrected-transcript-saved.png",
                 download_path,
+                zip_download_path,
+                evidence_dir / "subtitles.srt",
                 evidence_dir / "ffprobe.json",
                 evidence_dir / "audio-boundary-report.json",
                 evidence_dir / "browser-errors.json",
@@ -676,7 +792,17 @@ def run(evidence_dir: Path | None = None) -> Path:
                             "duration_seconds": preview_duration,
                         },
                         "selected_range_summary": range_summary,
-                        "download": str(download_path),
+                        "download": {
+                            "zip": str(zip_download_path),
+                            "members": archive_members,
+                            "audio_wav": str(download_path),
+                            "audio_duration_seconds": boundary_checks[
+                                "actual_duration_seconds"
+                            ],
+                            "subtitles_srt": str(evidence_dir / "subtitles.srt"),
+                            "subtitle_text": subtitle_text,
+                            "subtitle_checks": subtitle_checks,
+                        },
                         "audio_boundary_checks": boundary_checks["checks"],
                         "meeting_preservation": preservation,
                         "no_audio_status": no_audio_status,

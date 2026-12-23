@@ -82,7 +82,7 @@ curl -X POST --data '' "http://127.0.0.1:8000/api/transcription/retry?id=$TRANSC
 2. 在“会议记录”中点击“下载完整 SRT”“下载完整 WebVTT”或“下载 Markdown”。也可在格式菜单选择 Markdown、离线 HTML、纯文本 TXT、字幕 SRT、WebVTT 字幕或 JSON，再点击“导出”。
 3. 需要会议纪要时，先在“会议纪要”点击“保存纪要”，再点击“导出 PDF”；章节和双语内容分别使用“导出 Markdown”和“导出双语 SRT”。
 4. 关键词、发言人和时间范围筛选后，选择 TXT、Markdown、SRT 或 WebVTT 并点击“导出筛选结果”；单独的时间范围按钮仅导出 TXT。
-5. 在“会议行动项”核对并保存事项后，可按当前筛选导出 Markdown、CSV 或日历 `.ics`；音频摘录和 WAV 导出仅在会议包含源录音且本机有 `ffmpeg` 时可用。
+5. 在“会议行动项”核对并保存事项后，可按当前筛选导出 Markdown、CSV 或日历 `.ics`；音频摘录和连续片段 WAV + SRT ZIP 仅在会议包含源录音且本机有 `ffmpeg`、`ffprobe` 时可用。
 
 ### 复跑命令
 
@@ -662,15 +662,15 @@ MTS_SMOKE_AUDIO=/path/to/meeting.wav MTS_LANGUAGE=zh \
 
 剪辑和导出使用本机 FFmpeg（需提供 `ffmpeg` 和 `ffprobe` 命令）。首次导入时，网页会将源录音保存在工作台数据目录，以便稍后按转写时间生成和试听摘录。摘录需要会议包含源音视频；独立字幕会议无法生成原声。
 
-### 连续转录片段导出 WAV
+### 连续片段 WAV 与 SRT 导出
 
-在会议详情页的“会议记录”下方打开“导出连续片段 WAV”，分别选择起始和结束转录段落。页面会显示包含两端段落及其间原声的时间范围和预计时长；点击“生成连续 WAV”即可试听，确认后点击“下载 WAV”。导出只包含这一段连续音频，不会修改原录音、转录正文或章节书签。下载文件名包含会议名称、段落序号和精确时间范围。没有源录音（例如独立字幕会议）时，页面会显示中文说明，不会提供虚假的下载成功提示。
+在会议详情页“会议记录”下方的“连续片段导出”中，选择起始和结束转录片段。导出范围包含两端片段及其间的全部原声，可分别设置 0 至 5 秒的起点和终点留白；留白超出录音边界时会截到录音起止处。点击“试听连续片段”生成试听，点击“下载 WAV + SRT ZIP”下载压缩包。下载使用服务端已保存的校对稿；请先保存尚未保存的校对或时间戳修改。ZIP 内含 `audio.wav` 和 `subtitles.srt`，SRT 只列出所选转录片段，时间戳以导出 WAV 起点为零并与音频对齐。下载文件名包含会议名称、起止片段序号和精确时间范围。此导出不会修改原录音、转录正文或章节书签。
 
-裁切、试听和下载使用运行工作台的本机 FFmpeg。请按“安装与启动”一节安装 FFmpeg，并确认 `ffmpeg -version` 和 `ffprobe -version` 均可运行。Debian 或 Ubuntu 可用 `sudo apt install ffmpeg`，macOS 可用 `brew install ffmpeg`；安装后重启工作台以确保进程的 `PATH` 已更新。
+没有可用源录音（例如独立字幕会议）时，页面显示“当前会议没有可用的源音频，不能试听或下载连续片段。”连续片段裁切、试听和 ZIP 下载使用运行工作台的本机 `ffmpeg` 与 `ffprobe`，两条命令都须在工作台进程的 `PATH` 中可用。请按“安装与启动”一节安装 FFmpeg；Debian 或 Ubuntu 可用 `sudo apt install ffmpeg`，macOS 可用 `brew install ffmpeg`。安装后重启工作台以确保进程的 `PATH` 已更新。多片段编辑器“剪出这段原声”仍按勾选顺序拼接发言，下载 M4A 原声和 Markdown 摘录。预置音频与已保存稿件的回放步骤见[音频摘录样例](examples/audio_excerpt/README.md)。
 
 #### 自动化真实浏览器冒烟
 
-以下脚本生成带有已知分段音调的本地 WAV，通过正式音频导入入口创建会议，并用本机固定转写结果避免下载/运行 ASR 模型。真实 Chromium 页面会选择连续段落、生成并播放试听、下载 WAV，再用 `ffprobe` 和源音频首尾波形核验文件格式、时长及裁切边界；同时导入无音频字幕会议检查中文提示。脚本检查浏览器控制台错误、页面异常和 HTTP 5xx。安装锁定依赖后运行（复用本机已有的 Chromium，不需要重新下载浏览器）：
+以下脚本启动本地工作台，并在正式会议结果页加载已保存的音频摘录样例。真实 Chromium 页面会选择连续片段、生成并播放试听、下载 WAV + SRT ZIP，并断言 ZIP 内含 `audio.wav` 与 `subtitles.srt`；脚本还会核验 WAV 的采样格式、时长和源音频裁切边界，并检查 SRT 片段范围及相对时间戳。同时导入无音频字幕会议检查中文提示。脚本检查浏览器控制台错误、页面异常和 HTTP 5xx。样例配套的是预置稿件，冒烟不调用 ASR。安装锁定依赖后运行（复用本机已有的 Chromium，不需要重新下载浏览器）：
 
 ```bash
 export TMPDIR="${TMPDIR:-/tmp}"
@@ -681,9 +681,9 @@ uv sync --locked --extra browser-smoke
 uv run --locked python scripts/smoke_meeting_audio_excerpt.py
 ```
 
-冒烟会将临时会议数据、选择/试听/无音频状态截图、下载 WAV、`ffprobe` 输出和核验 JSON 保存在 `$TMPDIR/meeting-audio-excerpt-smoke-*/`，并在退出时停止本地服务。
+冒烟会将临时会议数据、结果页与导出操作截图、下载 ZIP、`ffprobe` 输出及 ZIP、WAV 和 SRT 核验结果保存在 `$TMPDIR/meeting-audio-excerpt-smoke-*/`，并在退出时停止本地服务。
 
-成功时，`run-report.json` 汇总所选范围、下载文件、逐样本边界核验、会议状态保持结果和浏览器错误；失败时，`failure.json` 记录异常类型与信息，`server.log`、`run.log` 和 `browser-errors.json` 保留服务端及浏览器诊断。CI 会在失败或成功后上传该证据目录为 `meeting-audio-excerpt-smoke-*` 工件；本地复验可直接使用脚本打印的目录路径，或通过 `--evidence-dir /path/to/evidence` 指定固定目录。
+成功时，`run-report.json` 汇总所选范围、ZIP 成员、音频边界与字幕时间戳核验、会议状态保持结果和浏览器错误；失败时，`failure.json` 记录异常类型与信息，`server.log`、`run.log` 和 `browser-errors.json` 保留服务端及浏览器诊断。CI 会在失败或成功后上传该证据目录为 `meeting-audio-excerpt-smoke-*` 工件；本地复验可直接使用脚本打印的目录路径，或通过 `--evidence-dir /path/to/evidence` 指定固定目录。
 
 还可单独运行无浏览器的真实音频与 HTTP 导出测试：
 
