@@ -1,0 +1,38 @@
+{
+  "segments": [
+    {
+      "start": 0.0,
+      "end": 2.637777777777778,
+      "text": "请确认发布计划。",
+      "speaker": "主持人"
+    },
+    {
+      "start": 3.087800453514739,
+      "end": 5.5403174603174605,
+      "text": "测试结果已经记录。",
+      "speaker": "研发同事"
+    },
+    {
+      "start": 5.990340136054422,
+      "end": 7.92453514739229,
+      "text": "下周同步安排。",
+      "speaker": "记录员"
+    }
+  ],
+  "chapter_markers": [],
+  "topic_chapters": null,
+  "topic_chapters_generated": false,
+  "speakers": [
+    "主持人",
+    "研发同事",
+    "记录员"
+  ],
+  "speaker_colors": {},
+  "undo_segments": null,
+  "undo_patches": null,
+  "audio_source": "audio.wav",
+  "audio_duration": 7.92453514739229,
+  "meeting_name": "合成样例会议",
+  "meeting_date": "2026-12-23",
+  "minutes_summary": ""
+}

@@ -150,9 +150,12 @@ const rangeWavEnd = document.querySelector('#range-wav-end');
 const rangeWavBeforeInput = document.querySelector('#range-wav-before');
 const rangeWavAfterInput = document.querySelector('#range-wav-after');
 const rangeWavPreviewButton = document.querySelector('#preview-range-wav');
-const rangeWavDownloadButton = document.querySelector('#download-range-wav');
+const rangeZipDownloadButton = document.querySelector('#download-range-zip');
 const rangeWavPreviewAudio = document.querySelector('#range-wav-preview-audio');
-const rangeWavSummary = document.querySelector('#range-wav-summary');
+const rangeWavSummaryNote = document.querySelector('#range-wav-summary-note');
+const rangeWavStartTime = document.querySelector('#range-wav-start-time');
+const rangeWavEndTime = document.querySelector('#range-wav-end-time');
+const rangeWavDuration = document.querySelector('#range-wav-duration');
 const rangeWavStatus = document.querySelector('#range-wav-status');
 const actionItemsSuggestButton = document.querySelector('#action-items-suggest');
 const actionItemCandidatesPanel = document.querySelector('#action-item-candidates');
@@ -198,6 +201,8 @@ let quotePreview = null;
 let rangeWavPreview = null;
 let rangeWavRequestRevision = 0;
 let rangeWavGenerating = false;
+let rangeZipRequestRevision = 0;
+let rangeZipGenerating = false;
 let rangeWavMeetingLoading = false;
 let activePlayer = audioPlayer;
 let activePlaybackIndex = -1;
@@ -3287,13 +3292,13 @@ function clearRangeWavPreview() {
   rangeWavPreviewAudio.removeAttribute('src');
   rangeWavPreviewAudio.load();
   rangeWavPreviewAudio.hidden = true;
-  rangeWavDownloadButton.hidden = true;
-  rangeWavDownloadButton.disabled = true;
 }
 
 function invalidateRangeWavPreview() {
   rangeWavRequestRevision += 1;
   rangeWavGenerating = false;
+  rangeZipRequestRevision += 1;
+  rangeZipGenerating = false;
   clearRangeWavPreview();
 }
 
@@ -3338,43 +3343,74 @@ function updateRangeWavUI() {
     && rangeWavAfterInput.value.trim() !== ''
     && Number.isFinite(before) && Number.isFinite(after)
     && before >= 0 && after >= 0 && before <= 5 && after <= 5;
-  if (!audioAvailable || rangeWavMeetingLoading) {
-    rangeWavSummary.textContent = rangeWavMeetingLoading
-      ? '正在读取当前会议的转写与音频信息。'
-      : '导入转写记录后选择片段范围。';
-    rangeWavStatus.textContent = rangeWavMeetingLoading
-      ? '正在读取当前会议…'
-      : '当前会议没有可用的源音频，不能试听或下载连续 WAV。';
+  const selectedSegments = selection
+    ? segments.slice(selection.startIndex, selection.endIndex + 1)
+    : [];
+  const hasValidSegmentTimes = Boolean(selection)
+    && selectedSegments.length === selection.endIndex - selection.startIndex + 1
+    && selectedSegments.every((segment) => {
+      if (!segment || segment.start === null || segment.start === undefined || segment.start === ''
+        || segment.end === null || segment.end === undefined || segment.end === '') {
+        return false;
+      }
+      const start = Number(segment.start);
+      const end = Number(segment.end);
+      return Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start;
+    });
+  rangeWavStartTime.textContent = '—';
+  rangeWavEndTime.textContent = '—';
+  rangeWavDuration.textContent = '—';
+
+  if (rangeWavMeetingLoading) {
+    rangeWavSummaryNote.textContent = '正在读取当前会议的转写与音频信息。';
+    rangeWavStatus.textContent = '正在读取当前会议…';
   } else if (!segments.length) {
-    rangeWavSummary.textContent = '当前会议没有可导出的转写片段。';
+    rangeWavSummaryNote.textContent = '当前会议没有可导出的转写片段。';
     rangeWavStatus.textContent = '当前会议没有可用的转写片段。';
+  } else if (selection && !hasValidSegmentTimes) {
+    rangeWavSummaryNote.textContent = '所选片段的时间信息无效，无法计算连续导出范围。';
+    rangeWavStatus.textContent = audioAvailable
+      ? '所选片段的时间信息无效，无法试听或下载。'
+      : '当前会议没有可用的源音频，不能试听或下载连续片段。';
   } else if (selection) {
-    const selectedSegments = segments.slice(selection.startIndex, selection.endIndex + 1);
     const sourceStart = Math.min(...selectedSegments.map((segment) => Number(segment.start)));
     const sourceEnd = Math.max(...selectedSegments.map((segment) => Number(segment.end)));
     const mediaDuration = Number(activePlayer.duration);
     const hasMediaDuration = Number.isFinite(mediaDuration) && mediaDuration > 0;
     const boundedStart = Math.max(0, hasMediaDuration ? Math.min(mediaDuration, sourceStart) : sourceStart);
-    const boundedEnd = Math.max(0, hasMediaDuration ? Math.min(mediaDuration, sourceEnd) : sourceEnd);
+    const boundedEnd = Math.max(boundedStart, hasMediaDuration ? Math.min(mediaDuration, sourceEnd) : sourceEnd);
     const estimatedStart = Math.max(0, boundedStart - (validPadding ? before : 0));
-    const estimatedEnd = hasMediaDuration
+    const estimatedEnd = Math.max(estimatedStart, hasMediaDuration
       ? Math.min(mediaDuration, boundedEnd + (validPadding ? after : 0))
-      : boundedEnd + (validPadding ? after : 0);
+      : boundedEnd + (validPadding ? after : 0));
     const estimatedDuration = Math.max(0, estimatedEnd - estimatedStart);
-    rangeWavSummary.textContent = `连续范围：第 ${selection.startIndex + 1} 段至第 ${selection.endIndex + 1} 段（包含中间全部原声）；预计截取 ${formatQuoteTime(estimatedStart)}–${formatQuoteTime(estimatedEnd)}，预计时长 ${validPadding ? `${estimatedDuration.toFixed(1)} 秒` : '—'}；起点留白 ${validPadding ? before.toFixed(1) : '—'} 秒，终点留白 ${validPadding ? after.toFixed(1) : '—'} 秒。`;
-    if (!validPadding) {
+    rangeWavStartTime.textContent = formatQuoteTime(estimatedStart);
+    rangeWavEndTime.textContent = formatQuoteTime(estimatedEnd);
+    rangeWavDuration.textContent = formatDuration(estimatedDuration);
+    rangeWavSummaryNote.textContent = `第 ${selection.startIndex + 1} 段至第 ${selection.endIndex + 1} 段，包含中间全部原声。ZIP 包含 WAV 音频和对应 SRT 字幕。`;
+    if (!audioAvailable) {
+      rangeWavStatus.textContent = '当前会议没有可用的源音频，不能试听或下载连续片段。';
+    } else if (!validPadding) {
       rangeWavStatus.textContent = '首尾留白须为 0 至 5 秒。';
-    } else if (!rangeWavPreview && !rangeWavGenerating) {
-      rangeWavStatus.textContent = '确认范围与留白后，可生成连续 WAV 试听。';
+    } else if (rangeZipGenerating) {
+      rangeWavStatus.textContent = '正在生成 WAV 与 SRT 字幕 ZIP…';
+    } else if (rangeWavGenerating) {
+      rangeWavStatus.textContent = '正在生成连续 WAV 试听…';
+    } else if (isCurrentRangeWavPreview()) {
+      rangeWavStatus.textContent = '连续 WAV 试听已生成，可试听；ZIP 下载会包含 WAV 音频和 SRT 字幕。';
+    } else {
+      rangeWavStatus.textContent = '范围已就绪，可试听或下载 WAV 与 SRT 字幕 ZIP。';
     }
+  } else if (!audioAvailable) {
+    rangeWavSummaryNote.textContent = '导入转写记录后选择片段范围。';
+    rangeWavStatus.textContent = '当前会议没有可用的源音频，不能试听或下载连续片段。';
   } else {
-    rangeWavSummary.textContent = '请选择有效的连续片段范围。';
+    rangeWavSummaryNote.textContent = '请选择有效的连续片段范围。';
+    rangeWavStatus.textContent = '请选择有效的连续片段范围。';
   }
 
-  rangeWavPreviewButton.disabled = !hasAudio || !selection || !validPadding || rangeWavGenerating;
-  const hasCurrentPreview = isCurrentRangeWavPreview();
-  rangeWavDownloadButton.hidden = !hasCurrentPreview;
-  rangeWavDownloadButton.disabled = !hasCurrentPreview;
+  rangeWavPreviewButton.disabled = !hasAudio || !selection || !hasValidSegmentTimes || !validPadding || rangeWavGenerating;
+  rangeZipDownloadButton.disabled = !hasAudio || !selection || !hasValidSegmentTimes || !validPadding || rangeZipGenerating;
 }
 
 function rangeWavChanged() {
@@ -3386,7 +3422,7 @@ function rangeWavChanged() {
   updateRangeWavUI();
 }
 
-function rangeWavFilename(response, selection) {
+function rangeExportFilename(response, selection, extension) {
   const disposition = response.headers.get('Content-Disposition') || '';
   const encodedFilename = disposition.match(/(?:^|;)\s*filename\*\s*=\s*([^;]+)/i)?.[1];
   if (encodedFilename) {
@@ -3399,7 +3435,7 @@ function rangeWavFilename(response, selection) {
       }
     }
   }
-  return `meeting-range-${String(selection.startIndex + 1).padStart(3, '0')}-${String(selection.endIndex + 1).padStart(3, '0')}.wav`;
+  return `meeting-range-${String(selection.startIndex + 1).padStart(3, '0')}-${String(selection.endIndex + 1).padStart(3, '0')}.${extension}`;
 }
 
 rangeWavStart.addEventListener('change', rangeWavChanged);
@@ -3407,15 +3443,7 @@ rangeWavEnd.addEventListener('change', rangeWavChanged);
 rangeWavBeforeInput.addEventListener('input', rangeWavChanged);
 rangeWavAfterInput.addEventListener('input', rangeWavChanged);
 rangeWavPreviewButton.addEventListener('click', createRangeWavPreview);
-rangeWavDownloadButton.addEventListener('click', () => {
-  if (!isCurrentRangeWavPreview()) {
-    invalidateRangeWavPreview();
-    updateRangeWavUI();
-    return;
-  }
-  downloadUrl(rangeWavPreview.url, rangeWavPreview.filename);
-  rangeWavStatus.textContent = '已下载当前连续 WAV。';
-});
+rangeZipDownloadButton.addEventListener('click', downloadRangeZip);
 
 async function createRangeWavPreview() {
   if (!audioAvailable) {
@@ -3464,7 +3492,7 @@ async function createRangeWavPreview() {
     const url = URL.createObjectURL(blob);
     rangeWavPreview = {
       url,
-      filename: rangeWavFilename(response, selection),
+      filename: rangeExportFilename(response, selection, 'wav'),
       signature,
     };
     rangeWavPreviewAudio.src = url;
@@ -3477,6 +3505,65 @@ async function createRangeWavPreview() {
   } finally {
     if (requestRevision === rangeWavRequestRevision) {
       rangeWavGenerating = false;
+      updateRangeWavUI();
+    }
+  }
+}
+
+async function downloadRangeZip() {
+  if (!audioAvailable) {
+    rangeWavStatus.textContent = '当前会议没有可用的源音频，不能试听或下载连续片段。';
+    return;
+  }
+  const selection = rangeWavSelection();
+  const before = Number(rangeWavBeforeInput.value);
+  const after = Number(rangeWavAfterInput.value);
+  if (!selection) {
+    rangeWavStatus.textContent = '请选择有效的连续片段范围。';
+    return;
+  }
+  if (!rangeWavBeforeInput.value.trim() || !rangeWavAfterInput.value.trim()
+    || !Number.isFinite(before) || !Number.isFinite(after)
+    || before < 0 || after < 0 || before > 5 || after > 5) {
+    rangeWavStatus.textContent = '首尾留白须为 0 至 5 秒。';
+    return;
+  }
+
+  const requestRevision = ++rangeZipRequestRevision;
+  rangeZipGenerating = true;
+  rangeWavStatus.textContent = '正在生成 WAV 与 SRT 字幕 ZIP…';
+  updateRangeWavUI();
+  try {
+    const response = await fetch(meetingRequestUrl('/api/audio-quote/range-zip'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        start_index: selection.startIndex,
+        end_index: selection.endIndex,
+        before_seconds: before,
+        after_seconds: after,
+      }),
+    });
+    if (!response.ok) {
+      let result = {};
+      try {
+        result = await response.json();
+      } catch {
+      }
+      throw new Error(result.detail || result.error || '连续片段 ZIP 生成失败。');
+    }
+    const blob = await response.blob();
+    if (requestRevision !== rangeZipRequestRevision) return;
+    const url = URL.createObjectURL(blob);
+    downloadUrl(url, rangeExportFilename(response, selection, 'zip'), true);
+    rangeWavStatus.textContent = '已下载连续片段 ZIP，包含 WAV 音频和 SRT 字幕。';
+  } catch (error) {
+    if (requestRevision !== rangeZipRequestRevision) return;
+    rangeWavStatus.textContent = error.message || '连续片段 ZIP 生成失败，请重试。';
+    setStatus(error.message || '连续片段 ZIP 生成失败，请重试。', true);
+  } finally {
+    if (requestRevision === rangeZipRequestRevision) {
+      rangeZipGenerating = false;
       updateRangeWavUI();
     }
   }
