@@ -822,7 +822,20 @@ uv run --locked python scripts/smoke_transcript_search.py --asr
 uv run --locked python scripts/smoke_cross_meeting_transcript_search.py
 ```
 
-GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流只有一个 `test` 作业，在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium，依次运行 Ruff、完整 pytest 测试集，以及转写筛选导出、发言人筛选、会议筛选字幕、会议字幕导出、行动项和行动项编辑与导出专项浏览器冒烟；再安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；作业超时为 20 分钟，uv 依赖缓存由 Actions 按 `uv.lock` 复用。会议筛选字幕和音频摘录冒烟的证据目录会作为 Actions 工件上传，保留 7 天，即使前面步骤失败也会尝试上传。
+GitHub Actions 工作流 `.github/workflows/ci.yml` 在推送到 `main` 或向 `main` 提交拉取请求时运行。工作流只有一个 `test` 作业，在 `ubuntu-latest` 上安装锁定的 `browser-smoke` 依赖和 Chromium，依次运行 Ruff、完整 pytest 测试集，以及转写筛选导出、发言人筛选、会议筛选字幕、会议字幕导出、行动项、行动项编辑与导出、会议日历导出专项冒烟；再安装并检查本机 `ffmpeg`、`ffprobe`，最后运行音频摘录冒烟。pytest 强制启用浏览器冒烟，识别测试环境设为英语 `tiny.en`；作业超时为 20 分钟，uv 依赖缓存由 Actions 按 `uv.lock` 复用。会议筛选字幕和音频摘录冒烟的证据目录会作为 Actions 工件上传，保留 7 天，即使前面步骤失败也会尝试上传。
+
+可用以下入口从脱敏字幕样例回放真实工作台的会议结果读取与导出流程。它会启动隔离数据目录中的本地服务和真实 Chromium：通过正式字幕导入入口建立会议，从跨会议搜索打开已保存结果，刷新后校验记录和筛选状态，并下载发言人筛选字幕；随后再验证已保存会议的时间范围 TXT 下载。冒烟不会运行 ASR，也不会碰触已有会议数据，临时记录和日志都写入 `$TMPDIR`：
+
+```bash
+uv sync --locked --extra browser-smoke
+export TMPDIR="${TMPDIR:-$(mktemp -d)}"
+export PLAYWRIGHT_BROWSERS_PATH="${PLAYWRIGHT_BROWSERS_PATH:-$HOME/.cache/ms-playwright}"
+uv run --locked python scripts/smoke_meeting_ci_recovery.py
+```
+
+若冒烟失败，先查看输出的 `meeting-result-reopen-smoke-*` 目录中的 `server.log`、`browser-errors.json` 和失败截图，再确认 Chromium 路径和 `TMPDIR` 可写；若错误发生在 TXT 导出阶段，检查 HTTP 状态与服务日志。不要删除或跳过失败断言。定位 CI 红灯时，应在 GitHub Actions 中查看失败 SHA 对应运行的首个失败步骤和日志；本地检查通过不能替代远端验证，历史成功运行也不能证明新提交已通过。用完整提交 SHA 执行 `gh run list --workflow CI --commit "$HEAD_SHA" --json databaseId,headSha,status,conclusion`，确认对应运行完成且结论成功。
+
+本次定位记录：原始提交 `e7b1bf22cae58f549142688e26ee3535e45fc491` 对应的 GitHub Actions 运行 `#281`（运行 ID `51211092066`）实际为 `completed / success`，因此没有可报告的远端失败运行编号。该提交的本地完整 pytest 复跑首先暴露 `test_segment_loop_previous_next_change_loop_boundary`：点击“下一段”后读取到 `currentTime=4.446553`，而测试期望 4.0 秒。工作台在 `seeked` 后按设计立即恢复播放，测试却在稍后读取不断前进的播放时钟；同时首段 seek 可能仍未结束。测试现改为从稳定的非零位置开始，并在每次目标 seek 的 `seeked` 事件中记录目标时间，再验证按钮状态和目标边界，没有放宽时间容差或跳过断言。
 
 要从干净的临时环境冷启动并复制 CI 检查，可在项目根目录用 Bash 执行：
 
@@ -848,6 +861,7 @@ uv run --locked python scripts/smoke_meeting_filtered_subtitles.py
 uv run --locked python scripts/smoke_meeting_subtitle_export.py
 uv run --locked python scripts/smoke_meeting_action_items.py
 uv run --locked python scripts/smoke_meeting_action_items_export.py
+uv run --locked python scripts/smoke_meeting_calendar_export.py
 sudo apt-get update
 sudo apt-get install --no-install-recommends -y ffmpeg
 command -v ffmpeg

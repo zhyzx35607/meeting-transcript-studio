@@ -306,7 +306,7 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
                             .map(button => button.getAttribute('aria-pressed')),
                         toggle: document.querySelector('#segment-loop-toggle').getAttribute('aria-pressed'),
                         status: document.querySelector('#segment-loop-status').innerText,
-                        currentTime: document.querySelector('#audio-player').currentTime,
+                        seekedTime: window.__segmentLoopSeekedTime,
                     })"""
                 )
 
@@ -314,9 +314,14 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
                 page.evaluate(
                     """() => {
                         window.__segmentLoopSeeked = false;
-                        document.querySelector('#audio-player').addEventListener(
+                        window.__segmentLoopSeekedTime = null;
+                        const player = document.querySelector('#audio-player');
+                        player.addEventListener(
                             'seeked',
-                            () => { window.__segmentLoopSeeked = true; },
+                            () => {
+                                window.__segmentLoopSeekedTime = player.currentTime;
+                                window.__segmentLoopSeeked = true;
+                            },
                             {once: true},
                         );
                     }"""
@@ -327,16 +332,34 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
                     timeout=10_000,
                 )
 
-            first_loop.click()
+            page.evaluate(
+                """() => {
+                    window.__initialLoopSetupSeeked = false;
+                    const player = document.querySelector('#audio-player');
+                    player.addEventListener(
+                        'seeked',
+                        () => { window.__initialLoopSetupSeeked = true; },
+                        {once: true},
+                    );
+                    player.currentTime = 0.5;
+                }"""
+            )
+            page.wait_for_function("window.__initialLoopSetupSeeked === true")
+
+            click_loop_boundary_control(
+                '#segment-list .segment[data-index="0"] [data-action="loop"]'
+            )
             assert first_loop.get_attribute("aria-pressed") == "true"
 
-            third_loop.click()
+            click_loop_boundary_control(
+                '#segment-list .segment[data-index="2"] [data-action="loop"]'
+            )
             state = loop_state()
             assert state["buttons"][0] == "false"
             assert state["buttons"][2] == "true"
             assert state["toggle"] == "true"
             third_loop_status = state["status"]
-            assert state["currentTime"] == pytest.approx(4.0, abs=0.25)
+            assert state["seekedTime"] == pytest.approx(4.0, abs=0.25)
 
             click_loop_boundary_control("#previous-segment")
             state = loop_state()
@@ -344,14 +367,14 @@ def test_segment_loop_previous_next_change_loop_boundary(tmp_path: Path) -> None
             assert state["buttons"][2] == "false"
             assert state["buttons"][1] == "true"
             assert state["status"] != third_loop_status
-            assert state["currentTime"] == pytest.approx(1.0, abs=0.25)
+            assert state["seekedTime"] == pytest.approx(1.0, abs=0.25)
 
             click_loop_boundary_control("#next-segment")
             state = loop_state()
             assert state["toggle"] == "true"
             assert state["buttons"][2] == "true"
             assert state["status"] == third_loop_status
-            assert state["currentTime"] == pytest.approx(4.0, abs=0.25)
+            assert state["seekedTime"] == pytest.approx(4.0, abs=0.25)
 
             page.locator("#exit-segment-loop").click()
             assert page.locator("#segment-loop-toggle").get_attribute("aria-pressed") == "false"

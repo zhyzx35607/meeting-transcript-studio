@@ -47,9 +47,9 @@ def test_speaker_filter_exports_selected_content_in_selected_format(tmp_path: Pa
             assert "确认交付时间。" in markdown
             assert "研发补充进度。" not in markdown
             assert "未标注的结论。" not in markdown
-            assert "已导出（发言人“甲方”）Markdown。" in page.locator(
-                "#speaker-export-status"
-            ).inner_text()
+            playwright.expect(page.locator("#speaker-export-status")).to_contain_text(
+                "已导出（发言人“甲方”）Markdown。"
+            )
 
             page.locator("#speaker-export-format").select_option("txt")
             page.locator("#time-range-start").fill("0.5")
@@ -66,9 +66,9 @@ def test_speaker_filter_exports_selected_content_in_selected_format(tmp_path: Pa
                 "[00:00:00:000–00:00:01:000] 甲方：确认首项安排。"
             ]
             assert "确认交付时间。" not in range_text
-            assert "时间 0.5–1.5 秒" in page.locator(
-                "#speaker-export-status"
-            ).inner_text()
+            playwright.expect(page.locator("#speaker-export-status")).to_contain_text(
+                "时间 0.5–1.5 秒"
+            )
             page.locator("#time-range-start").fill("")
             page.locator("#time-range-end").fill("")
 
