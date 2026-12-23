@@ -212,6 +212,7 @@ let activeSearchIndex = -1;
 const transcriptSelectedQuoteSegments = new Set();
 let previewMatches = [];
 let replacementPreviewMeetingId = null;
+let replacementPreviewSnapshot = null;
 let searchRequestId = 0;
 let previewRequestId = 0;
 let transcriptRevision = 0;
@@ -4413,6 +4414,7 @@ async function previewReplacements() {
   if (meetingSelectionPending) {
     previewMatches = [];
     replacementPreviewMeetingId = null;
+    replacementPreviewSnapshot = null;
     renderReplacementPreview();
     previewStatus.textContent = '会议切换中，请稍后重新预览。';
     return;
@@ -4420,26 +4422,40 @@ async function previewReplacements() {
   if (!find) {
     previewMatches = [];
     replacementPreviewMeetingId = null;
+    replacementPreviewSnapshot = null;
     renderReplacementPreview();
     previewStatus.textContent = '请输入要查找的文字。';
     return;
   }
   try {
-    const segmentsSnapshot = transcriptSaveSnapshot(true).payload.segments;
+    const snapshot = transcriptSaveSnapshot(true).payload;
+    const snapshotKey = JSON.stringify(snapshot);
     const result = await postJson('/api/replace/preview', {
       find,
       replacement,
-      segments: segmentsSnapshot,
+      segments: snapshot.segments,
     });
     if (
       !isReplacementPreviewRequestCurrent(requestId, meetingId, selectionRequestId)
       || findInput.value !== find
       || replacementInput.value !== replacement
     ) return;
+    if (JSON.stringify(transcriptSaveSnapshot(true).payload) !== snapshotKey) {
+      previewMatches = [];
+      replacementPreviewSnapshot = null;
+      replacementPreviewMeetingId = null;
+      renderReplacementPreview();
+      previewStatus.textContent = '会议记录在预览期间发生变化，请重新预览。';
+      return;
+    }
     previewMatches = Array.isArray(result.matches) ? result.matches : [];
-    replacementPreviewMeetingId = meetingId;
+    replacementPreviewSnapshot = previewMatches.length ? snapshot : null;
+    replacementPreviewMeetingId = previewMatches.length ? meetingId : null;
     renderReplacementPreview();
-    previewStatus.textContent = `找到 ${Number(result.count ?? previewMatches.length)} 处匹配。`;
+    const affectedSegments = new Set(previewMatches.map((match) => match.segment_index)).size;
+    previewStatus.textContent = previewMatches.length
+      ? `找到 ${previewMatches.length} 处匹配，分布在 ${affectedSegments} 段。勾选要修改的命中；预览尚未写入会议记录。`
+      : '未找到匹配项（0 处、0 段），未写入会议记录。';
   } catch (error) {
     if (isReplacementPreviewRequestCurrent(requestId, meetingId, selectionRequestId)) {
       previewStatus.textContent = error.message || '预览失败，请重试。';
@@ -4462,6 +4478,7 @@ function invalidateReplacementPreview() {
   previewRequestId += 1;
   previewMatches = [];
   replacementPreviewMeetingId = null;
+  replacementPreviewSnapshot = null;
   renderReplacementPreview();
   previewStatus.textContent = '';
 }
@@ -4473,36 +4490,65 @@ function renderReplacementPreview() {
   previewBox.replaceChildren();
   previewBox.hidden = !previewMatches.length;
   correctionActions.hidden = !previewMatches.length;
+  const groupedMatches = new Map();
   for (const match of previewMatches) {
-    const row = document.createElement('div');
-    row.className = 'replacement-row';
-    const checkbox = document.createElement('input');
-    checkbox.type = 'checkbox';
-    checkbox.checked = true;
-    checkbox.id = `replacement-match-${match.id}`;
-    checkbox.dataset.matchId = match.id;
-    checkbox.setAttribute('aria-label', `选择第 ${match.segment_index + 1} 段第 ${match.occurrence} 处修正`);
-    const timestamp = document.createElement('button');
-    timestamp.type = 'button';
-    timestamp.className = 'replacement-seek';
-    timestamp.dataset.matchStart = String(match.start);
-    timestamp.dataset.meetingId = replacementPreviewMeetingId || '';
-    timestamp.textContent = formatTimestamp(match.start);
-    timestamp.title = `跳转并播放第 ${match.segment_index + 1} 段原声`;
-    timestamp.setAttribute('aria-label', `跳转并播放第 ${match.segment_index + 1} 段原声，${formatTimestamp(match.start)}`);
-    const comparison = document.createElement('label');
-    comparison.className = 'replacement-copy';
-    comparison.htmlFor = checkbox.id;
-    appendReplacementLine(comparison, '原文', match.before, match.match_start, match.match_end);
-    appendReplacementLine(
-      comparison,
-      '修订',
-      match.after,
-      match.match_start,
-      match.match_start + replacementInput.value.length,
-    );
-    row.append(checkbox, timestamp, comparison);
-    previewBox.append(row);
+    if (!groupedMatches.has(match.segment_index)) groupedMatches.set(match.segment_index, []);
+    groupedMatches.get(match.segment_index).push(match);
+  }
+  for (const [segmentIndex, matches] of groupedMatches) {
+    const segment = replacementPreviewSnapshot?.segments[segmentIndex];
+    const group = document.createElement('section');
+    group.className = 'replacement-segment';
+    group.setAttribute('aria-label', `第 ${segmentIndex + 1} 段匹配预览`);
+    const heading = document.createElement('div');
+    heading.className = 'replacement-segment-heading';
+    const location = document.createElement('strong');
+    location.textContent = `第 ${segmentIndex + 1} 段`;
+    const speaker = document.createElement('span');
+    speaker.className = 'replacement-speaker';
+    speaker.textContent = `发言人：${segment?.speaker || matches[0].speaker || '未标注'}`;
+    heading.append(location, speaker);
+    const matchList = document.createElement('div');
+    matchList.className = 'replacement-segment-matches';
+    for (const match of matches) {
+      const row = document.createElement('div');
+      row.className = 'replacement-row';
+      const checkbox = document.createElement('input');
+      checkbox.type = 'checkbox';
+      checkbox.checked = true;
+      checkbox.id = `replacement-match-${match.id}`;
+      checkbox.dataset.matchId = match.id;
+      checkbox.setAttribute('aria-label', `选择第 ${match.segment_index + 1} 段第 ${match.occurrence} 处命中修正`);
+      const timestamp = document.createElement('button');
+      timestamp.type = 'button';
+      timestamp.className = 'replacement-seek';
+      timestamp.dataset.matchStart = String(match.start);
+      timestamp.dataset.meetingId = replacementPreviewMeetingId || '';
+      timestamp.textContent = formatTimestamp(match.start);
+      timestamp.title = `跳转并播放第 ${segmentIndex + 1} 段原声`;
+      timestamp.setAttribute(
+        'aria-label',
+        `跳转并播放第 ${segmentIndex + 1} 段第 ${match.occurrence} 处命中，${formatTimestamp(match.start)}`,
+      );
+      const comparison = document.createElement('label');
+      comparison.className = 'replacement-copy';
+      comparison.htmlFor = checkbox.id;
+      const occurrence = document.createElement('strong');
+      occurrence.textContent = `命中 ${match.occurrence}`;
+      comparison.append(occurrence);
+      appendReplacementLine(comparison, '原文', match.before, match.match_start, match.match_end);
+      appendReplacementLine(
+        comparison,
+        '修订',
+        match.after,
+        match.match_start,
+        match.match_start + replacementInput.value.length,
+      );
+      row.append(checkbox, timestamp, comparison);
+      matchList.append(row);
+    }
+    group.append(heading, matchList);
+    previewBox.append(group);
   }
 }
 

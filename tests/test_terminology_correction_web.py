@@ -248,6 +248,7 @@ def test_editing_segment_invalidates_preview_and_keeps_latest_selected_text(
             )
             matches = page.locator("#correction-preview input[data-match-id]")
             assert matches.count() == 2
+            assert page.locator("#correction-preview .replacement-row button.replacement-seek").count() == 2
             matches.nth(1).uncheck()
 
             page.locator('#segment-list [data-action="edit"]').nth(1).click()
