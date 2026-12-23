@@ -66,8 +66,8 @@ from .decision_log import (
 )
 from .exporters import render_bilingual_subtitles, render_export, render_speaker_markdown
 from .follow_up_draft import render_follow_up_draft
-from .minutes_export import render_minutes_pdf
 from .meeting_calendar_export import export_meeting_calendar
+from .minutes_export import render_minutes_pdf
 from .selected_audio_clips import (
     SelectedAudioClipError,
     SelectedClip,

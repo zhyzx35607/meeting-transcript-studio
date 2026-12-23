@@ -10,7 +10,6 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from icalendar import Calendar, Event, Timezone
 
-
 _MEETING_TIME_PATTERN = re.compile(r"^\d{2}:\d{2}$")
 
 
@@ -67,7 +66,7 @@ def export_meeting_calendar(record: dict[str, Any], source_url: str) -> bytes:
 
 def _meeting_date(value: object) -> date:
     if not isinstance(value, str):
-        raise ValueError("请先填写会议日期后再下载日历")
+        raise TypeError("请先填写会议日期后再下载日历")
     try:
         parsed = date.fromisoformat(value)
     except ValueError as error:
