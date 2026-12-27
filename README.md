@@ -25,7 +25,38 @@ uv run --locked meeting-transcript-studio --host 127.0.0.1 --port 8000
 
 `--locked` 会校验 `uv.lock` 与 `pyproject.toml` 的一致性并安装锁定版本。首次安装需要联网获取依赖。浏览器打开 <http://127.0.0.1:8000>，按 `Ctrl+C` 可停止服务。
 
-默认会议库位于启动目录的 `.meeting-transcript-studio/`，也可以用 `MTS_DATA_DIR` 指定其他目录。首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`。请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中。它们不是 Python 依赖。只导入 SRT 或 WebVTT 字幕时不需要 `ffmpeg` 和 `ffprobe`。
+默认会议库位于当次启动目录的 `.meeting-transcript-studio/`；切换启动目录会使用另一份会议库。要从仓库外启动，可在仓库根目录安装命令行工具，将工具命令目录加入当前终端的 `PATH`，并查看中文命令帮助：
+
+```bash
+uv tool install .
+export PATH="$(uv tool dir --bin):$PATH"
+meeting-transcript-studio --help
+```
+
+安装后可从任意目录启动。若要跨目录或隔天继续使用同一会议库，每次启动都要把 `MTS_DATA_DIR` 设置为完全相同的绝对路径；例如 `$HOME/meeting-transcript-studio-data` 会展开为绝对路径：
+
+```bash
+mkdir -p "$HOME/meeting-start" "$HOME/meeting-resume"
+cd "$HOME/meeting-start"
+MTS_DATA_DIR="$HOME/meeting-transcript-studio-data" meeting-transcript-studio --host 127.0.0.1 --port 8000
+```
+
+保存会议后按 `Ctrl+C` 停止服务；下次启动时，即使换到另一个目录或重新打开终端，也要再次指定同一个绝对路径：
+
+```bash
+export PATH="$(uv tool dir --bin):$PATH"
+cd "$HOME/meeting-resume"
+MTS_DATA_DIR="$HOME/meeting-transcript-studio-data" meeting-transcript-studio --host 127.0.0.1 --port 8000
+```
+
+要验证安装后的跨目录启动和会议恢复，可在仓库根目录运行以下冒烟。脚本自行构建 wheel 并在临时隔离环境中安装锁定的浏览器测试依赖；需要已安装且与锁定版本匹配的 Playwright Chromium，不会下载浏览器。浏览器缓存在自定义目录时，先将 `PLAYWRIGHT_BROWSERS_PATH` 指向该目录。`TMPDIR` 必须位于仓库外；命令、退出码、服务与浏览器日志、截图和字幕下载会保留在脚本输出的产物目录中。它回放已保存的合成会议，不运行或验证 ASR：
+
+```bash
+export TMPDIR="${TMPDIR:-/tmp}"
+python3 scripts/smoke_meeting_installed_resume.py
+```
+
+首次导入音视频时，工作台会下载默认的多语言 `tiny` 模型，之后可以在本机离线转写。网页导入音视频需要 `ffprobe` 读取时长，试听或导出音频摘录还需要 `ffmpeg`。请安装这两个本机媒体工具，并确保它们都在运行工作台进程的 `PATH` 中。它们不是 Python 依赖。只导入 SRT 或 WebVTT 字幕时不需要 `ffmpeg` 和 `ffprobe`。
 
 ## SRT 和 WebVTT 快速流程
 
@@ -735,10 +766,10 @@ MTS_MODEL=base MTS_MODEL_CACHE=./models MTS_LANGUAGE=zh \
 
 ## 文件与隐私
 
-语音识别在本机完成。网页上传期间先使用系统临时目录处理，转写开始前还会在会议数据目录的 `transcription-retries/<任务 ID>/` 保留一份上传文件，以便失败后重试；失败时该副本会继续保留，成功保存会议记录及源录音后会删除。工作台默认在启动目录下的 `.meeting-transcript-studio/` 保存会议库。每场会议都有独立记录，包含自己的文字稿、译文、校对内容和源录音，供重启后继续搜索、校对、预听和生成摘录。导入其他会议会新增记录并保留已有会议。可通过 `MTS_DATA_DIR` 指定会议库及录音的存储目录：
+语音识别在本机完成。网页上传期间先使用系统临时目录处理，转写开始前还会在会议数据目录的 `transcription-retries/<任务 ID>/` 保留一份上传文件，以便失败后重试；失败时该副本会继续保留，成功保存会议记录及源录音后会删除。工作台默认在启动目录下的 `.meeting-transcript-studio/` 保存会议库。每场会议都有独立记录，包含自己的文字稿、译文、校对内容和源录音，供重启后继续搜索、校对、预听和生成摘录。导入其他会议会新增记录并保留已有会议。可通过 `MTS_DATA_DIR` 指定会议库及录音的存储目录；使用同一会议库时需在每次启动时设置同一个绝对路径：
 
 ```bash
-MTS_DATA_DIR=./会议数据 uv run --locked meeting-transcript-studio
+MTS_DATA_DIR="$HOME/meeting-transcript-studio-data" uv run --locked meeting-transcript-studio
 ```
 
 首次安装依赖和下载模型时需要网络；语音识别在本机运行，不会将录音发送到远程转写服务。翻译是可选的在线功能：只有你选中并提交翻译的片段文字会发送给配置的翻译服务，音视频文件不会发送。使用默认设置时，该服务为 MyMemory。请勿提交不适合发送到第三方服务的敏感内容。

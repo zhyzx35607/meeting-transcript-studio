@@ -147,7 +147,7 @@ def verify_search_seek_and_play(page: Page) -> None:
     player_state = page.locator("#audio-player").evaluate(
         "player => ({duration: player.duration, src: player.currentSrc})"
     )
-    if not player_state["src"].endswith("/api/audio"):
+    if urlsplit(player_state["src"]).path != "/api/audio":
         raise AssertionError(f"浏览器播放器未使用 /api/audio：{player_state['src']!r}")
     if player_state["duration"] <= EXPECTED_START:
         raise AssertionError(f"音频时长不足以定位搜索结果：{player_state['duration']}")
